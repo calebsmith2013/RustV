@@ -22,6 +22,7 @@ make check-winldap
 The seed compiler builds [the directory rules](rules.rv) in pure RustV.
 They handle controller names, distinguished names, filter escaping, GUIDs,
 UTF-16 length limits, decimal values and account eligibility.
+[Card rules](card_rules.rv) handle vCard text and line framing.
 [Policy evaluation](policy_rules.rv) checks domain boundaries, link flags
 and extension identifiers against the same offline tests on both targets.
 The native adapter handles sessions, searches, changes and platform data.
@@ -36,6 +37,9 @@ Use `--extern rustv_winldap=build/windows/librustv_winldap.rlib`. The
 [build rules](../../../mk/winldap.mk) show the complete example. Set
 `WINLDAP_NATIVE`, `WINLDAP_BACKEND` or `WINLDAP_LINKER` to override the
 native source translator, backend or cross-linker. This library is a source SDK component.
+Run `make check-windows-examples` to link the [label preview](../../../examples/windows/contact_labels.rv)
+with the separate [Windows application library](../README.md). That example
+uses only synthetic, in-memory vCards.
 
 ## Select a controller and read a profile
 
@@ -155,6 +159,71 @@ status. `Range`, `Referral` and `Paging` distinguish incomplete replies.
 `Search(code)` contains only the numeric LDAP result for other query failures.
 No error includes directory diagnostics, names or contact values.
 
+## Keep a container and contact view
+
+Save `directory.bookmark()` before changing the active container. A
+[bookmark](location.rv) holds the selected DN and GUID and the original
+scope. `restore` verifies the controller, domain, initial base, group and
+object identity. A different object at the old DN fails the check. The
+selection remains unchanged on failure. Use `breadcrumbs` for display.
+The domain GUID is available through `domain_id` only at the domain root.
+For the local Windows library, pass the optional DNS name and the domain
+GUID's `to_windows_bytes()` to `domain::DomainReference::from_directory`.
+
+Use `base_snapshot` for a [container reading](base.rv) with dates and
+`base_office_snapshot` when office details are needed. Compare a fresh
+`refresh_base` result with `changes_since`. A change to the update number
+alone does not imply that any displayed field changed.
+
+For an individual contact, use `find_selected(key, request)` with a
+[ContactRequest](details.rv) or pass `selection.request()` from a
+[ContactSelection](selection.rv). Select only the editable fields and
+extra sections the view needs. Addresses, alternate phones, SMTP aliases,
+language preferences, structured names, organization details and object
+dates are independent choices. Reading a list never grants permission to
+edit its values. `project` can narrow a local view. When refreshing with
+a different selection, inspect added and removed sections separately from
+changes to the fields in both readings.
+
+## Review drafts together
+
+1. Retain each original `ContactDetails` and create a [Draft](draft.rv)
+   from its profile. `stage_all` validates a batch before installing it.
+   `DraftHistory` keeps undo and redo steps. `Draft::merge` compares
+   proposals against a common draft without contacting the directory.
+2. Use `selection.with_pending(draft)` to retain pending fields when
+   changing a view. `review_contacts` accepts 1–64 distinct prior readings
+   from the same scope. Results follow their original order, including
+   unavailable or unverified contacts. Neither status instructs the
+   application to remove a contact or discard its draft.
+3. For a complete [contact batch](contact_batch.rv), pass one matching
+   draft per original row to `review_drafts`. Show `compared()` and
+   `omitted()`. Require an explicit decision for every conflict and for
+   every field being discarded. Supply one `DraftDecision` per GUID,
+   including empty decision lists for rows without conflicts or omissions.
+4. `BatchReview::resolve` previews the full set. `accept` replaces local
+   drafts together only while every original draft still matches. It
+   rejects duplicate, missing and unrelated GUIDs. No directory write
+   occurs. `refresh_contacts` similarly replaces a complete local contact
+   view only after all rows refresh successfully.
+
+## Exchange selected fields
+
+Use [CardExport](card.rv) for a vCard and [CardFile](card_file.rv) for
+up to 128 selected cards. Version 4.0 is the default. Choose 3.0 or mixed
+versions explicitly. `CardRecord::parse_mixed` can preserve structured
+business details for comparison. Review candidate methods on a separately
+selected draft with `review_card` and `propose`. An imported name or
+email address never chooses the directory account.
+
+For a worksheet, give [ContactSheet](sheet.rv) an explicit set of labels
+and columns. `review_rows` takes the application's own row-to-contact
+mapping. Missing cells, empty text, read-only fields, invalid input and
+editable values have separate states. Propose only reviewed cells.
+For labels, [LabelTemplate](labels.rv) tracks UTF-16 spans so a preview
+can highlight the source field. Keep exported text private. The
+[round-trip tests](checks_exchange.rv) use fictional contacts.
+
 ## Apply a reviewed edit
 
 Show both values to the operator first. Limit the review lifetime in the
@@ -188,4 +257,6 @@ and an increased version on the same controller. There is no cross-account
 transaction or automatic retry. For `Changed`, read again and ask for a new
 review. For `Denied`, check delegated permissions. For `Unconfirmed`, the
 server may have committed the request. Read the account before doing
-anything else.
+anything else. `directory.reconcile(draft)` performs a fresh read against
+the same baseline. `meets_readback` checks the observed values and update
+number. It cannot identify the writer and never retries the modification.

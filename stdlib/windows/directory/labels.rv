@@ -1,0 +1,165 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Local business labels. Select each displayed field explicitly and keep
+//! its exact position for a contact preview or an editor highlight.
+
+use super::{ContactColumn, ContactColumns, ContactRow, Error, text_index};
+use std::collections::BTreeMap;
+
+/// Skip absent fields. Emit the prefix and suffix only when at least one
+/// field was present on this line. Literal fragments are single-line text.
+#[derive(Clone, Copy)]
+pub struct LabelLine<'a> {
+    pub columns: &'a [ContactColumn],
+    pub separator: &'a str,
+    pub prefix: &'a str,
+    pub suffix: &'a str,
+}
+
+struct ProjectedLine<'a> {
+    positions: Vec<usize>,
+    separator: &'a str,
+    prefix: &'a str,
+    suffix: &'a str,
+}
+
+/// Reusable field selection and layout. Repeated columns on different
+/// lines share one input value and each receive a separate output span.
+pub struct LabelTemplate<'a> {
+    columns: ContactColumns,
+    lines: Vec<ProjectedLine<'a>>,
+}
+
+/// Zero-based template positions stay stable when an earlier line is
+/// absent or a multiline street value occupies several displayed lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabelField {
+    pub line: usize,
+    pub position: usize,
+    pub column: ContactColumn,
+    pub selection: text_index::Selection,
+}
+
+/// A display string with CRLF endings between lines and no extra final
+/// separator. Only explicitly selected fields appear in the result.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactLabel {
+    value: text,
+    fields: Vec<LabelField>,
+}
+
+impl ContactLabel {
+    /// Borrow the complete label. All missing values yield an empty label.
+    pub fn value(&self) -> &str { &self.value }
+
+    /// Value spans exclude the template's literal text and separators.
+    pub fn fields(&self) -> &[LabelField] { &self.fields }
+
+    /// Locate the displayed value under a UTF-16 offset. Separators,
+    /// surrounding literals and the end insertion point have no field.
+    pub fn field_at(&self, usize unit) -> option<&LabelField> {
+        let i = self.fields.partition_point(|field| field.selection.units.end <= unit);
+        self.fields.get(i).filter(|field| field.selection.units.contains(&unit))
+    }
+}
+
+// Single-line literals cannot change the structure of the output.
+fn literal(&str value) -> result<(), Error> {
+    if value.len() > 768 || value.encode_utf16().count() > 256 { return err(Error::Limit); }
+    if value.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
+        return err(Error::Invalid);
+    }
+    ok(())
+}
+
+// Enforce a single Windows display budget for literals and inserted values.
+fn append(&mut text output, &mut usize units, &str fragment) -> result<(), Error> {
+    if fragment.len() > 3 * (32767 - *units) { return err(Error::Limit); }
+    let length = fragment.encode_utf16().count();
+    if length > 32767 - *units { return err(Error::Limit); }
+    output.push_str(fragment);
+    *units += length;
+    ok(())
+}
+
+impl<'a> LabelTemplate<'a> {
+    /// Select at most 64 field occurrences over up to 32 template lines.
+    pub fn new(&[LabelLine<'a>] lines) -> result<Self, Error> {
+        if lines.is_empty() { return err(Error::Invalid); }
+        if lines.len() > 32 { return err(Error::Limit); }
+        let mut projected = Vec::with_capacity(lines.len());
+        let mut keys = BTreeMap::new();
+        let mut columns = Vec::new();
+        let mut remaining = 64;
+        for line in lines {
+            if line.columns.is_empty() { return err(Error::Invalid); }
+            if line.columns.len() > remaining { return err(Error::Limit); }
+            remaining -= line.columns.len();
+            literal(line.prefix)?;
+            literal(line.separator)?;
+            literal(line.suffix)?;
+            let mut positions = Vec::with_capacity(line.columns.len());
+            for &column in line.columns {
+                let index = *keys.entry(column).or_insert_with(|| {
+                    columns.push(column);
+                    columns.len() - 1
+                });
+                if positions.contains(&index) { return err(Error::Invalid); }
+                positions.push(index);
+            }
+            projected.push(ProjectedLine { positions, prefix: line.prefix, separator: line.separator,
+                suffix: line.suffix });
+        }
+        ok(Self { columns: ContactColumns::project(&columns)?, lines: projected })
+    }
+
+    /// The minimal set of input columns in first-use order.
+    pub fn columns(&self) -> &ContactColumns { &self.columns }
+
+    /// Prepare an ordered set of labels for a page preview. Preserve empty
+    /// labels so the position of every later contact stays stable. No partial
+    /// batch is returned when a draft is stale or a field was never loaded.
+    pub fn render_batch(&self, &[ContactRow<'_>] rows) -> result<Vec<ContactLabel>, Error> {
+        if rows.len() > 8192 { return err(Error::Limit); }
+        let mut labels = Vec::with_capacity(rows.len());
+        let mut remaining = 8 * 1024 * 1024usize;
+        for &row in rows {
+            let label = self.render(row)?;
+            remaining = remaining.checked_sub(label.value.len()).ok_or(Error::Limit)?;
+            labels.push(label);
+        }
+        ok(labels)
+    }
+
+    /// Compose a label for one already loaded contact. An optional draft
+    /// must belong to the same profile, including its original selection.
+    pub fn render(&self, ContactRow<'_> row) -> result<ContactLabel, Error> {
+        let values = row.values(&self.columns)?;
+        let mut value = String::new();
+        let mut fields = Vec::new();
+        let mut units = 0;
+        for (line, spec) in self.lines.iter().enumerate() {
+            let mut started = false;
+            for (position, &index) in spec.positions.iter().enumerate() {
+                let Some(field) = values[index] else { continue; };
+                if started {
+                    append(&mut value, &mut units, spec.separator)?;
+                } else {
+                    if !value.is_empty() { append(&mut value, &mut units, "\r\n")?; }
+                    append(&mut value, &mut units, spec.prefix)?;
+                    started = true;
+                }
+                let (byte, unit) = (value.len(), units);
+                // Directory street values already have LF-normalized endings.
+                for (i, part) in field.split('\n').enumerate() {
+                    if i != 0 { append(&mut value, &mut units, "\r\n")?; }
+                    append(&mut value, &mut units, part)?;
+                }
+                let selection = text_index::Selection { bytes: byte..value.len(), units: unit..units };
+                fields.push(LabelField { line, position, column: self.columns.columns()[index], selection });
+            }
+            if started { append(&mut value, &mut units, spec.suffix)?; }
+        }
+        ok(ContactLabel { value, fields })
+    }
+}

@@ -1,0 +1,203 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Restore application windows across Windows desktop layout changes.
+//! Retain only work areas and bounds, with no native handles or device IDs.
+
+use super::{Error, desktop};
+use super::desktop::{Monitor, Notification, Rect, SettingsChange};
+use super::dpi::Dpi;
+use std::cmp::Reverse;
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+
+const LIMIT: usize = 128;
+type Handle = *mut c_void;
+type Callback = unsafe extern "system" fn(Handle, Handle, *mut Rect, isize) -> i32;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    // The callback runs synchronously with a borrowed display handle.
+    fn EnumDisplayMonitors(Handle context, *const Rect clip, Callback visit, isize state) -> i32;
+}
+
+struct Reading {
+    handles: [Handle; LIMIT],
+    count: usize,
+    full: bool,
+}
+
+// Only copy a handle inside the callback. No allocation, application code
+// or geometry queries run until control has returned from User32.
+unsafe extern "system" fn visit(Handle monitor, Handle _context, *mut Rect _bounds, isize state) -> i32 {
+    // SAFETY: capture exclusively lends one Reading for this synchronous
+    // enumeration. The function and address are never registered elsewhere.
+    let reading = unsafe { &mut *(state as *mut Reading) };
+    let Some(slot) = reading.handles.get_mut(reading.count) else {
+        reading.full = true;
+        return 0;
+    };
+    *slot = monitor;
+    reading.count += 1;
+    1
+}
+
+/// One layout in the calling thread's coordinate system. Mirrored outputs
+/// with identical geometry contribute a single placement area.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    areas: Vec<Monitor>,
+    bounds: Rect,
+}
+
+/// Store these together for a window. The original work area defines the
+/// offsets used for placement at a new scale, including negative origins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub window: Rect,
+    pub monitor: Monitor,
+    pub dpi: Dpi,
+}
+
+/// These differences describe geometry only. No physical display identity
+/// or order of Windows callback delivery is assumed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub bounds: bool,
+    pub areas: bool,
+    pub work: bool,
+    pub primary: bool,
+}
+
+// Intersection is zero when the rectangles touch. A positive gap is the
+// nearest edge-to-edge distance along one axis, independent of resolution.
+fn axis(i32 a, i32 b, i32 c, i32 d) -> (u64, u64) {
+    let overlap = i64::from(b.min(d)) - i64::from(a.max(c));
+    if overlap > 0 { (overlap as u64, 0) } else { (0, (-overlap) as u64) }
+}
+
+// Prefer the largest shared area, then the nearest rectangle, then the
+// primary monitor. The sum of squared full-width gaps needs 65 bits.
+fn score(Rect window, Monitor monitor) -> (u64, Reverse<u128>, bool) {
+    let bounds = monitor.bounds;
+    let (width, x) = axis(window.left, window.right, bounds.left, bounds.right);
+    let (height, y) = axis(window.top, window.bottom, bounds.top, bounds.bottom);
+    let distance = u128::from(x) * u128::from(x) + u128::from(y) * u128::from(y);
+    (width * height, Reverse(distance), monitor.primary)
+}
+
+// A work area must be entirely within its corresponding desktop rectangle.
+fn valid(Monitor area) -> bool {
+    let bounds = area.bounds;
+    let work = area.work;
+    bounds.valid() && work.valid() && bounds.left <= work.left && bounds.top <= work.top
+        && bounds.right >= work.right && bounds.bottom >= work.bottom
+}
+
+impl Snapshot {
+    /// Copy the current desktop geometry in a single enumeration. Display
+    /// removal can invalidate a reading. Never publish a partial layout.
+    pub fn capture() -> result<Self, Error> {
+        let mut state = Reading { handles: [null_mut(); LIMIT], count: 0, full: false };
+        let address = (&mut state as *mut Reading) as isize;
+        // SAFETY: null DC and clip select the virtual screen. State is
+        // live, aligned and accessed only by visit during this call.
+        let complete = unsafe { EnumDisplayMonitors(null_mut(), null(), visit, address) };
+        if state.full { return err(Error::Limit); }
+        if complete == 0 || state.count == 0 { return err(Error::Unavailable); }
+        let mut areas = Vec::with_capacity(state.count);
+        for &handle in &state.handles[..state.count] {
+            areas.push(desktop::information(handle)?);
+        }
+        Self::from_areas(&areas).map_err(|_| Error::Malformed)
+    }
+
+    /// Use geometry already supplied by a windowing toolkit. Require one
+    /// primary work area. Order by bounds so enumeration order never changes
+    /// a tie between two equally suitable secondary displays.
+    pub fn from_areas(&[Monitor] areas) -> result<Self, Error> {
+        if areas.len() > LIMIT { return err(Error::Limit); }
+        if areas.is_empty() || areas.iter().any(|&area| !valid(area)) { return err(Error::Invalid); }
+        let mut areas = areas.to_vec();
+        areas.sort_unstable_by_key(|monitor| {
+            let b = monitor.bounds;
+            let w = monitor.work;
+            (b.left, b.top, b.right, b.bottom, w.left, w.top, w.right, w.bottom, !monitor.primary)
+        });
+        areas.dedup_by(|a, b| a.bounds == b.bounds && a.work == b.work);
+        if areas.iter().filter(|area| area.primary).count() != 1 { return err(Error::Invalid); }
+        let mut bounds = areas[0].bounds;
+        for monitor in &areas[1..] {
+            bounds.left = bounds.left.min(monitor.bounds.left);
+            bounds.top = bounds.top.min(monitor.bounds.top);
+            bounds.right = bounds.right.max(monitor.bounds.right);
+            bounds.bottom = bounds.bottom.max(monitor.bounds.bottom);
+        }
+        ok(Self { areas, bounds })
+    }
+
+    /// The complete desktop envelope. Gaps within it may contain no display.
+    pub fn bounds(&self) -> Rect { self.bounds }
+
+    /// All distinct display and work area pairs, in geometry order.
+    pub fn areas(&self) -> &[Monitor] { &self.areas }
+
+    /// The primary area in this reading.
+    pub fn primary(&self) -> Monitor {
+        *self.areas.iter().find(|area| area.primary).expect("one primary area")
+    }
+
+    /// Select a destination by rectangle overlap, with nearest-area
+    /// fallback for windows saved on a disconnected display.
+    pub fn select(&self, Rect window) -> result<Monitor, Error> {
+        if !window.valid() { return err(Error::Invalid); }
+        let mut best = self.areas[0];
+        for &area in &self.areas[1..] {
+            if score(window, area) > score(window, best) { best = area; }
+        }
+        ok(best)
+    }
+
+    /// Retain the full original rectangle, including any off-screen part.
+    pub fn save(&self, Rect window, Dpi dpi) -> result<Placement, Error> {
+        ok(Placement { window, monitor: self.select(window)?, dpi })
+    }
+
+    /// Restore a selected size and work-area offset at the target DPI.
+    /// Prefer the previous screen bounds while that geometry still exists.
+    pub fn restore(&self, Placement saved, Dpi dpi) -> result<Placement, Error> {
+        if !valid(saved.monitor) { return err(Error::Invalid); }
+        let monitor = match self.areas.iter().find(|area| area.bounds == saved.monitor.bounds) {
+            Some(area) => *area,
+            None => self.select(saved.window)?,
+        };
+        let window = dpi.restore(saved.window, saved.monitor.work, saved.dpi, &monitor)?;
+        ok(Placement { window, monitor, dpi })
+    }
+
+    /// Compare in the same DPI awareness context as the original capture.
+    pub fn changes_since(&self, &Self before) -> Changes {
+        Changes {
+            bounds: self.bounds != before.bounds,
+            areas: self.areas.iter().map(|a| a.bounds).ne(before.areas.iter().map(|a| a.bounds)),
+            work: self.areas.iter().map(|a| a.work).ne(before.areas.iter().map(|a| a.work)),
+            primary: self.primary().bounds != before.primary().bounds,
+        }
+    }
+
+    /// Re-read the geometry, preserving the previous layout on failure.
+    pub fn refresh(&mut self) -> result<Changes, Error> {
+        let next = Self::capture()?;
+        let changes = next.changes_since(self);
+        *self = next;
+        ok(changes)
+    }
+
+    /// Refresh on topology, DPI and potential work-area changes.
+    pub fn notified(&mut self, Notification event) -> result<option<Changes>, Error> {
+        match event {
+            Notification::Display { .. } | Notification::Dpi(_)
+                | Notification::Settings(SettingsChange::Other) => self.refresh().map(Some),
+            _ => ok(none()),
+        }
+    }
+}

@@ -1,0 +1,58 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Select an application's settings using an explicitly supplied domain.
+//! The example never reads or changes a process variable.
+
+use rustv_windows::{Error, env_file, env_schema, scenarios};
+use rustv_windows::domain_profiles::{Catalog, Columns, Requirement};
+use rustv_windows::encoding::{Document, Encoding};
+use rustv_windows::env_schema::{Field, Kind, Presence, Value};
+use rustv_windows::environment::{Block, Composition, Interpretation, Missing};
+use rustv_windows::tables::{Mode, Separator, Table};
+
+const PROFILE: &str = "DNS,GUID,Folder,Wait\r\nexample.org,00112233-4455-6677-8899-aabbccddeeff,%Root%\\Office,1500\r\n";
+const INPUT: &str = "Domain=example.org\r\nId=00112233-4455-6677-8899-aabbccddeeff\r\n";
+
+// Require both identifiers to agree on one row. Only Folder and Wait
+// become application settings. Keep the identity out of the output block.
+fn select(&Document input, &str profiles, &Block base) -> result<Block, Error> {
+    let fields = env_schema::Schema::new(&[
+        Field { name: "Domain", kind: Kind::Domain, presence: Presence::Required },
+        Field { name: "Id", kind: Kind::Identifier, presence: Presence::Required },
+    ])?;
+    let document = env_file::File::parse(input).map_err(|issue| issue.error)?;
+    let values = fields.evaluate(document.block())?.into_values().map_err(|_| Error::Invalid)?;
+    let identity = values.domain_reference(some("Domain"), some("Id"))?.ok_or(Error::Invalid)?;
+    let table = Table::parse(profiles, Separator::Comma, Mode::Literal).map_err(|issue| issue.error)?;
+    let columns = Columns { dns: some("DNS"), guid: some("GUID"), aliases: &[] };
+    let catalog = Catalog::new(&table, columns).map_err(|issue| issue.error)?;
+    let mapping = scenarios::Schema::new(&[
+        scenarios::Column { label: "Folder", variable: "AppFolder",
+            interpretation: Interpretation::Template, absent: scenarios::Absent::Reject },
+        scenarios::Column { label: "Wait", variable: "Timeout",
+            interpretation: Interpretation::Literal, absent: scenarios::Absent::Reject },
+    ])?;
+    let row = catalog.scenario(&identity, Requirement::Both, &mapping)?.ok_or(Error::Unavailable)?;
+    row.compose(base, Composition { missing: Missing::Reject, ..Composition::default() })
+}
+
+// Validate the result before using it. A changed GUID or missing expansion
+// input must never select a fallback profile.
+fn main() -> result<(), Error> {
+    let input = Document { value: INPUT.into(), encoding: Encoding::UTF8, bom: false };
+    let mut base = Block::new();
+    base.set("Root", r"C:\Company")?;
+    let block = select(&input, PROFILE, &base)?;
+    let fields = env_schema::Schema::new(&[
+        Field { name: "Timeout", kind: Kind::Milliseconds { maximum: 5000 }, presence: Presence::Required },
+    ])?;
+    let settings = fields.evaluate(&block)?.into_values().map_err(|_| Error::Invalid)?;
+    let Some(Value::Duration(wait)) = settings.get("Timeout")? else { return err(Error::Invalid); };
+    assert_eq!(wait.as_millis(), 1500);
+    assert_eq!(block.get("AppFolder")?, Some(r"C:\Company\Office"));
+    assert!(block.get("Id")?.is_none());
+    assert!(select(&input, &PROFILE.replace("eeff", "ee00"), &base).is_err());
+    assert!(select(&input, PROFILE, &Block::new()).is_err());
+    println!("Domain profile selected with a {} ms timeout", wait.as_millis());
+    ok(())
+}

@@ -1,0 +1,159 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Immutable readings of the active directory location, with no descendant reads.
+
+use super::{Bookmark, ContainerInfo, Directory, Entry, Error, clean};
+use std::time::SystemTime;
+
+/// Identity, contact information and optional timestamps from one entry.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BaseSnapshot {
+    bookmark: Bookmark,
+    info: ContainerInfo,
+    created: option<SystemTime>,
+    changed: option<SystemTime>,
+    office: option<ContainerOffice>,
+}
+
+/// Separate, opt-in office attributes of the selected location. Empty
+/// sets are requested but unavailable. No descendant objects are queried.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContainerOffice {
+    pub office: option<text>,
+    pub categories: Vec<text>,
+    pub postal_addresses: Vec<text>,
+    pub post_office_boxes: Vec<text>,
+}
+
+impl ContainerOffice {
+    // Apply the same size and cardinality checks as contact projections.
+    fn from_entry(&Entry row) -> result<Self, Error> {
+        let office = row.scalar("physicalDeliveryOfficeName")?.map(|raw| {
+            let value = std::str::from_utf8(raw).map_err(|_| Error::Read)?;
+            if !clean(value, 128) { return err(Error::Read); }
+            ok(value.to_owned())
+        }).transpose()?;
+        ok(Self { office, categories: row.multiple("businessCategory")?,
+            postal_addresses: row.multiple("postalAddress")?, post_office_boxes: row.multiple("postOfficeBox")? })
+    }
+}
+
+/// Only labels of changed values are copied into the change report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContainerProperty {
+    Name, DistinguishedName, Descriptions, Street, City, Region, PostalCode,
+    CountryCode, Telephone, Fax, Created, Changed, Office, Categories, PostalAddresses, PostOfficeBoxes,
+}
+
+/// Both update numbers are local to the same controller.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContainerChanges {
+    pub before_version: u64,
+    pub after_version: u64,
+    pub properties: Vec<ContainerProperty>,
+}
+
+impl ContainerChanges {
+    /// The update number changed while all displayed properties stayed equal.
+    pub fn version_only(&self) -> bool {
+        self.before_version != self.after_version && self.properties.is_empty()
+    }
+}
+
+impl BaseSnapshot {
+    /// The GUID and scope can also be passed back to Directory::restore.
+    pub fn bookmark(&self) -> &Bookmark { &self.bookmark }
+
+    /// Borrow the read-only address, description and version.
+    pub fn info(&self) -> &ContainerInfo { &self.info }
+
+    /// None indicates a basic reading that did not request office data.
+    pub fn office(&self) -> option<&ContainerOffice> { self.office.as_ref() }
+
+    /// The visible creation time of the selected object, if supplied.
+    pub fn created(&self) -> option<SystemTime> { self.created }
+
+    /// The visible change time on the selected controller, if supplied.
+    pub fn changed(&self) -> option<SystemTime> { self.changed }
+
+    // A fresh snapshot with a different GUID must be reviewed separately.
+    pub(super) fn check_previous(&self, &Self before) -> result<(), Error> {
+        if !self.bookmark.same_location(&before.bookmark) { return err(Error::Scope); }
+        if self.bookmark.id() != before.bookmark.id() || self.info.kind != before.info.kind
+            || self.info.version < before.info.version {
+            return err(Error::Changed);
+        }
+        ok(())
+    }
+
+    /// Compare readings for the same location and object in display order.
+    /// A version increase alone does not imply a visible address change.
+    pub fn changes_since(&self, &Self before) -> result<ContainerChanges, Error> {
+        self.check_previous(before)?;
+        let a = &before.info;
+        let b = &self.info;
+        let fields = [
+            (ContainerProperty::Name, a.container.name != b.container.name),
+            (ContainerProperty::DistinguishedName, a.container.dn != b.container.dn),
+            (ContainerProperty::Descriptions, a.descriptions != b.descriptions),
+            (ContainerProperty::Street, a.street != b.street),
+            (ContainerProperty::City, a.city != b.city),
+            (ContainerProperty::Region, a.region != b.region),
+            (ContainerProperty::PostalCode, a.postal_code != b.postal_code),
+            (ContainerProperty::CountryCode, a.country_code != b.country_code),
+            (ContainerProperty::Telephone, a.telephone != b.telephone),
+            (ContainerProperty::Fax, a.fax != b.fax),
+            (ContainerProperty::Created, before.created != self.created),
+            (ContainerProperty::Changed, before.changed != self.changed),
+        ];
+        let mut properties: Vec<_> = fields.into_iter()
+            .filter_map(|(key, changed)| changed.then_some(key)).collect();
+        match (before.office(), self.office()) {
+            (None, None) => (),
+            (Some(old), Some(new)) => {
+                if old.office != new.office { properties.push(ContainerProperty::Office); }
+                if old.categories != new.categories { properties.push(ContainerProperty::Categories); }
+                if old.postal_addresses != new.postal_addresses { properties.push(ContainerProperty::PostalAddresses); }
+                if old.post_office_boxes != new.post_office_boxes { properties.push(ContainerProperty::PostOfficeBoxes); }
+            }
+            _ => return err(Error::Invalid),
+        }
+        ok(ContainerChanges { before_version: a.version, after_version: b.version, properties })
+    }
+}
+
+impl Directory {
+    /// Read a restorable location and its displayed fields in one base query.
+    pub fn base_snapshot(&mut self) -> result<BaseSnapshot, Error> {
+        self.read_base(false)
+    }
+
+    /// Include the physical office, business categories, postal addresses
+    /// and post office boxes in the same base-object reading.
+    pub fn base_office_snapshot(&mut self) -> result<BaseSnapshot, Error> {
+        self.read_base(true)
+    }
+
+    // Neither projection searches child containers or contacts.
+    fn read_base(&mut self, bool include_office) -> result<BaseSnapshot, Error> {
+        let mut fields = vec!["objectGUID", "whenCreated", "whenChanged"];
+        if include_office {
+            fields.extend(["physicalDeliveryOfficeName", "businessCategory", "postalAddress", "postOfficeBox"]);
+        }
+        let row = self.base_record(&fields)?;
+        let bookmark = self.saved_location(row.location_id()?);
+        let office = include_office.then(|| ContainerOffice::from_entry(&row)).transpose()?;
+        ok(BaseSnapshot { bookmark, info: ContainerInfo::from_entry(&row)?,
+            created: row.instant("whenCreated")?, changed: row.instant("whenChanged")?, office })
+    }
+
+    /// Re-read the current base without navigating or following a moved DN.
+    /// A changed selection is rejected before issuing the read.
+    pub fn refresh_base(&mut self, &BaseSnapshot before) -> result<BaseSnapshot, Error> {
+        self.check_bookmark(&before.bookmark)?;
+        if !self.base().eq_ignore_ascii_case(before.bookmark.dn()) { return err(Error::Scope); }
+        let current = self.read_base(before.office.is_some())?;
+        current.check_previous(before)?;
+        ok(current)
+    }
+}

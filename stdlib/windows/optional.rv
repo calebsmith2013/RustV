@@ -1,0 +1,69 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Resolve optional SDK entry points without making newer Windows versions
+//! a load-time requirement for every native application.
+
+use super::{Error, last_error, wide};
+use std::ffi::c_void;
+use std::ptr::null_mut;
+
+pub(super) enum Library { Icu, Kernel, NetApi, User }
+
+pub(super) struct Module(*mut c_void);
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Acquire a reference to a fixed system library.
+    fn LoadLibraryExW(*const u16 name, *mut c_void file, u32 flags) -> *mut c_void;
+    // Resolve one named export in the referenced module.
+    fn GetProcAddress(*mut c_void module, *const u8 name) -> *const c_void;
+    // Release a reference once all calls through it have returned.
+    fn FreeLibrary(*mut c_void module) -> i32;
+}
+
+impl Module {
+    // Allow only the SDK libraries used by this crate.
+    pub(super) fn open(Library library) -> result<Self, Error> {
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+        let name = match library {
+            Library::Icu => "icu.dll",
+            Library::Kernel => "kernel32.dll",
+            Library::NetApi => "netapi32.dll",
+            Library::User => "user32.dll",
+        };
+        let name = wide(name, 32)?;
+        // SAFETY: the library name is a terminated fixed string and Windows
+        // searches only its system directory for the requested library.
+        let module = unsafe { LoadLibraryExW(name.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+        if module.is_null() { return err(last_error()); }
+        ok(Self(module))
+    }
+
+    // Windows exposes unversioned C entry points in its combined ICU
+    // library. Map a missing component separately from other loader errors.
+    pub(super) fn icu() -> result<Self, Error> {
+        Self::open(Library::Icu).map_err(|error| match error {
+            Error::Win32(126) => Error::Unavailable,
+            other => other,
+        })
+    }
+
+    // Callers must match the SDK signature and retain self through the call.
+    pub(super) fn address(&self, &'static [u8] name) -> result<*const c_void, Error> {
+        if name.len() < 2 || name.last() != some(&0) || name[..name.len() - 1].contains(&0) {
+            return err(Error::Invalid);
+        }
+        // SAFETY: the module remains loaded and the static name is terminated.
+        let address = unsafe { GetProcAddress(self.0, name.as_ptr()) };
+        if address.is_null() { return err(Error::Unavailable); }
+        ok(address)
+    }
+}
+
+impl Drop for Module {
+    // Release the owned reference on every exit path.
+    fn drop(&mut self) {
+        // SAFETY: construction required a successful LoadLibraryExW.
+        unsafe { FreeLibrary(self.0); }
+    }
+}

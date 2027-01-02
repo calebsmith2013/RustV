@@ -1,0 +1,258 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Locale-aware display lists using the optional Windows ICU component.
+//! Keep the position of each inserted argument, including repeated values.
+
+use super::{Error, wide};
+use super::locale::Locale;
+use super::optional::Module;
+use super::text_index::{Index, Selection};
+use std::ffi::c_void;
+
+/// Localized conjunction, disjunction or a sequence of units.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind { And = 0, Or = 1, Units = 2 }
+
+/// Allow the locale's shorter forms in space-constrained controls.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Width { Wide = 0, Short = 1, Narrow = 2 }
+
+/// The complete formatted text and one range per original argument.
+#[derive(Clone, PartialEq, Eq)]
+pub struct List {
+    value: text,
+    elements: Vec<Selection>,
+}
+
+impl List {
+    /// Borrow the display text with all locale-chosen separators.
+    pub fn value(&self) -> &str { &self.value }
+
+    /// The range at index i refers to input i, even for equal strings.
+    pub fn elements(&self) -> &[Selection] { &self.elements }
+
+    /// Return the source index at a UTF-16 position, excluding separators.
+    pub fn element_at(&self, usize unit) -> option<usize> {
+        self.elements.iter().position(|selection| selection.units.contains(&unit))
+    }
+}
+
+type Handle = *mut c_void;
+type View = *const c_void;
+type Language = unsafe extern "C" fn(*const u8, *mut u8, i32, *mut i32, *mut i32) -> i32;
+type Open = unsafe extern "C" fn(*const u8, i32, i32, *mut i32) -> Handle;
+type Create = unsafe extern "C" fn(*mut i32) -> Handle;
+type Close = unsafe extern "C" fn(Handle);
+type Format = unsafe extern "C" fn(View, *const *const u16, *const i32, i32, Handle, *mut i32);
+type AsValue = unsafe extern "C" fn(View, *mut i32) -> View;
+type GetString = unsafe extern "C" fn(View, *mut i32, *mut i32) -> *const u16;
+type Constrain = unsafe extern "C" fn(Handle, i32, *mut i32);
+type Next = unsafe extern "C" fn(View, Handle, *mut i32) -> i8;
+type Field = unsafe extern "C" fn(View, *mut i32) -> i32;
+type Bounds = unsafe extern "C" fn(View, *mut i32, *mut i32, *mut i32);
+
+// Every owned ICU object is paired with its matching close operation.
+struct Owned {
+    handle: Handle,
+    close: Close,
+}
+
+impl Owned {
+    // Preserve ownership even if ICU returns a nonnull pointer and an error.
+    fn take(Handle handle, Close close, i32 status) -> result<Self, Error> {
+        let owned = Self { handle, close };
+        check(status)?;
+        if handle.is_null() { return err(Error::Malformed); }
+        ok(owned)
+    }
+}
+
+impl Drop for Owned {
+    // The enclosing formatter retains its module through this call.
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: the original creator and matching destructor belong
+            // to the same retained library. This object has a single owner.
+            unsafe { (self.close)(self.handle); }
+        }
+    }
+}
+
+/// A reusable formatter. The native formatter drops before its library
+/// reference. No ICU object or output pointer escapes through this API.
+pub struct Formatter {
+    formatter: Owned,
+    open_result: Create,
+    close_result: Close,
+    format: Format,
+    as_value: AsValue,
+    get_string: GetString,
+    open_position: Create,
+    close_position: Close,
+    constrain: Constrain,
+    next: Next,
+    field: Field,
+    bounds: Bounds,
+    warning: option<i32>,
+    _module: Module,
+}
+
+// ICU errors are positive. Negative results can describe locale fallback.
+fn check(i32 status) -> result<(), Error> {
+    if status > 0 { return err(Error::Icu(status)); }
+    ok(())
+}
+
+// Convert a complete Windows language tag. Never silently drop an
+// unsupported suffix or pass an empty locale to select the ICU default.
+fn language(&Module module, &Locale locale) -> result<[u8; 256], Error> {
+    let address = module.address(b"uloc_forLanguageTag\0")?;
+    let mut name = Vec::new();
+    for &unit in locale.wide_name() {
+        if unit > 127 { return err(Error::Invalid); }
+        name.push(unit as u8);
+    }
+    let mut buffer = [0u8; 256];
+    let (mut parsed, mut status) = (0, 0);
+    // SAFETY: the export is ICU's C language-tag converter, name includes
+    // the validated locale terminator and the three outputs are disjoint.
+    let convert = unsafe { std::mem::transmute::<*const c_void, Language>(address) };
+    let length = unsafe { convert(name.as_ptr(), buffer.as_mut_ptr(), buffer.len() as i32,
+        &mut parsed, &mut status) };
+    if status == 15 || status == -124 { return err(Error::Limit); }
+    check(status)?;
+    if parsed != (name.len() - 1) as i32 || length <= 0 { return err(Error::Invalid); }
+    if length as usize >= buffer.len() || buffer[length as usize] != 0
+        || buffer[..length as usize].contains(&0) { return err(Error::Malformed); }
+    ok(buffer)
+}
+
+impl Formatter {
+    /// Require typed list formatting and field-position APIs from the
+    /// system ICU. Missing exports return Unavailable without a fallback DLL.
+    pub fn open(&Locale locale, Kind kind, Width width) -> result<Self, Error> {
+        let module = Module::icu()?;
+        let name = language(&module, locale)?;
+        let mut status = 0;
+        // SAFETY: every fixed export uses its corresponding ICU C signature.
+        // UChar is 16 bits, UBool is 8 bits, and enum and status slots are
+        // 32 bits. Resolve the close operation before acquiring each object.
+        // Local variables and fields both release the formatter before module.
+        unsafe {
+            let open = std::mem::transmute::<View, Open>(module.address(b"ulistfmt_openForType\0")?);
+            let close = std::mem::transmute::<View, Close>(module.address(b"ulistfmt_close\0")?);
+            let handle = open(name.as_ptr(), kind as i32, width as i32, &mut status);
+            let formatter = Owned::take(handle, close, status)?;
+            ok(Self {
+                formatter,
+                open_result: std::mem::transmute::<View, Create>(module.address(b"ulistfmt_openResult\0")?),
+                close_result: std::mem::transmute::<View, Close>(module.address(b"ulistfmt_closeResult\0")?),
+                format: std::mem::transmute::<View, Format>(module.address(b"ulistfmt_formatStringsToResult\0")?),
+                as_value: std::mem::transmute::<View, AsValue>(module.address(b"ulistfmt_resultAsValue\0")?),
+                get_string: std::mem::transmute::<View, GetString>(module.address(b"ufmtval_getString\0")?),
+                open_position: std::mem::transmute::<View, Create>(module.address(b"ucfpos_open\0")?),
+                close_position: std::mem::transmute::<View, Close>(module.address(b"ucfpos_close\0")?),
+                constrain: std::mem::transmute::<View, Constrain>(module.address(b"ucfpos_constrainCategory\0")?),
+                next: std::mem::transmute::<View, Next>(module.address(b"ufmtval_nextPosition\0")?),
+                field: std::mem::transmute::<View, Field>(module.address(b"ucfpos_getField\0")?),
+                bounds: std::mem::transmute::<View, Bounds>(module.address(b"ucfpos_getIndexes\0")?),
+                warning: (status < 0).then_some(status),
+                _module: module,
+            })
+        }
+    }
+
+    /// Keep any ICU warning issued when opening the formatter, including
+    /// the use of fallback locale data. Success without a warning yields none.
+    pub fn warning(&self) -> option<i32> { self.warning }
+
+    /// Accept owned text slices, including directory multivalue fields,
+    /// without copying their contents into another collection of strings.
+    pub fn format_strings(&self, &[text] values) -> result<List, Error> {
+        if values.len() > 1024 { return err(Error::Limit); }
+        let borrowed: Vec<_> = values.iter().map(String::as_str).collect();
+        self.format(&borrowed)
+    }
+
+    /// Format up to 1024 nonempty strings. Bound both the complete input
+    /// and the result to 32767 UTF-16 units. No input is parsed as a pattern.
+    pub fn format(&self, &[&str] values) -> result<List, Error> {
+        if values.len() > 1024 { return err(Error::Limit); }
+        if values.is_empty() { return ok(List { value: String::new(), elements: Vec::new() }); }
+        let mut remaining = 32767;
+        let mut buffers = Vec::with_capacity(values.len());
+        for &value in values {
+            if value.is_empty() { return err(Error::Invalid); }
+            let words = wide(value, remaining)?;
+            remaining -= words.len() - 1;
+            buffers.push(words);
+        }
+        // A single item has no separators. Its entire range belongs to the
+        // argument even on ICU versions that omit its argument span.
+        if let [value] = values {
+            let span = Selection { bytes: 0..value.len(), units: 0..buffers[0].len() - 1 };
+            return ok(List { value: (*value).to_owned(), elements: vec![span] });
+        }
+        let items: Vec<_> = buffers.iter().map(|words| words.as_ptr()).collect();
+        let lengths: Vec<_> = buffers.iter().map(|words| (words.len() - 1) as i32).collect();
+        let mut status = 0;
+        // SAFETY: the retained ICU library owns all functions. The output
+        // remains live and unchanged while its value and string are borrowed.
+        // Each input pointer has its matching bounded length.
+        unsafe {
+            let result = (self.open_result)(&mut status);
+            let result = Owned::take(result, self.close_result, status)?;
+            (self.format)(self.formatter.handle, items.as_ptr(), lengths.as_ptr(),
+                items.len() as i32, result.handle, &mut status);
+            check(status)?;
+            let view = (self.as_value)(result.handle, &mut status);
+            check(status)?;
+            if view.is_null() { return err(Error::Malformed); }
+            let mut count = 0;
+            let data = (self.get_string)(view, &mut count, &mut status);
+            check(status)?;
+            if count > 32767 { return err(Error::Limit); }
+            if count <= 0 || data.is_null() { return err(Error::Malformed); }
+            let words = std::slice::from_raw_parts(data, count as usize);
+            if words.contains(&0) { return err(Error::Malformed); }
+            let value = String::from_utf16(words).map_err(|_| Error::Malformed)?;
+            let elements = self.positions(view, &value, values)?;
+            ok(List { value, elements })
+        }
+    }
+
+    // The caller keeps the UFormattedList owning this view live throughout.
+    unsafe fn positions(&self, View view, &str value, &[&str] inputs) -> result<Vec<Selection>, Error> {
+        const LIST_SPAN: i32 = 0x1003;
+        let index = Index::new(value)?;
+        let mut elements = vec![None; inputs.len()];
+        let mut status = 0;
+        // SAFETY: position is independently owned by this invocation. The
+        // borrowed output view stays valid until the last iterator call.
+        unsafe {
+            let position = (self.open_position)(&mut status);
+            let position = Owned::take(position, self.close_position, status)?;
+            (self.constrain)(position.handle, LIST_SPAN, &mut status);
+            check(status)?;
+            loop {
+                let found = (self.next)(view, position.handle, &mut status);
+                check(status)?;
+                if found == 0 { break; }
+                let field = (self.field)(position.handle, &mut status);
+                check(status)?;
+                if field < 0 || field as usize >= inputs.len() { return err(Error::Malformed); }
+                let field = field as usize;
+                let (mut start, mut end) = (0, 0);
+                (self.bounds)(position.handle, &mut start, &mut end, &mut status);
+                check(status)?;
+                if start < 0 || end <= start || elements[field].is_some() { return err(Error::Malformed); }
+                let selection = index.units(start as usize..end as usize).map_err(|_| Error::Malformed)?;
+                if &value[selection.bytes.clone()] != inputs[field] { return err(Error::Malformed); }
+                elements[field] = some(selection);
+            }
+        }
+        elements.into_iter().map(|element| element.ok_or(Error::Malformed)).collect()
+    }
+}

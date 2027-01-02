@@ -1,0 +1,154 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Reusable, value-free selections for exact contact reads and local views.
+
+use super::{ContactChanges, ContactDetails, ContactOptions, ContactRequest, Draft, Error, Field,
+    NamePart, OrganizationPart, PhoneKind};
+
+/// A validated selection with no borrowed arrays. The identity, name and
+/// job fields of a basic profile always remain in a ContactDetails reading.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContactSelection {
+    fields: Vec<Field>,
+    address: bool,
+    phones: Vec<PhoneKind>,
+    email_addresses: bool,
+    language: bool,
+    names: Vec<NamePart>,
+    organization: Vec<OrganizationPart>,
+    post_office_boxes: bool,
+    dates: bool,
+}
+
+/// Changes in a projection are kept separate from visible value changes.
+/// Added and removed describe only optional sections and editable fields.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SelectionChanges {
+    pub compared: ContactSelection,
+    pub added: ContactSelection,
+    pub removed: ContactSelection,
+    pub differences: ContactChanges,
+}
+
+#[derive(Clone, Copy)]
+enum Operation { Union, Common, Difference }
+
+impl Operation {
+    // An optional section contributes one independent selection bit.
+    fn include(self, bool left, bool right) -> bool {
+        match self {
+            Self::Union => left || right,
+            Self::Common => left && right,
+            Self::Difference => left && !right,
+        }
+    }
+
+    // Keep the left-hand order. Append newly selected items in right-hand order.
+    fn items<T: Copy + Eq>(self, &[T] left, &[T] right) -> Vec<T> {
+        let mut selected: Vec<_> = left.iter().copied()
+            .filter(|item| self.include(true, right.contains(item))).collect();
+        if self.include(false, true) {
+            selected.extend(right.iter().copied().filter(|item| !left.contains(item)));
+        }
+        selected
+    }
+}
+
+impl ContactSelection {
+    /// Reject duplicates using the same checks as a live read. Profile
+    /// fields use their canonical map order. Phone and name order is retained.
+    pub fn new(ContactRequest<'_> request) -> result<Self, Error> {
+        let _ = request.attributes()?;
+        let options = request.options;
+        let mut fields = options.fields.to_vec();
+        fields.sort_unstable();
+        ok(Self {
+            fields, address: options.address, phones: options.phones.to_vec(),
+            email_addresses: options.email_addresses, language: options.language,
+            names: request.names.to_vec(), organization: request.organization.to_vec(),
+            post_office_boxes: request.post_office_boxes,
+            dates: request.dates,
+        })
+    }
+
+    // An empty requested list or an invisible scalar still represents a
+    // selected section. Never infer the projection from the values present.
+    pub(super) fn from_details(&ContactDetails details) -> Self {
+        let fields = details.profile().fields.keys().copied().collect();
+        let phones = details.phones().into_iter().flat_map(|set| set.lists.iter())
+            .map(|list| list.kind).collect();
+        let names = details.names().into_iter().flat_map(|names| names.parts().iter())
+            .map(|(part, _)| *part).collect();
+        let organization = details.organization().into_iter().flat_map(|work| work.parts().iter())
+            .map(|(part, _)| *part).collect();
+        Self { fields, phones, names, organization, address: details.address().is_some(),
+            email_addresses: details.email_addresses().is_some(), language: details.language().is_some(),
+            post_office_boxes: details.post_office_boxes().is_some(), dates: details.dates().is_some() }
+    }
+
+    /// Borrow this selection for Directory::find_selected.
+    pub fn request(&self) -> ContactRequest<'_> {
+        let options = ContactOptions { fields: &self.fields, address: self.address, phones: &self.phones,
+            email_addresses: self.email_addresses, language: self.language };
+        ContactRequest { options, names: &self.names, organization: &self.organization,
+            post_office_boxes: self.post_office_boxes, dates: self.dates }
+    }
+
+    // Share the same section rules for combining, comparing and narrowing.
+    fn combine(&self, &Self other, Operation operation) -> Self {
+        let mut fields = operation.items(&self.fields, &other.fields);
+        fields.sort_unstable();
+        Self {
+            fields,
+            address: operation.include(self.address, other.address),
+            phones: operation.items(&self.phones, &other.phones),
+            email_addresses: operation.include(self.email_addresses, other.email_addresses),
+            language: operation.include(self.language, other.language),
+            names: operation.items(&self.names, &other.names),
+            organization: operation.items(&self.organization, &other.organization),
+            post_office_boxes: operation.include(self.post_office_boxes, other.post_office_boxes),
+            dates: operation.include(self.dates, other.dates),
+        }
+    }
+
+    /// Plan one exact read for both views of the same contact.
+    pub fn union(&self, &Self other) -> Self { self.combine(other, Operation::Union) }
+
+    /// Include just the draft's pending fields when switching views. This
+    /// keeps their fresh values available for conflict review without
+    /// carrying over any unrelated parts from the earlier selection.
+    pub fn with_pending(&self, &Draft draft) -> Self {
+        let fields = draft.edits().iter().map(|(field, _)| *field).collect();
+        self.union(&Self { fields, ..Self::default() })
+    }
+
+    /// Select only fields and sections that both views requested.
+    pub fn intersection(&self, &Self other) -> Self { self.combine(other, Operation::Common) }
+
+    /// Select extras in this view that the other view did not request.
+    pub fn difference(&self, &Self other) -> Self { self.combine(other, Operation::Difference) }
+
+    /// Check that the complete target can be projected locally, including
+    /// every editable field. The order of the requested parts may differ.
+    pub fn covers(&self, &Self target) -> bool { target.difference(self) == Self::default() }
+}
+
+impl ContactDetails {
+    /// Compare only shared fields and report changes of selection separately.
+    /// Strict changes_since still requires matching projections. Both paths
+    /// check scope, object identity and controller-local update order.
+    pub fn selection_changes(&self, &Self before) -> result<SelectionChanges, Error> {
+        self.profile().check_previous(before.profile())?;
+        let old = before.selection();
+        let new = self.selection();
+        let compared = new.intersection(&old);
+        let added = new.difference(&old);
+        let removed = old.difference(&new);
+        // A regular refresh needs no copies of the contact sections. Even
+        // when extending one reading, narrow only the side with extra data.
+        let current = (added != ContactSelection::default()).then(|| self.project(&compared)).transpose()?;
+        let previous = (removed != ContactSelection::default()).then(|| before.project(&compared)).transpose()?;
+        let differences = current.as_ref().unwrap_or(self).changes_since(previous.as_ref().unwrap_or(before))?;
+        ok(SelectionChanges { compared, added, removed, differences })
+    }
+}

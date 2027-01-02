@@ -1,0 +1,324 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Plan and apply named environment values without consulting the process.
+
+use super::{Error, NameIndex};
+use super::environment::{Block, MAX_BLOCK_UNITS, MAX_ENTRIES, MAX_UNITS, Missing, Reference,
+    Snapshot, Template, UserPath, key};
+
+/// Percent signs in literals remain literal, even when referenced by another
+/// template. Only explicitly tagged templates are parsed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Binding<'a> { Literal(&'a str), Template(&'a str) }
+
+/// Applications choose how to read a value independently of its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interpretation { Literal, Template }
+
+impl Interpretation {
+    /// Preserve a literal exactly or opt into Windows percent references.
+    pub fn bind(self, &str value) -> Binding<'_> {
+        match self {
+            Self::Literal => Binding::Literal(value),
+            Self::Template => Binding::Template(value),
+        }
+    }
+}
+
+/// Once expands against a fixed block containing all literals. Dependencies
+/// evaluates referenced templates first without reinterpreting their output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expansion { Once, Dependencies }
+
+/// The same policy can be reused for persistent reads and application layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Composition {
+    pub expansion: Expansion,
+    pub missing: Missing,
+    pub user_path: UserPath,
+}
+
+impl Default for Composition {
+    // Preserve the semantics of importing one snapshot.
+    fn default() -> Self {
+        Self { expansion: Expansion::Once, missing: Missing::Preserve, user_path: UserPath::Replace }
+    }
+}
+
+/// A complete dependency order or one closed cycle, with the first name
+/// repeated at the end. No variable values are copied into this report.
+#[derive(Clone, PartialEq, Eq)]
+pub enum DependencyOrder<'a> { Ready(Vec<&'a str>), Cycle(Vec<&'a str>) }
+
+/// The direct source of a placeholder. A layer match includes the original
+/// spelling of the defining name. Base includes explicitly empty values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceSource<'a> { Base, Literal(&'a str), Template(&'a str), Missing }
+
+/// An occurrence and its binding, without the expanded value or source text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReferenceUse<'a> {
+    pub reference: Reference<'a>,
+    pub source: ReferenceSource<'a>,
+}
+
+enum Value<'a> { Literal(&'a str), Template(Template<'a>) }
+
+struct Definition<'a> {
+    name: &'a str,
+    value: Value<'a>,
+}
+
+/// A reusable layer with unique Windows variable names. Original order is
+/// kept separately from the sorted lookup index.
+pub struct Layer<'a> {
+    definitions: Vec<Definition<'a>>,
+    names: NameIndex,
+}
+
+enum Plan { Ready(Vec<usize>), Cycle(Vec<usize>) }
+
+impl<'a> Layer<'a> {
+    /// Validate a caller-supplied selection and parse each template once.
+    pub fn new(&[(&'a str, Binding<'a>)] values) -> result<Self, Error> {
+        if values.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let mut names = NameIndex::default();
+        let mut definitions = Vec::with_capacity(values.len());
+        let mut units = 1;
+        for &(name, binding) in values {
+            let identifier = key(name)?;
+            let raw = match binding {
+                Binding::Literal(input) | Binding::Template(input) => input,
+            };
+            if raw.len() > 3 * MAX_UNITS { return err(Error::Limit); }
+            let length = raw.encode_utf16().count();
+            units += identifier.len() + length + 1;
+            if length > MAX_UNITS || units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+            let value = match binding {
+                Binding::Literal(input) => {
+                    if input.contains('\0') { return err(Error::Invalid); }
+                    Value::Literal(input)
+                }
+                Binding::Template(input) => Value::Template(Template::parse(input)?),
+            };
+            if names.insert(identifier, definitions.len())?.is_some() { return err(Error::Invalid); }
+            definitions.push(Definition { name, value });
+        }
+        ok(Self { definitions, names })
+    }
+
+    /// Include only present readings. Missing values leave the earlier layer
+    /// visible. An empty reading still contributes a binding.
+    pub fn from_snapshot(&'a Snapshot snapshot) -> result<Self, Error> {
+        let mut values = Vec::new();
+        for sample in snapshot.samples() {
+            if let Some(variable) = &sample.variable {
+                let value = if variable.expandable { Binding::Template(variable.value.as_str()) }
+                    else { Binding::Literal(variable.value.as_str()) };
+                values.push((sample.name.as_str(), value));
+            }
+        }
+        Self::new(&values)
+    }
+
+    /// Borrow the original name spellings in declaration order.
+    pub fn names(&self) -> Vec<&'a str> {
+        self.definitions.iter().map(|item| item.name).collect()
+    }
+
+    // Avoid copying the list of names just to visit definition positions.
+    pub(super) fn count(&self) -> usize { self.definitions.len() }
+
+    // A stack of layers uses exactly the same lookup rules as composition.
+    pub(super) fn position(&self, &[u16] identifier) -> result<option<usize>, Error> {
+        self.names.get(identifier)
+    }
+
+    // Borrow just the definition's name and parsed references. Literal
+    // values never need to be copied into an explanation.
+    pub(super) fn inputs(&self, usize index, Composition options)
+        -> (&'a str, option<&[Reference<'a>]>, bool) {
+        let item = &self.definitions[index];
+        let references = match &item.value {
+            Value::Template(template) => some(template.references()),
+            Value::Literal(_) => none(),
+        };
+        (item.name, references, item.appends_path(options))
+    }
+
+    // A self-reference always targets the prior block. In Once mode, other
+    // templates are also invisible until the whole layer has been evaluated.
+    pub(super) fn target(&self, usize owner, &[u16] identifier, Expansion expansion)
+        -> result<option<usize>, Error> {
+        let Some(index) = self.names.get(identifier)? else { return ok(none()); };
+        if index == owner { return ok(none()); }
+        if expansion == Expansion::Once && matches!(&self.definitions[index].value, Value::Template(_)) {
+            return ok(none());
+        }
+        ok(some(index))
+    }
+
+    /// Explain each occurrence in one definition before composing the layer.
+    /// Literal definitions have no references. Unknown definitions are an
+    /// input error. Use dependency_order separately to inspect cycles.
+    pub fn references(&self, &str name, &Block base, Expansion expansion)
+        -> result<Vec<ReferenceUse<'a>>, Error> {
+        let index = self.names.get(&key(name)?)?.ok_or(Error::Invalid)?;
+        let mut uses = Vec::new();
+        if let Value::Template(template) = &self.definitions[index].value {
+            for reference in template.references() {
+                let identifier = key(reference.name)?;
+                let source = match self.target(index, &identifier, expansion)? {
+                    Some(target) => {
+                        let item = &self.definitions[target];
+                        match &item.value {
+                            Value::Literal(_) => ReferenceSource::Literal(item.name),
+                            Value::Template(_) => ReferenceSource::Template(item.name),
+                        }
+                    }
+                    None if base.contains_key(&identifier)? => ReferenceSource::Base,
+                    None => ReferenceSource::Missing,
+                };
+                uses.push(ReferenceUse { reference: reference.clone(), source });
+            }
+        }
+        ok(uses)
+    }
+
+    /// List distinct placeholder names that would consult the base, in first
+    /// reference order. This makes no process or registry reads. An implicit
+    /// PATH append is independent of the explicit placeholders in this list.
+    pub fn external_names(&self, Expansion expansion) -> result<Vec<&'a str>, Error> {
+        let mut names = Vec::new();
+        let mut index = NameIndex::default();
+        for (owner, definition) in self.definitions.iter().enumerate() {
+            let Value::Template(template) = &definition.value else { continue; };
+            for reference in template.references() {
+                let identifier = key(reference.name)?;
+                if self.target(owner, &identifier, expansion)?.is_some() { continue; }
+                if index.insert(identifier, names.len())?.is_none() {
+                    if names.len() == MAX_ENTRIES { return err(Error::Limit); }
+                    names.push(reference.name);
+                }
+            }
+        }
+        ok(names)
+    }
+
+    // Resolve only references to other definitions.
+    fn dependencies(&self, usize index) -> result<Vec<usize>, Error> {
+        let mut edges = Vec::new();
+        if let Value::Template(template) = &self.definitions[index].value {
+            for reference in template.references() {
+                if let Some(target) = self.target(index, &key(reference.name)?, Expansion::Dependencies)? {
+                    edges.push(target);
+                }
+            }
+        }
+        ok(edges)
+    }
+
+    // Depth-first postorder with an explicit stack. Each definition is
+    // opened once and each reference visited once, including repeated names.
+    fn plan(&self) -> result<Plan, Error> {
+        let count = self.definitions.len();
+        let mut complete = vec![false; count];
+        let mut active = vec![None; count];
+        let mut stack = Vec::new();
+        let mut order = Vec::with_capacity(count);
+        for root in 0..count {
+            if complete[root] { continue; }
+            active[root] = some(0usize);
+            stack.push((root, self.dependencies(root)?.into_iter()));
+            while let Some((node, edges)) = stack.last_mut() {
+                let index = *node;
+                if let Some(next) = edges.next() {
+                    if complete[next] { continue; }
+                    if let Some(start) = active[next] {
+                        let mut cycle: Vec<_> = stack[start..].iter().map(|item| item.0).collect();
+                        cycle.push(next);
+                        return ok(Plan::Cycle(cycle));
+                    }
+                    active[next] = some(stack.len());
+                    stack.push((next, self.dependencies(next)?.into_iter()));
+                } else {
+                    let _ = stack.pop();
+                    complete[index] = true;
+                    active[index] = none();
+                    order.push(index);
+                }
+            }
+        }
+        ok(Plan::Ready(order))
+    }
+
+    /// Inspect dependencies before supplying a base or exposing any values.
+    pub fn dependency_order(&self) -> result<DependencyOrder<'a>, Error> {
+        let name = |i: usize| self.definitions[i].name;
+        ok(match self.plan()? {
+            Plan::Ready(order) => DependencyOrder::Ready(order.into_iter().map(name).collect()),
+            Plan::Cycle(cycle) => DependencyOrder::Cycle(cycle.into_iter().map(name).collect()),
+        })
+    }
+
+    /// Stage the new entries separately and inherit only unshadowed names.
+    /// Dependency cycles fail with Invalid. No application or parent process
+    /// variable is implicitly inherited.
+    pub fn compose(&self, &Block base, Composition options) -> result<Block, Error> {
+        let mut next = Block::new();
+        match options.expansion {
+            Expansion::Once => {
+                let mut templates = Vec::new();
+                for item in &self.definitions {
+                    match &item.value {
+                        Value::Literal(_) => item.apply(&mut next, base, none(), options)?,
+                        Value::Template(_) => templates.push(item),
+                    }
+                }
+                if !templates.is_empty() {
+                    let literals = next.clone();
+                    for item in templates { item.apply(&mut next, base, some(&literals), options)?; }
+                }
+            }
+            Expansion::Dependencies => {
+                let Plan::Ready(order) = self.plan()? else { return err(Error::Invalid); };
+                for index in order {
+                    self.definitions[index].apply(&mut next, base, none(), options)?;
+                }
+            }
+        }
+        next.inherit(base)?;
+        ok(next)
+    }
+}
+
+impl Definition<'_> {
+    // A template with an explicit prior PATH reference controls its own
+    // order and separators. The dependency trace uses this same decision.
+    fn appends_path(&self, Composition options) -> bool {
+        if options.user_path != UserPath::Append || !self.name.eq_ignore_ascii_case("PATH") {
+            return false;
+        }
+        match &self.value {
+            Value::Literal(_) => true,
+            Value::Template(template) => !template.references().iter()
+                .any(|reference| reference.name.eq_ignore_ascii_case("PATH")),
+        }
+    }
+
+    // Apply the requested path policy exactly once.
+    fn apply(&self, &mut Block block, &Block base, option<&Block> frozen, Composition options)
+        -> result<(), Error> {
+        let expanded;
+        let value = match &self.value {
+            Value::Literal(input) => *input,
+            Value::Template(template) => {
+                let visible = match frozen { Some(literals) => literals, None => &*block };
+                expanded = template.expand_over(visible, some(base), options.missing)?;
+                expanded.as_str()
+            }
+        };
+        if self.appends_path(options) { block.append_path(base, self.name, value) }
+        else { block.set(self.name, value) }
+    }
+}

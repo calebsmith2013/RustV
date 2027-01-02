@@ -20,6 +20,8 @@ Run Make from the repository root. The [Makefile](../Makefile) sets the default 
 | [linux.mk](linux.mk) | Linux archives and full SDK tests |
 | [lantern.mk](lantern.mk) | Lantern standalone, native and web compilers, adapter comparisons, tests and SDK archives |
 | [platform_http.mk](platform_http.mk) | Win64 and Android JSON clients for direct source builds and local transport tests |
+| [windows.mk](windows.mk) | Local Win64 API library, header layout checks, executable fixtures, examples and coverage |
+| [winldap.mk](winldap.mk) | Active Directory source library and offline host and Win64 tests |
 
 Use `make -n check-standard` to inspect a suite or `make -nB build/tensor.rs` to see the inputs to one generated module. For the programs behind these commands, see the [test index](../tests/README.md).
 

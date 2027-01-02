@@ -1,0 +1,320 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Read business vCards into lists of candidates for a reviewed edit.
+//! No link is dereferenced and neither the card name nor email selects a user.
+
+use super::{CardDetails, CardVersion, Error, Field, Profile, logic, mailbox};
+use super::card::{MAX_CARD, MAX_METHODS};
+use std::collections::BTreeSet;
+
+/// One work contact value in card order. Voice numbers have Telephone as
+/// their suggested field since a vCard cannot reliably identify an IP phone.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardMethod {
+    pub field: Field,
+    pub value: text,
+    /// An explicit PREF from 1 through 100, with 1 most preferred.
+    pub preference: option<u8>,
+}
+
+impl CardMethod {
+    /// Voice numbers can be assigned to either office or IP telephone.
+    /// A card provides no support for assigning an unrelated field.
+    pub fn supports(&self, Field field) -> bool {
+        self.field == field || (self.field == Field::Telephone && field == Field::IpPhone)
+    }
+}
+
+/// A bounded business card import. The name is for human review only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImportedCard {
+    version: CardVersion,
+    name: text,
+    methods: Vec<CardMethod>,
+}
+
+// Header tokens use ASCII letters, digits and hyphens. Keep groups separate
+// from property names so a grouped BEGIN or END cannot bypass framing.
+fn token(&str value) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+// Colons and semicolons inside quoted parameter values are data.
+fn split_line(&str line) -> result<(&str, Vec<&str>, &str), Error> {
+    let mut parts = Vec::new();
+    let mut quoted = false;
+    let mut start = 0;
+    for (at, b) in line.bytes().enumerate() {
+        if at > 4096 || parts.len() > 32 { return err(Error::Limit); }
+        if b == b'\x22' { quoted = !quoted; }
+        if quoted || !matches!(b, b';' | b':') { continue; }
+        parts.push(&line[start..at]);
+        start = at + 1;
+        if b == b':' {
+            let first = parts.remove(0);
+            let name = match first.split_once('.') {
+                Some((group, name)) if token(group) => name,
+                Some(_) => return err(Error::Invalid),
+                None => first,
+            };
+            if !token(name) { return err(Error::Invalid); }
+            return ok((name, parts, &line[start..]));
+        }
+    }
+    err(Error::Invalid)
+}
+
+// Quoted parameters may contain delimiters. Keep individual quoted values
+// intact until the parameter type determines whether a comma denotes a list.
+fn parameter_values(&str raw) -> result<Vec<&str>, Error> {
+    if raw.is_empty() || raw.chars().any(char::is_control) { return err(Error::Invalid); }
+    let mut values = Vec::new();
+    let mut rest = raw;
+    loop {
+        if values.len() >= 32 { return err(Error::Limit); }
+        if rest.is_empty() { return err(Error::Invalid); }
+        if let Some(body) = rest.strip_prefix('\x22') {
+            let (quoted, tail) = body.split_once('\x22').ok_or(Error::Invalid)?;
+            values.push(quoted);
+            if tail.is_empty() { break; }
+            rest = tail.strip_prefix(',').ok_or(Error::Invalid)?;
+        } else {
+            let end = rest.find(',').unwrap_or(rest.len());
+            let item = &rest[..end];
+            if item.is_empty() || item.contains('\x22') { return err(Error::Invalid); }
+            values.push(item);
+            if end == rest.len() { break; }
+            rest = &rest[end + 1..];
+        }
+    }
+    ok(values)
+}
+
+#[derive(Default)]
+struct Parameters {
+    types: BTreeSet<text>,
+    uri: bool,
+    preference: option<u8>,
+}
+
+impl Parameters {
+    // Recognize quoted and unquoted type lists. An encoding parameter could
+    // change the meaning of the proposed text, so reject it on imported fields.
+    fn parse(&[&str] parts, CardVersion version, bool telephone) -> result<Self, Error> {
+        let mut params = Self::default();
+        let mut has_value = false;
+        let mut charset = false;
+        for part in parts {
+            let (key, raw) = part.split_once('=').ok_or(Error::Invalid)?;
+            if !token(key) { return err(Error::Invalid); }
+            let values = parameter_values(raw)?;
+            match key.to_ascii_uppercase().as_str() {
+                "TYPE" => {
+                    for kind in values.iter().flat_map(|value| value.split(',')) {
+                        if !token(kind) { return err(Error::Invalid); }
+                        params.types.insert(kind.to_ascii_lowercase());
+                    }
+                }
+                "VALUE" => {
+                    if has_value { return err(Error::Invalid); }
+                    has_value = true;
+                    let [value] = values.as_slice() else { return err(Error::Invalid); };
+                    params.uri = match value.to_ascii_lowercase().as_str() {
+                        "uri" if version == CardVersion::V4 => true,
+                        "phone-number" if version == CardVersion::V3 && telephone => false,
+                        "text" => false,
+                        _ => return err(Error::Invalid),
+                    };
+                }
+                "PREF" => {
+                    if version == CardVersion::V3 { return err(Error::Invalid); }
+                    let [value] = values.as_slice() else { return err(Error::Invalid); };
+                    if params.preference.is_some() || (value.len() > 2 && *value != "100")
+                        || !value.bytes().all(|b| b.is_ascii_digit()) {
+                        return err(Error::Invalid);
+                    }
+                    let rank = value.parse::<u8>().map_err(|_| Error::Invalid)?;
+                    if !(1..=100).contains(&rank) { return err(Error::Invalid); }
+                    params.preference = some(rank);
+                }
+                "CHARSET" if version == CardVersion::V3 && !charset => {
+                    let [value] = values.as_slice() else { return err(Error::Invalid); };
+                    if !value.eq_ignore_ascii_case("UTF-8") { return err(Error::Invalid); }
+                    charset = true;
+                }
+                "ENCODING" | "CHARSET" => return err(Error::Invalid),
+                _ => (),
+            }
+        }
+        if version == CardVersion::V3 && params.types.contains("pref") {
+            params.preference = some(1);
+        }
+        ok(params)
+    }
+
+    // Preserve multiple values for manual selection. Reject a single number
+    // with mutually ambiguous destination categories.
+    fn phone(&self) -> result<Field, Error> {
+        let mut target = None;
+        for (kind, field) in [("cell", Field::Mobile), ("pager", Field::Pager), ("fax", Field::Fax)] {
+            if self.types.contains(kind) && target.replace(field).is_some() {
+                return err(Error::Invalid);
+            }
+        }
+        ok(target.unwrap_or(Field::Telephone))
+    }
+}
+
+#[derive(Default)]
+struct Contents {
+    name: option<text>,
+    methods: Vec<CardMethod>,
+    details: CardDetails,
+}
+
+impl Contents {
+    // Process one unfolded property in isolation. The caller associates a
+    // failure with its first physical line, including for folded properties.
+    fn property(&mut self, &str line, bool include_details, CardVersion version) -> result<(), Error> {
+        let (key, parts, raw) = split_line(line)?;
+        let key = key.to_ascii_uppercase();
+        match key.as_str() {
+            "BEGIN" | "END" | "VERSION" => return err(Error::Invalid),
+            "FN" | "EMAIL" | "TEL" => (),
+            "N" if version == CardVersion::V3 => (),
+            "N" | "ORG" | "TITLE" | "ADR" if include_details => (),
+            _ => return ok(()),
+        }
+        let params = Parameters::parse(&parts, version, key == "TEL")?;
+        if key == "FN" {
+            if self.name.is_some() || params.uri { return err(Error::Invalid); }
+            if raw.len() > 3 * 4096 { return err(Error::Limit); }
+            let display = logic::rv__card_component(raw.into(), 4096, false).ok_or(Error::Invalid)?;
+            if display.trim().is_empty() { return err(Error::Invalid); }
+            self.name = some(display);
+            return ok(());
+        }
+        if params.types.contains("home") { return ok(()); }
+        if matches!(key.as_str(), "TEL" | "EMAIL" | "ADR") && !params.types.contains("work") {
+            return ok(());
+        }
+        if key != "TEL" && key != "EMAIL" {
+            if params.uri { return err(Error::Invalid); }
+            return self.details.add(&key, raw);
+        }
+        if self.methods.len() >= MAX_METHODS { return err(Error::Limit); }
+        let field = if key == "EMAIL" { Field::Mail } else { params.phone()? };
+        if raw.len() > 3 * field.capacity() { return err(Error::Limit); }
+        let value = if params.uri {
+            if field == Field::Mail { return err(Error::Invalid); }
+            logic::rv__card_global_phone(raw.into())
+        } else {
+            logic::rv__card_single(raw.into(), field.capacity() as u64)
+        }.ok_or(Error::Invalid)?;
+        if field == Field::Mail && (!mailbox(&value) || value.contains(':')) {
+            return err(Error::Invalid);
+        }
+        self.methods.push(CardMethod { field, value, preference: params.preference });
+        ok(())
+    }
+}
+
+impl ImportedCard {
+    /// Accept a single UTF-8 vCard 4.0 with one FN. Only explicitly work-tagged
+    /// TEL and EMAIL properties are candidates. Home and unrelated fields are
+    /// ignored. Telephone URIs must be global numbers without URI parameters.
+    pub fn parse(&str input) -> result<Self, Error> {
+        Self::parse_as(input, CardVersion::V4)
+    }
+
+    /// Require the selected version. A 3.0 TYPE=pref is a first preference.
+    /// Only UTF-8 text is accepted, without encoded field bodies.
+    pub fn parse_as(&str input, CardVersion version) -> result<Self, Error> {
+        Self::read(input, false, version).map(|(card, _)| card)
+    }
+
+    /// Also decode structured names, organizations, titles and work addresses
+    /// for display. A malformed selected detail fails the complete import.
+    pub fn parse_with_details(&str input) -> result<(Self, CardDetails), Error> {
+        Self::parse_with_details_as(input, CardVersion::V4)
+    }
+
+    /// Include the selected version's structured contact properties.
+    pub fn parse_with_details_as(&str input, CardVersion version) -> result<(Self, CardDetails), Error> {
+        Self::read(input, true, version)
+    }
+
+    // Share framing, escaping and work/home selection across both projections.
+    fn read(&str input, bool include_details, CardVersion version) -> result<(Self, CardDetails), Error> {
+        if input.len() > MAX_CARD { return err(Error::Limit); }
+        let mut lines = super::card_file::Lines::default();
+        let body = input.strip_prefix('\u{feff}').unwrap_or(input);
+        for line in body.split_inclusive('\n') { lines.push(line)?; }
+        Self::unfolded(lines.as_slice(), include_details, version).map_err(|(_, error)| error)
+    }
+
+    // Require a complete single card even when a file contains many records.
+    pub(super) fn unfolded(&[(usize, text)] lines, bool include_details, CardVersion version)
+        -> result<(Self, CardDetails), (usize, Error)> {
+        let [begin, properties @ .., end] = lines else { return err((0, Error::Invalid)); };
+        if !begin.1.eq_ignore_ascii_case("BEGIN:VCARD") { return err((begin.0, Error::Invalid)); }
+        if !end.1.eq_ignore_ascii_case("END:VCARD") { return err((end.0, Error::Invalid)); }
+        // Version 4 requires its marker immediately after BEGIN. Older
+        // business cards can put VERSION after other properties.
+        let mut marked = false;
+        let mut contents = Contents::default();
+        for (offset, line) in properties {
+            if line.eq_ignore_ascii_case(version.marker()) {
+                if marked { return err((*offset, Error::Invalid)); }
+                marked = true;
+                continue;
+            }
+            if !marked && version == CardVersion::V4 { return err((*offset, Error::Invalid)); }
+            contents.property(line, include_details, version).map_err(|error| (*offset, error))?;
+        }
+        if !marked || (version == CardVersion::V3 && contents.details.names.is_empty()) {
+            return err((end.0, Error::Invalid));
+        }
+        let name = contents.name.ok_or((end.0, Error::Invalid))?;
+        ok((Self { version, name, methods: contents.methods }, contents.details))
+    }
+
+    /// The validated version of this record, including in a mixed file.
+    pub fn version(&self) -> CardVersion { self.version }
+
+    /// The card's display name for comparison with the selected profile.
+    pub fn name(&self) -> &str { &self.name }
+
+    /// Borrow all supported work methods, including repeated types. Preference
+    /// ranks never reorder the entries or implicitly select an edit.
+    pub fn methods(&self) -> &[CardMethod] { &self.methods }
+
+    /// Map explicitly chosen zero-based method indices to requested fields
+    /// of an existing profile. Omit unchanged values. A voice number may be
+    /// assigned to IpPhone. No missing card value can clear a directory field.
+    pub fn edits(&self, &Profile target, &[(usize, Field)] choices) -> result<Vec<(Field, text)>, Error> {
+        let mut edits = self.selected(target, choices)?;
+        edits.retain(|(field, value)| target.value(*field) != some(value.as_str()));
+        ok(edits)
+    }
+
+    // Keep unchanged selections here. Selecting the original value in a draft
+    // must also undo any earlier proposal for that field.
+    pub(super) fn selected(&self, &Profile target, &[(usize, Field)] choices)
+        -> result<Vec<(Field, text)>, Error> {
+        if choices.len() > self.methods.len() { return err(Error::Invalid); }
+        let mut used = BTreeSet::new();
+        let mut fields = BTreeSet::new();
+        let mut edits = Vec::new();
+        for &(index, field) in choices {
+            let method = self.methods.get(index).ok_or(Error::Invalid)?;
+            if !used.insert(index) || !fields.insert(field) {
+                return err(Error::Invalid);
+            }
+            if !method.supports(field) { return err(Error::Invalid); }
+            target.validate(field, &method.value)?;
+            edits.push((field, method.value.clone()));
+        }
+        ok(edits)
+    }
+}

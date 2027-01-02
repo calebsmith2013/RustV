@@ -1,0 +1,264 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows desktop, domain, environment and resource APIs for native RustV
+//! applications. Windows handles and allocated buffers stay inside the library.
+#![cfg(windows)]
+
+pub mod accessibility;
+pub mod affiliation;
+pub mod appearance;
+pub mod breaks;
+pub mod calendar;
+pub mod canonical;
+pub mod changes;
+pub mod clock;
+pub mod collation;
+pub mod configuration;
+pub mod console;
+pub mod desktop;
+pub mod dialogs;
+pub mod distinguished;
+pub mod documents;
+pub mod domain;
+pub mod domain_profiles;
+pub mod dpi;
+mod effective;
+pub mod encoding;
+pub mod energy;
+pub mod env_file;
+pub mod env_schema;
+pub mod env_session;
+pub mod environment;
+mod environment_layer;
+pub mod files;
+pub mod filetime;
+pub mod folders;
+pub mod guid;
+pub mod icalendar;
+pub mod identity;
+pub mod idn;
+pub mod ini;
+pub mod input;
+pub mod intervals;
+mod language_priority;
+pub mod languages;
+pub mod layout;
+pub mod lists;
+pub mod locale;
+pub mod locations;
+pub mod meetings;
+pub mod memory;
+mod merge;
+pub use merge::{MergeChoice, MergeState};
+pub mod monitors;
+mod optional;
+pub mod overlays;
+pub mod package;
+pub mod paper;
+pub mod path_list;
+pub mod paths;
+pub mod policy;
+pub mod power;
+pub mod power_events;
+pub mod process;
+pub mod profile;
+pub mod recurrence;
+pub mod regional;
+pub mod regions;
+mod registry;
+pub mod resources;
+pub mod scenarios;
+pub mod schedule;
+pub mod settings;
+pub mod storage;
+pub mod system;
+pub mod tables;
+mod template;
+pub mod text_index;
+pub mod timers;
+pub mod timezone;
+pub mod typography;
+pub mod unicode;
+pub mod version;
+pub mod volume;
+pub mod workplace;
+pub mod zone_ids;
+
+use std::cmp::Ordering;
+
+/// Keep error namespaces distinct without retaining names, paths or values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Limit,
+    Malformed,
+    Unavailable,
+    Win32(u32),
+    HResult(i32),
+    NtStatus(i32),
+    Icu(i32),
+}
+
+impl std::fmt::Display for Error {
+    // Format the original status for diagnostics without exposing the input.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        match self {
+            Self::Invalid => out.write_str("invalid Windows input"),
+            Self::Limit => out.write_str("Windows value exceeds the size limit"),
+            Self::Malformed => out.write_str("invalid Windows response"),
+            Self::Unavailable => out.write_str("Windows resource unavailable"),
+            Self::Win32(code) => write!(out, "Windows error {code}"),
+            Self::HResult(code) => write!(out, "HRESULT 0x{code:08X}"),
+            Self::NtStatus(code) => write!(out, "NTSTATUS 0x{code:08X}"),
+            Self::Icu(code) => write!(out, "ICU error {code}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+// ICU reports success or warnings as nonpositive UErrorCode values. Its
+// lengths exclude the terminator. Reject a truncated or unterminated result.
+fn icu_text(&[u16] output, i32 length, i32 status) -> result<text, Error> {
+    if status == 15 || status == -124 { return err(Error::Limit); }
+    if status > 0 { return err(Error::Icu(status)); }
+    if length < 0 { return err(Error::Malformed); }
+    if length as usize >= output.len() { return err(Error::Limit); }
+    decoded(output, length as usize)
+}
+
+// FILETIME is two DWORDs with four-byte alignment. Preserve this layout when
+// embedding a timestamp in another Windows structure.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct FileTime {
+    low: u32,
+    high: u32,
+}
+
+impl FileTime {
+    // Join the little-endian halves without an unaligned u64 pointer cast.
+    fn ticks(self) -> u64 {
+        (u64::from(self.high) << 32) | u64::from(self.low)
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Read the status of the immediately preceding call on this thread.
+    fn GetLastError() -> u32;
+    // Reset stale status before APIs that can also return zero on success.
+    fn SetLastError(u32 code);
+    // Windows ordinal comparison with the system uppercase table.
+    fn CompareStringOrdinal(*const u16 left, i32 left_len, *const u16 right,
+        i32 right_len, i32 ignore_case) -> i32;
+}
+
+// A successful empty or unknown result can otherwise look like a prior failure.
+fn clear_error() {
+    // SAFETY: SetLastError takes no pointers and updates thread-local state.
+    unsafe { SetLastError(0); }
+}
+
+// Capture an API failure before allocation or resource cleanup can replace it.
+fn last_error() -> Error {
+    // SAFETY: GetLastError takes no pointers and reads thread-local state.
+    Error::Win32(unsafe { GetLastError() })
+}
+
+// Use identical name comparisons for environment variables and settings.
+// Compare the explicitly counted slices, including any shared terminators.
+fn ordinal(&[u16] left, &[u16] right) -> result<Ordering, Error> {
+    let a = i32::try_from(left.len()).map_err(|_| Error::Limit)?;
+    let b = i32::try_from(right.len()).map_err(|_| Error::Limit)?;
+    // SAFETY: both slices are readable for the exact lengths passed here.
+    match unsafe { CompareStringOrdinal(left.as_ptr(), a, right.as_ptr(), b, 1) } {
+        1 => ok(Ordering::Less),
+        2 => ok(Ordering::Equal),
+        3 => ok(Ordering::Greater),
+        0 => err(last_error()),
+        _ => err(Error::Malformed),
+    }
+}
+
+// Search a sorted table without suppressing ordinal comparison failures.
+fn locate<T>(&[T] entries, &[u16] name, impl Fn(&T) -> &[u16] identifier)
+    -> result<(usize, bool), Error> {
+    let mut start = 0;
+    let mut end = entries.len();
+    while start < end {
+        let mid = start + (end - start) / 2;
+        match ordinal(identifier(&entries[mid]), name)? {
+            Ordering::Less => start = mid + 1,
+            Ordering::Equal => return ok((mid, true)),
+            Ordering::Greater => end = mid,
+        }
+    }
+    ok((start, false))
+}
+
+// Keep the application-visible order independent of the Windows lookup order.
+#[derive(Default)]
+struct NameIndex(Vec<(Vec<u16>, usize)>);
+
+impl NameIndex {
+    // Index a new name, or return the original position on a case-insensitive match.
+    fn insert(&mut self, Vec<u16> key, usize index) -> result<option<usize>, Error> {
+        let (pos, found) = locate(&self.0, &key, |entry| &entry.0)?;
+        if found { return ok(some(self.0[pos].1)); }
+        self.0.insert(pos, (key, index));
+        ok(none())
+    }
+
+    // Resolve a name to its position in the original list.
+    fn get(&self, &[u16] key) -> result<option<usize>, Error> {
+        let (pos, found) = locate(&self.0, key, |entry| &entry.0)?;
+        ok(found.then(|| self.0[pos].1))
+    }
+}
+
+// Accept a bounded UTF-16 input and append a single terminal zero.
+fn wide(&str value, usize limit) -> result<Vec<u16>, Error> {
+    if value.len() > limit * 3 { return err(Error::Limit); }
+    if value.contains('\0') { return err(Error::Invalid); }
+    let mut units: Vec<_> = value.encode_utf16().take(limit + 1).collect();
+    if units.len() > limit { return err(Error::Limit); }
+    units.push(0);
+    ok(units)
+}
+
+// The count excludes the terminator. Never truncate at an embedded zero
+// or silently substitute replacement characters for malformed UTF-16.
+fn decoded(&[u16] buffer, usize count) -> result<text, Error> {
+    if buffer.get(count) != some(&0) || buffer[..count].contains(&0) {
+        return err(Error::Malformed);
+    }
+    String::from_utf16(&buffer[..count]).map_err(|_| Error::Malformed)
+}
+
+// Decode a Windows multistring without dropping later entries after an
+// interior empty string. Empty registry lists can have just one terminator.
+fn decoded_list(&[u16] units) -> result<Vec<text>, Error> {
+    if units == [0] || units == [0, 0] { return ok(Vec::new()); }
+    let body = units.strip_suffix(&[0, 0]).ok_or(Error::Malformed)?;
+    let mut values = Vec::new();
+    for part in body.split(|word| *word == 0) {
+        if part.is_empty() { return err(Error::Malformed); }
+        values.push(String::from_utf16(part).map_err(|_| Error::Malformed)?);
+    }
+    ok(values)
+}
+
+// The caller holds a Windows allocation containing a terminated UTF-16 string.
+// Scan only through the first NUL, then copy before the owner releases it.
+unsafe fn copy_wide(*const u16 data, usize limit) -> result<Vec<u16>, Error> {
+    if data.is_null() { return err(Error::Malformed); }
+    for count in 0..=limit {
+        // SAFETY: each previous code unit was nonzero in the live string.
+        if unsafe { *data.add(count) } == 0 {
+            // SAFETY: all count units just read belong to the same allocation.
+            return ok(unsafe { std::slice::from_raw_parts(data, count) }.to_vec());
+        }
+    }
+    err(Error::Limit)
+}

@@ -1,0 +1,104 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows GUIDs for SDK calls, persisted settings and directory object IDs.
+
+use super::Error;
+
+/// A GUID in the native layout of the Windows SDK. Equality compares all
+/// sixteen bytes, including the variant and version bits.
+#[repr(C, align(4))]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Guid([u8; 16]);
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    // Fill one writable SDK GUID without sharing a COM interface.
+    fn CoCreateGuid(*mut Guid output) -> i32;
+}
+
+// Data1, Data2 and Data3 are little-endian on Windows. Data4 consists of
+// eight independent octets. The same permutation works in both directions.
+fn reorder([u8; 16] bytes) -> [u8; 16] {
+    let mut output = bytes;
+    output[0..4].reverse();
+    output[4..6].reverse();
+    output[6..8].reverse();
+    output
+}
+
+impl Guid {
+    /// The SDK's GUID_NULL. Directory object and tenant IDs exclude this value.
+    pub const NIL: Self = Self([0; 16]);
+
+    /// Request a new persistent identifier for an application object.
+    pub fn create() -> result<Self, Error> {
+        let mut output = Self::NIL;
+        // SAFETY: output has the size and alignment of a GUID.
+        let code = unsafe { CoCreateGuid(&mut output) };
+        if code != 0 { return err(Error::HResult(code)); }
+        if output == Self::NIL { return err(Error::Malformed); }
+        ok(output)
+    }
+
+    /// Preserve the binary layout used by Windows and AD objectGUID.
+    pub fn from_windows_bytes([u8; 16] bytes) -> Self { Self(bytes) }
+
+    /// Copy bytes suitable for a native GUID or WinLDAP Guid::from_windows_bytes.
+    pub fn to_windows_bytes(self) -> [u8; 16] { self.0 }
+
+    /// Accept a UUID in network byte order, as in its printed spelling.
+    pub fn from_uuid_bytes([u8; 16] bytes) -> Self { Self(reorder(bytes)) }
+
+    /// Return a UUID in network byte order.
+    pub fn to_uuid_bytes(self) -> [u8; 16] { reorder(self.0) }
+
+    /// Accept the 32 printed UUID digits as one integer in display order.
+    pub fn from_u128(u128 value) -> Self { Self::from_uuid_bytes(value.to_be_bytes()) }
+
+    /// Return the 32 displayed hexadecimal digits as a single integer.
+    pub fn to_u128(self) -> u128 { u128::from_be_bytes(self.to_uuid_bytes()) }
+
+    /// Accept exactly 8-4-4-4-12 hexadecimal digits and dashes. Parsing never
+    /// consults COM registration or attempts to resolve a program identifier.
+    pub fn parse(&str value) -> result<Self, Error> {
+        if value.len() != 36 { return err(Error::Invalid); }
+        let mut bytes = [0u8; 16];
+        let mut digit = 0;
+        for (index, byte) in value.bytes().enumerate() {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                if byte != b'-' { return err(Error::Invalid); }
+                continue;
+            }
+            let nibble = match byte {
+                b'0'..=b'9' => byte - b'0',
+                b'a'..=b'f' => byte - b'a' + 10,
+                b'A'..=b'F' => byte - b'A' + 10,
+                _ => return err(Error::Invalid),
+            };
+            let slot = &mut bytes[digit / 2];
+            *slot = (*slot << 4) | nibble;
+            digit += 1;
+        }
+        ok(Self::from_uuid_bytes(bytes))
+    }
+
+    /// Require the braced Windows spelling used by NameUniqueId.
+    pub fn parse_windows(&str value) -> result<Self, Error> {
+        let inner = value.strip_prefix('{').and_then(|s| s.strip_suffix('}')).ok_or(Error::Invalid)?;
+        Self::parse(inner)
+    }
+
+    /// Return a braced Windows spelling. Display omits the braces.
+    pub fn braced(self) -> text { format!("{{{self}}}") }
+}
+
+impl std::fmt::Display for Guid {
+    // Keep the same lowercase format as the native directory client.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> output) -> std::fmt::Result {
+        for (index, byte) in self.to_uuid_bytes().iter().enumerate() {
+            if matches!(index, 4 | 6 | 8 | 10) { output.write_str("-")?; }
+            write!(output, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}

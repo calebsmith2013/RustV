@@ -1,0 +1,519 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Offline contact and container fixtures shared by the host and Win64 runs.
+
+use super::*;
+use std::time::{Duration, UNIX_EPOCH};
+
+#[path = "checks_exchange.rs"]
+mod exchange;
+
+const ACCOUNT: UserKey<'static> = UserKey::Account("test51");
+const CHILD: &str = r"OU=East\, Lab,OU=Research,DC=example,DC=org";
+
+// Enforce the scope and projected column list. Discard unrequested fields
+// exactly as a server would, so an accidental extra dependency fails the test.
+pub(super) fn project(mut Page reply, &str base, &str predicate, &[&'static str] names,
+    bool subtree, usize limit) -> result<Page, Error> {
+    assert_eq!(names.len(), names.iter().collect::<BTreeSet<_>>().len());
+    assert!(inside(base, BASE) && reply.entries.len() <= limit);
+    assert!(names.contains(&"distinguishedName") && !names.contains(&"memberOf"));
+    if subtree {
+        assert!(predicate.contains(r"(memberOf=CN=Lab \281\29\2a,DC=example,DC=org)"));
+        assert!(predicate.contains("(objectCategory=person)(objectClass=user)(!(userAccountControl:"));
+        assert!(IDENTITY.iter().all(|name| names.contains(name)) && limit <= LOOKUP);
+    } else {
+        assert_eq!(limit, 1);
+        assert!(!names.contains(&"userAccountControl"));
+    }
+    for entry in &mut reply.entries {
+        if !subtree { assert_eq!(entry.string("distinguishedName")?, base); }
+        entry.0.retain(|name, _| names.contains(name));
+    }
+    ok(reply)
+}
+
+// Reuse the normal startup exchange and reject every write on this transport.
+fn script(Vec<Vec<Entry>> reads) -> Directory {
+    let pages = reads.into_iter().map(|entries| ok(page(entries, &[]))).collect();
+    let mut fixture = fake(root(false), pages, false);
+    fixture.contacts = true;
+    open(fixture).unwrap()
+}
+
+// Stable identity, date, mail, alternate phones and multilingual business name.
+fn contact(u8 index, u64 version, &str phone) -> Entry {
+    let mut row = user(index, version, phone);
+    for (key, value) in [
+        ("mail", "lab@example.org"), ("userPrincipalName", "person@example.org"),
+        ("givenName", "Renée"), ("sn", "Lake"), ("cn", "Renée Lake"),
+        ("title", "Technician"), ("physicalDeliveryOfficeName", "North"),
+        ("company", "Example, Ltd"), ("department", "Research"), ("l", "London"),
+        ("streetAddress", "1 West Street\r\nLab 2"), ("postalCode", "W1"), ("co", "UK"), ("c", "GB"),
+        ("whenCreated", "19700101000000.0000001Z"), ("whenChanged", "20240229143758.0Z"),
+        ("preferredLanguage", "fr, en;q=0.8, en-US;q=0, *;q=0.2"), ("mobile", "+12025550110"),
+        ("manager", "CN=User 2,OU=Research,DC=example,DC=org"),
+    ] { add(&mut row, key, value); }
+    row.0.insert("otherTelephone", vec![b"205".to_vec(), b"201".to_vec()]);
+    row.0.insert("roomNumber", vec![b"03".to_vec(), b"01".to_vec()]);
+    row.0.insert("postOfficeBox", vec![b"Box 5".to_vec(), b"Box 1".to_vec()]);
+    row.0.insert("proxyAddresses", vec![b"SMTP:lab@example.org".to_vec(),
+        b"smtp:team@example.org".to_vec(), b"smtp:LAB@example.org".to_vec(), b"X400:other".to_vec()]);
+    row
+}
+
+// A full projection includes overlapping attributes which must only be read once.
+fn request() -> ContactRequest<'static> {
+    ContactRequest {
+        options: ContactOptions { fields: &[Field::Telephone, Field::Mail, Field::Mobile],
+            address: true, phones: &[PhoneKind::Office, PhoneKind::Mobile],
+            email_addresses: true, language: true },
+        names: &NamePart::CARD, organization: &[OrganizationPart::Company, OrganizationPart::RoomNumbers,
+            OrganizationPart::Department, OrganizationPart::Office, OrganizationPart::JobTitle],
+        post_office_boxes: true, dates: true,
+    }
+}
+
+// Resolve one row through the actual projection and account checks.
+fn details(u8 index, u64 version, &str phone) -> ContactDetails {
+    let mut client = script(vec![vec![contact(index, version, phone)]]);
+    client.find_selected(UserKey::Account(&format!("test{index}")), request()).unwrap().unwrap()
+}
+
+// Verify qualifying DNS names and UPN, ordinary and binary lookup keys.
+#[test]
+fn exact_contact_lookups_apply_the_same_scope() {
+    let id = Guid::parse_windows(&format!("{{{FIRST}}}")).unwrap();
+    assert_eq!(Guid::from_windows_bytes(id.to_windows_bytes()).unwrap(), id);
+    assert!(Guid::parse_windows(FIRST).is_err());
+    let mut client = script((0..5).map(|_| vec![contact(51, 7, "100")]).collect());
+    assert_eq!(client.domain(), DOMAIN);
+    assert_eq!(client.dns_domain().as_deref(), Some("example.org"));
+    assert_eq!(domain_dn("example.org").unwrap(), DOMAIN);
+    assert!(domain_dn("bad..domain").is_err());
+    assert!(matches!(client.find_user(UserKey::DnsAccount(r"other.org\test51")), Err(Error::Scope)));
+    let mut person = client.find_user(UserKey::DnsAccount(r"EXAMPLE.ORG\test51")).unwrap().unwrap();
+    assert_eq!(person.id, id);
+    assert!(person.expires_at().unwrap().is_none());
+    person.expires = 116444736000000000;
+    assert_eq!(person.expires_at().unwrap(), Some(UNIX_EPOCH));
+    let dn = person.distinguished_name().unwrap();
+    assert_eq!(dn.parent(), Some(BASE));
+    assert_eq!(dn.domain_labels().unwrap(), ["example", "org"]);
+    let address = client.find_address(UserKey::Mail("LAB@example.org")).unwrap().unwrap();
+    assert_eq!(address.street, "1 West Street\nLab 2");
+    let card = client.find_contact(UserKey::Principal("person@example.org"), &[Field::Telephone])
+        .unwrap().unwrap();
+    assert_eq!(card.profile.value(Field::Telephone), Some("100"));
+    assert!(!card.profile.requested(Field::Mail));
+    assert!(card.address == address);
+    assert_eq!(client.addresses(&[id]).unwrap()[0].surname, "Lake");
+    assert_eq!(client.find_user(UserKey::Dn(&person.dn)).unwrap().unwrap().id, id);
+    let mut client = script(vec![vec![contact(51, 7, "")], vec![user(2, 8, "101")],
+        vec![contact(51, 7, "")], vec![user(2, 8, "101")]]);
+    let manager = client.manager(id).unwrap().unwrap();
+    let profile = client.manager_profile(id, &[Field::Telephone]).unwrap().unwrap();
+    assert_eq!(manager.id, profile.user().id);
+    assert_eq!(profile.value(Field::Telephone), Some("101"));
+    let mut bad = contact(51, 7, "");
+    add(&mut bad, "manager", "CN=Other,DC=example,DC=org");
+    assert!(script(vec![vec![bad]]).manager(id).unwrap().is_none());
+}
+
+// Optional sections may coexist without implicitly adding editable fields.
+#[test]
+fn selected_details_are_independent() {
+    let mut client = script((0..7).map(|_| vec![contact(51, 7, "100")]).collect());
+    let full = details(51, 7, "100");
+    let phones = client.find_phones(ACCOUNT, &[PhoneKind::Office, PhoneKind::Mobile]).unwrap().unwrap();
+    assert!(full.phones() == Some(&phones));
+    assert_eq!(phones.lists[0].alternatives, ["201", "205"]);
+    assert_eq!(phones.lists[0].primary.as_deref(), Some("100"));
+    let address = client.find_email_addresses(ACCOUNT).unwrap().unwrap();
+    assert!(full.email_addresses() == Some(&address));
+    assert_eq!(address.primary_smtp.as_deref(), Some("lab@example.org"));
+    assert_eq!(address.smtp_aliases, ["team@example.org"]);
+    let language = client.find_language(ACCOUNT).unwrap().unwrap();
+    assert!(full.language() == Some(&language));
+    let preferences = language.priority().unwrap().unwrap();
+    assert_eq!(preferences.ranges()[1].quality, 800);
+    let tags = ["en-US", "es", "fr-CA", "fr-FR", "en-GB"];
+    assert_eq!(preferences.ranked(&tags).unwrap(), [2, 3, 4, 1]);
+    assert_eq!(preferences.ranked_with(&tags, &[3, 2]).unwrap(), [3, 2, 4, 1]);
+    assert_eq!(preferences.choose(&tags).unwrap(), Some(2));
+    for raw in ["", "fr;q=1.2", "fr,*;q=-1", "en,EN", "en_US", "fr;q=0.0001"] {
+        assert!(LanguagePriority::parse(raw).is_err());
+    }
+    let names = client.find_names(ACCOUNT, &NamePart::CARD).unwrap().unwrap();
+    assert!(full.names() == Some(&names));
+    assert_eq!(names.parts().len(), 5);
+    assert_eq!(names.value(NamePart::Given).unwrap(), Some("Renée"));
+    assert_eq!(names.preferred(&[NamePart::Middle, NamePart::Surname]).unwrap(),
+        Some((NamePart::Surname, "Lake")));
+    assert_eq!(names.join(&[NamePart::Given, NamePart::Middle, NamePart::Surname], " ").unwrap()
+        .as_deref(), Some("Renée Lake"));
+    assert!(names.value(NamePart::Display).is_err());
+    let org = client.find_organization(ACCOUNT, request().organization).unwrap().unwrap();
+    assert!(full.organization() == Some(&org));
+    assert_eq!(org.parts().len(), 5);
+    assert_eq!(org.values(OrganizationPart::RoomNumbers).unwrap(), ["01", "03"]);
+    assert_eq!(org.scalar(OrganizationPart::Company).unwrap(), Some("Example, Ltd"));
+    assert!(org.scalar(OrganizationPart::RoomNumbers).is_err());
+    assert_eq!(full.post_office_boxes().unwrap(), ["Box 1", "Box 5"]);
+    let dates = client.find_dates(ACCOUNT).unwrap().unwrap();
+    assert!(full.dates() == Some(&dates));
+    assert_eq!(dates.created, Some(UNIX_EPOCH + Duration::from_nanos(100)));
+    assert!(dates.changed.unwrap() > UNIX_EPOCH);
+    let view = client.find_dated_details(ACCOUNT, ContactOptions { phones: &[PhoneKind::Office],
+        ..ContactOptions::default() }).unwrap().unwrap();
+    assert!(!view.profile().requested(Field::Telephone));
+    assert!(view.dates() == full.dates() && view.address().is_none());
+}
+
+// Reject malformed scalar, list and date data only when requested.
+#[test]
+fn invalid_sections_do_not_leak_partial_contacts() {
+    for (key, value) in [("whenCreated", "20230229000000.0Z"), ("whenChanged", "20240101000000+0100"),
+        ("whenCreated", "16001231235959Z"), ("mail", "a\nb"), ("proxyAddresses", "SMTP:malformed"),
+        ("streetAddress", "a\0b")] {
+        let mut row = contact(51, 8, "100");
+        add(&mut row, key, value);
+        assert!(script(vec![vec![row]]).find_selected(ACCOUNT, request()).is_err(), "{key}");
+    }
+    let mut row = contact(51, 8, "100");
+    row.0.get_mut("proxyAddresses").unwrap().push(b"SMTP:second@example.org".to_vec());
+    assert!(matches!(script(vec![vec![row]]).find_email_addresses(ACCOUNT), Err(Error::Read)));
+    let mut client = script(vec![]);
+    assert!(client.find_names(ACCOUNT, &[NamePart::Given, NamePart::Given]).is_err());
+    assert!(client.find_phones(ACCOUNT, &[]).is_err());
+    assert!(client.find_organization(ACCOUNT, &[OrganizationPart::Office, OrganizationPart::Office]).is_err());
+}
+
+// A container is never a user even when its address shares field names.
+fn office(&str dn, u64 version, u8 identity) -> Entry {
+    let mut row = Entry(Values::new());
+    row.0.insert("objectGUID", vec![vec![identity; 16]]);
+    add(&mut row, "distinguishedName", dn);
+    add(&mut row, "name", "East, Lab");
+    add(&mut row, "objectClass", "organizationalUnit");
+    add(&mut row, "uSNChanged", &version.to_string());
+    add(&mut row, "physicalDeliveryOfficeName", "East");
+    add(&mut row, "whenCreated", "19700101000000Z");
+    add(&mut row, "whenChanged", "19700101000001Z");
+    add(&mut row, "businessCategory", "Lab");
+    add(&mut row, "street", "Floor 1\r\nRoom 2");
+    row
+}
+
+// Moving to a replaced container or above the configured base is prohibited.
+#[test]
+fn bookmarks_recheck_identity_without_widening_scope() {
+    let mut client = script(vec![vec![office(CHILD, 5, 7)], vec![office(CHILD, 5, 7)],
+        vec![office(BASE, 1, 1)], vec![office(CHILD, 6, 8)], vec![office(CHILD, 7, 7)],
+        vec![office(BASE, 2, 1)]]);
+    assert_eq!(client.original_base(), BASE);
+    assert!(!client.select_parent().unwrap());
+    assert_eq!(client.select_container(DOMAIN), Err(Error::Scope));
+    assert_eq!(client.child_ou_dn("East, Lab").unwrap(), CHILD);
+    client.select_ou_path(&["East, Lab"]).unwrap();
+    assert_eq!(client.parent_base(), Some(BASE));
+    let saved = client.bookmark().unwrap();
+    assert_eq!(saved.dn(), CHILD);
+    assert_eq!(saved.dns_domain().as_deref(), Some("example.org"));
+    assert!(saved.domain_id().is_none());
+    assert_eq!(saved.distinguished_name().unwrap().as_str(), CHILD);
+    assert_eq!(saved.id().to_windows_bytes(), [7; 16]);
+    let crumbs = saved.breadcrumbs().unwrap();
+    assert!(client.breadcrumbs().unwrap() == crumbs);
+    let leaf = crumbs.last().unwrap();
+    assert_eq!(leaf.label, "East, Lab");
+    assert_eq!(leaf.component().unwrap().single().unwrap().display(), Some("East, Lab"));
+    assert!(client.select_parent().unwrap());
+    assert_eq!(client.restore(&saved), Err(Error::Changed));
+    assert_eq!(client.base(), BASE);
+    client.restore(&saved).unwrap();
+    assert_eq!(client.base(), CHILD);
+    client.reset_base().unwrap();
+    assert_eq!(client.base(), BASE);
+}
+
+// Compare the same selected fields and preserve value identity across set edits.
+#[test]
+fn office_refresh_distinguishes_version_from_list_changes() {
+    let mut changed = office(BASE, 6, 1);
+    changed.0.insert("businessCategory", vec![b"First".to_vec(), b"Lab".to_vec()]);
+    let mut client = script(vec![vec![office(BASE, 3, 1)], vec![office(BASE, 3, 1)],
+        vec![office(BASE, 4, 1)], vec![office(BASE, 5, 1)], vec![changed], vec![office(BASE, 7, 2)]]);
+    let info = client.base_info().unwrap();
+    assert_eq!(info.street, "Floor 1\nRoom 2");
+    let basic = client.base_snapshot().unwrap();
+    assert!(basic.info() == &info && basic.office().is_none());
+    assert_eq!(basic.created(), Some(UNIX_EPOCH));
+    assert_eq!(basic.changed(), Some(UNIX_EPOCH + Duration::from_secs(1)));
+    let old = client.base_office_snapshot().unwrap();
+    assert_eq!(old.bookmark().dn(), BASE);
+    assert_eq!(old.office().unwrap().office.as_deref(), Some("East"));
+    assert!(old.changes_since(&basic).is_err());
+    let same = client.refresh_base(&old).unwrap();
+    assert!(same.changes_since(&old).unwrap().version_only());
+    let next = client.refresh_base(&same).unwrap();
+    assert_eq!(next.changes_since(&old).unwrap().properties, [ContainerProperty::Categories]);
+    let diff = next.list_changes(&same, ContainerProperty::Categories).unwrap();
+    assert_eq!(diff.added()[0].value, "First");
+    assert!(diff.removed().is_empty());
+    assert_eq!(diff.current_index(0), Some(1));
+    assert_eq!(diff.retained()[0].value, "Lab");
+    assert!(matches!(client.refresh_base(&next), Err(Error::Changed)));
+}
+
+// Preserve compound and escaped RDNs. These checks are structural, never
+// a substitute for scoped object identity verification.
+#[test]
+fn distinguished_components_round_trip() {
+    use distinguished::{Difference, Name, Relative, Value};
+    let parent = Name::parse(BASE).unwrap();
+    let raw = parent.child(&[("CN", "Renée, +"), ("UID", "01")]).unwrap();
+    let child = Name::parse(&raw).unwrap();
+    assert_eq!(child.common_suffix(&parent), 3);
+    assert_eq!(child.suffix(1), Some(BASE));
+    let leaf = &child.components()[0];
+    assert_eq!(leaf.positions("cn").unwrap(), [0]);
+    assert!(leaf.single().is_none());
+    assert_eq!(leaf.as_str(), raw.strip_suffix(&format!(",{BASE}")).unwrap());
+    assert_eq!(leaf.attributes()[1].as_str(), "UID=01");
+    assert_eq!(leaf.attributes()[0].kind(), "CN");
+    let escaped = Relative::parse(r"uid=01+cn=Ren\C3\A9e\2C \2B").unwrap();
+    assert_eq!(leaf.difference(&escaped), Difference::Spelling);
+    let encoded = Relative::parse("CN=#040141").unwrap();
+    assert!(matches!(encoded.single().unwrap().value(), Value::Encoded(_)));
+    assert!(encoded.single().unwrap().display().is_none());
+    let changed = Name::parse(CHILD).unwrap().changes_since(&child);
+    assert_eq!(changed.leaf, Difference::Values);
+    assert_eq!(changed.parents, Difference::Identical);
+    for value in ["CN=x,", r"CN=bad\0", r"CN=\FF", "CN=#123", "CN=ok+bad", "OU=bad\0value"] {
+        assert!(Name::parse(value).is_err(), "{value}");
+    }
+}
+
+// Narrowing a selection cannot make an earlier proposal disappear silently.
+#[test]
+fn selection_review_keeps_omissions_separate() {
+    let old = details(51, 7, "100");
+    let mut reduced = request();
+    reduced.options.fields = &[Field::Telephone];
+    reduced.names = &[NamePart::Given];
+    reduced.organization = &[OrganizationPart::Company];
+    let view = ContactSelection::new(reduced).unwrap();
+    let all = old.selection();
+    assert!(all.covers(&view) && !view.covers(&all));
+    assert_eq!(all.intersection(&view), view);
+    assert_eq!(view.union(&all.difference(&view)).request().options.fields, all.request().options.fields);
+    let smaller = old.project(&view).unwrap();
+    assert!(smaller.project(&all).is_err());
+    assert_eq!(smaller.names().unwrap().parts().len(), 1);
+    assert_eq!(smaller.organization().unwrap().parts().len(), 1);
+    let mut draft = Draft::new(old.profile().clone());
+    draft.stage_all(&[(Field::Telephone, "200".into()), (Field::Mobile, "400".into())]).unwrap();
+    assert!(view.with_pending(&draft).request().options.fields.contains(&Field::Mobile));
+    let mut client = script(vec![vec![contact(51, 8, "300")], vec![contact(51, 9, "300")]]);
+    let fresh = client.refresh_selection(&old, &view).unwrap();
+    let review = draft.review_selection(&old, &fresh).unwrap();
+    assert_eq!(review.current().version(), 8);
+    assert_eq!(review.changes().compared, view);
+    assert_eq!(review.compared()[0].1, EditState::Conflict);
+    assert_eq!(review.omitted()[0].key, Field::Mobile);
+    let choices = [(Field::Telephone, ConflictChoice::UseProposal)];
+    assert!(review.resolve(&[], &choices).is_err());
+    assert!(review.resolve(&[Field::Mobile], &[]).is_err());
+    assert!(review.resolve(&[Field::Mail], &choices).is_err());
+    let mut history = DraftHistory::new(draft.clone());
+    history.accept_selection(&review, &[Field::Mobile], &choices).unwrap();
+    assert_eq!(history.draft().edits(), &[(Field::Telephone, "200".into())]);
+    assert_eq!(history.draft().profile().version(), 8);
+    assert!(history.accept_selection(&review, &[Field::Mobile], &choices).is_err());
+    draft.stage(Field::Telephone, "401").unwrap();
+    assert_eq!(draft.accept_selection(&review, &[Field::Mobile], &choices), Err(Error::Changed));
+    let newer = client.refresh_details(&fresh).unwrap();
+    assert!(newer.changes_since(&fresh).unwrap().version_only());
+}
+
+// Review choices are keyed by stable identity rather than presentation order.
+// Check a late failure both during choice processing and during stale detection.
+#[test]
+fn batch_proposals_are_all_or_nothing() {
+    let before = [details(51, 3, "111"), details(2, 5, "222")];
+    let mut drafts = before.each_ref().map(|item| Draft::new(item.profile().clone()));
+    drafts[0].stage(Field::Telephone, "333").unwrap();
+    drafts[1].stage(Field::Telephone, "444").unwrap();
+    let mut client = script(vec![vec![contact(2, 6, "555"), contact(51, 4, "333")]]);
+    let selection = before[0].selection();
+    let batch = client.review_contacts(&before, &selection).unwrap();
+    assert!(batch.complete() && batch.selection() == &selection);
+    assert_eq!(batch.export_rows().unwrap().len(), 2);
+    let first = &batch.rows()[0];
+    assert!(first.before() == &before[0]);
+    assert_eq!(first.status(), ContactStatus::Refreshed);
+    assert_eq!(first.current().unwrap().profile().version(), 4);
+    assert!(first.changes().unwrap().added == ContactSelection::default());
+    assert_eq!(first.list(DetailProperty::PostOfficeBoxes).unwrap().retained().len(), 2);
+    assert_eq!(first.path_changes().unwrap().leaf, distinguished::Difference::Identical);
+    assert!(batch.review_drafts(&drafts[..1]).is_err());
+    drafts.swap(0, 1);
+    assert!(matches!(batch.review_drafts(&drafts), Err(Error::Changed)));
+    drafts.swap(0, 1);
+    let review = batch.review_drafts(&drafts).unwrap();
+    let original = drafts.clone();
+    assert_eq!(review.rows()[0].compared()[0].1, EditState::AlreadyApplied);
+    assert_eq!(review.rows()[1].compared()[0].1, EditState::Conflict);
+    let ids = drafts.each_ref().map(|draft| draft.profile().user().id);
+    let mut decisions = [DraftDecision { id: ids[1], discard: &[], conflicts: &[] },
+        DraftDecision { id: ids[0], discard: &[], conflicts: &[] }];
+    assert_eq!(review.accept(&mut drafts, &decisions), Err(Error::Invalid));
+    assert!(drafts == original);
+    decisions[0].conflicts = &[(Field::Telephone, ConflictChoice::UseProposal)];
+    decisions[0].id = ids[0];
+    assert!(review.resolve(&decisions).is_err());
+    decisions[0].id = ids[1];
+    assert!(review.resolve(&decisions[..1]).is_err());
+    drafts[1].stage(Field::Telephone, "445").unwrap();
+    assert_eq!(review.accept(&mut drafts, &decisions), Err(Error::Changed));
+    assert!(drafts[0] == original[0] && drafts[1].value(Field::Telephone) == Some("445"));
+    drafts = original;
+    let preview = review.resolve(&decisions).unwrap();
+    review.accept(&mut drafts, &decisions).unwrap();
+    assert!(drafts.as_slice() == preview && drafts[0].is_empty());
+    assert_eq!(drafts[1].value(Field::Telephone), Some("444"));
+    assert_eq!(drafts[1].profile().value(Field::Telephone), Some("555"));
+    let next = batch.into_current().unwrap();
+    assert!(next[1].0.profile() == drafts[1].profile());
+}
+
+// No status failure or missing result may shift a later row into its position.
+#[test]
+fn partial_refresh_never_replaces_a_complete_view() {
+    let mut contacts = [details(51, 3, "111"), details(2, 5, "222")];
+    let mut bad = contact(2, 6, "333");
+    bad.0.remove("accountExpires");
+    let mut client = script(vec![vec![bad], vec![contact(51, 4, "333")],
+        vec![contact(51, 4, "333"), contact(2, 4, "444")],
+        vec![contact(2, 6, "444"), contact(51, 4, "333")]]);
+    let selection = contacts[0].selection();
+    assert!(client.review_contacts(&[], &selection).is_err());
+    let partial = client.review_contacts(&contacts, &selection).unwrap();
+    assert!(!partial.complete());
+    assert_eq!(partial.rows()[0].status(), ContactStatus::Unavailable);
+    let issue = &partial.rows()[1];
+    assert_eq!(issue.status(), ContactStatus::Unverified(AccountIssue::MissingExpiration));
+    assert!(issue.current().is_none() && issue.changes().is_none());
+    assert!(matches!(issue.list(DetailProperty::SmtpAliases), Err(Error::Account)));
+    assert!(matches!(partial.export_rows(), Err(Error::Changed)));
+    assert!(matches!(partial.into_current(), Err(Error::Changed)));
+    let original = contacts.clone();
+    for _ in 0..2 {
+        assert!(matches!(client.refresh_contacts(&mut contacts, &selection), Err(Error::Changed)));
+        assert!(contacts == original);
+    }
+    assert_eq!(client.refresh_contacts(&mut contacts, &selection).unwrap().len(), 2);
+    assert_eq!(contacts[0].profile().version(), 4);
+    assert_eq!(contacts[1].profile().version(), 6);
+}
+
+// Record operations as units. A failure never consumes history or a redo.
+#[test]
+fn draft_history_groups_and_revalidates_changes() {
+    let old = details(51, 5, "100");
+    let mut original = Draft::new(old.profile().clone());
+    assert!(original.is_empty() && original.preview().unwrap().is_empty());
+    original.stage(Field::Telephone, "200").unwrap();
+    original.stage(Field::Telephone, "100").unwrap();
+    assert!(original.is_empty());
+    let mut history = DraftHistory::new(original.clone());
+    assert!(history.edit(|draft| draft.stage_all(&[(Field::Telephone, "200".into()),
+        (Field::Mobile, "300".into())])).unwrap());
+    assert_eq!(history.draft().preview().unwrap().len(), 2);
+    assert!(history.undo() && !history.undo());
+    assert!(!history.record(original.clone()).unwrap());
+    assert!(history.edit(|draft| {
+        draft.stage(Field::Mobile, "301")?;
+        draft.stage(Field::Fax, "999")
+    }).is_err());
+    assert_eq!(history.available(), (0, 1));
+    assert!(history.redo() && !history.redo());
+    assert_eq!(history.draft().value(Field::Mobile), Some("300"));
+    let mut client = script(vec![vec![contact(51, 6, "201")]]);
+    let review = history.draft().review(&mut client).unwrap();
+    assert_eq!(history.accept_review(&review, &[]), Err(Error::Invalid));
+    assert_eq!(history.available(), (1, 0));
+    history.accept_review(&review, &[(Field::Telephone, ConflictChoice::KeepCurrent)]).unwrap();
+    assert_eq!(history.available(), (0, 0));
+    assert_eq!(history.draft().value(Field::Telephone), Some("201"));
+    assert_eq!(history.record(original), Err(Error::Changed));
+    for i in 0..70 {
+        history.edit(|draft| draft.stage(Field::Mobile, &i.to_string())).unwrap();
+    }
+    assert_eq!(history.available(), (64, 0));
+    let mut draft = history.into_draft();
+    assert!(draft.revert(Field::Mobile) && !draft.revert(Field::Mobile));
+    draft.stage(Field::Mail, "work@example.org").unwrap();
+    draft.revert_all();
+    assert!(draft.is_empty());
+}
+
+// Preserve drafts that diverge from an already edited baseline and require
+// decisions even when one side removed a pending value.
+#[test]
+fn local_proposals_merge_without_losing_reversions() {
+    let old = details(51, 7, "100");
+    let mut common = Draft::new(old.profile().clone());
+    common.stage(Field::Telephone, "200").unwrap();
+    let mut current = common.clone();
+    current.stage(Field::Telephone, "201").unwrap();
+    current.stage(Field::Mobile, "300").unwrap();
+    let mut incoming = common.clone();
+    incoming.revert(Field::Telephone);
+    incoming.stage(Field::Mail, "other@example.org").unwrap();
+    let review = current.merge(&common, &incoming).unwrap();
+    assert_eq!(review.changes()[0].state, MergeState::Conflict);
+    assert_eq!(review.changes()[0].common, Some("200"));
+    assert_eq!(review.changes()[1].state, MergeState::CurrentOnly);
+    assert_eq!(review.changes()[2].state, MergeState::IncomingOnly);
+    assert!(review.resolve(&[]).is_err());
+    assert!(review.resolve(&[(Field::Mobile, MergeChoice::Current)]).is_err());
+    let next = review.resolve(&[(Field::Telephone, MergeChoice::Incoming)]).unwrap();
+    assert_eq!(next.edits().len(), 2);
+    assert_eq!(next.value(Field::Telephone), Some("100"));
+    assert_eq!(next.value(Field::Mobile), Some("300"));
+    assert_eq!(next.value(Field::Mail), Some("other@example.org"));
+    assert_eq!(review.resolve(&[(Field::Telephone, MergeChoice::Common)]).unwrap()
+        .value(Field::Telephone), Some("200"));
+}
+
+// Even identical values require a newer matching reading for verification.
+#[test]
+fn local_readback_keeps_uncertain_outcomes_distinct() {
+    let old = details(51, 7, "100");
+    let mut draft = Draft::new(old.profile().clone());
+    draft.stage(Field::Telephone, "200").unwrap();
+    assert_eq!(Reconciliation::compare(&draft, old.profile()).unwrap().observed(), ObservedEdits::Original);
+    let equal = details(51, 7, "200");
+    assert!(!Reconciliation::compare(&draft, equal.profile()).unwrap().meets_readback());
+    let mut client = script(vec![vec![contact(51, 8, "200")], vec![contact(51, 9, "200")]]);
+    let result = client.reconcile(&draft).unwrap();
+    assert_eq!(result.observed(), ObservedEdits::Proposed);
+    assert!(result.meets_readback() && result.same_account() && result.review().snapshot_changed);
+    let review = result.into_review();
+    assert_eq!(review.current.version(), 8);
+    let next = client.review_contact(&old).unwrap();
+    assert_eq!(next.current().profile().version(), 9);
+    assert!(!next.differences().version_only());
+    assert_eq!(next.path_changes().unwrap().leaf, distinguished::Difference::Identical);
+    assert_eq!(next.current().profile().breadcrumbs().unwrap().last().unwrap().label, "Research");
+    assert_eq!(next.list(DetailProperty::SmtpAliases).unwrap().retained()[0].value, "team@example.org");
+    draft.stage(Field::Mobile, "600").unwrap();
+    assert_eq!(next.reconcile(&draft).unwrap().observed(), ObservedEdits::Mixed);
+    assert_eq!(draft.accept_review(&review, &[]), Err(Error::Changed));
+    let fresh = next.into_current();
+    let other = details(51, 10, "201");
+    assert!(fresh.profile().changes_since(other.profile()).is_err());
+    assert_eq!(Reconciliation::compare(&draft, other.profile()).unwrap().observed(), ObservedEdits::Diverged);
+}

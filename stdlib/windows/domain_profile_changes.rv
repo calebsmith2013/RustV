@@ -1,0 +1,108 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Compare two validated application catalogs. Row numbers and aliases
+//! never identify a profile across file revisions.
+
+use super::{Catalog, Error, Name, scenarios};
+use std::collections::BTreeSet;
+
+/// DNS-only continuity is weaker than a retained domain GUID. A GUID that
+/// appears, disappears or changes requires a new selection by the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchKey { Guid, PrimaryName }
+
+/// Changes between two matched rows. Assignment indices refer to the
+/// supplied scenario schema and preserve its order across header changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileMatch {
+    pub previous: usize,
+    pub current: usize,
+    pub key: MatchKey,
+    pub primary_changed: bool,
+    pub aliases_changed: bool,
+    pub assignments: Vec<usize>,
+}
+
+impl ProfileMatch {
+    /// A moved row alone does not change the selected domain settings.
+    pub fn changed(&self) -> bool {
+        self.primary_changed || self.aliases_changed || !self.assignments.is_empty()
+    }
+}
+
+/// Positions only. Newly added rows follow current order, removed and
+/// retained rows follow previous order. No assignments are copied.
+pub struct CatalogChanges {
+    added: Vec<usize>,
+    removed: Vec<usize>,
+    retained: Vec<ProfileMatch>,
+}
+
+impl CatalogChanges {
+    /// New positions, including rows with changed or newly supplied GUIDs.
+    pub fn added(&self) -> &[usize] { &self.added }
+
+    /// Old positions that must not be reused against the current table.
+    pub fn removed(&self) -> &[usize] { &self.removed }
+
+    /// Matched rows, including unchanged settings that moved in the table.
+    pub fn retained(&self) -> &[ProfileMatch] { &self.retained }
+
+    /// Reposition a displayed row. This never bypasses Draft::locate or
+    /// the evidence checks required before applying a domain profile.
+    pub fn current_row(&self, usize previous) -> option<usize> {
+        let index = self.retained.binary_search_by_key(&previous, |row| row.previous).ok()?;
+        some(self.retained[index].current)
+    }
+}
+
+impl Catalog<'_> {
+    // Compare normalized DNS names independent of the alias column order.
+    fn alias_sets(&self) -> Vec<BTreeSet<&str>> {
+        let mut rows = vec![BTreeSet::new(); self.references.len()];
+        for (alias, position) in &self.names {
+            if position.alias { rows[position.row].insert(alias.as_str()); }
+        }
+        rows
+    }
+
+    /// Compare the raw mapped settings of each matched profile. The same
+    /// GUID survives a rename. Two rows without GUIDs match by their primary
+    /// normalized name only. Newly assigned aliases never transfer history.
+    /// Missing cells remain distinct from explicitly empty cells. No
+    /// template expansion, inherited value or Windows query participates.
+    pub fn changes_since(&self, &Catalog<'_> before, &scenarios::Schema<'_> schema)
+        -> result<CatalogChanges, Error> {
+        let old = before.editable(schema)?;
+        let next = self.editable(schema)?;
+        let old_aliases = before.alias_sets();
+        let new_aliases = self.alias_sets();
+        let mut seen = vec![false; self.references.len()];
+        let mut removed = Vec::new();
+        let mut retained = Vec::new();
+        for (previous, reference) in before.references.iter().enumerate() {
+            let found = if let Some(id) = reference.id() {
+                self.ids.get(&id.to_u128()).map(|&row| (row, MatchKey::Guid))
+            } else {
+                reference.name().and_then(|name| self.names.get(name.ascii()))
+                    .filter(|hit| !hit.alias && self.references[hit.row].id().is_none())
+                    .map(|hit| (hit.row, MatchKey::PrimaryName))
+            };
+            let Some((current, key)) = found else {
+                removed.push(previous);
+                continue;
+            };
+            seen[current] = true;
+            let left = old.row(previous)?;
+            let right = next.row(current)?;
+            let assignments = left.cells().iter().zip(right.cells()).enumerate()
+                .filter_map(|(index, (a, b))| (a.value() != b.value()).then_some(index)).collect();
+            let primary_changed = reference.name().map(Name::ascii)
+                != self.references[current].name().map(Name::ascii);
+            retained.push(ProfileMatch { previous, current, key, primary_changed,
+                aliases_changed: old_aliases[previous] != new_aliases[current], assignments });
+        }
+        let added = seen.iter().enumerate().filter_map(|(index, &found)| (!found).then_some(index)).collect();
+        ok(CatalogChanges { added, removed, retained })
+    }
+}

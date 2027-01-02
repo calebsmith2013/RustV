@@ -1,0 +1,128 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Map explicit INI keys to chosen environment names across sections.
+
+use super::{Error, Ini, MAX_ENTRIES, Mode, NameIndex, name};
+use crate::environment::{Binding, Block, Composition, Layer, MAX_BLOCK_UNITS, key};
+use crate::overlays::Plan;
+use crate::text_index::ValueMap;
+pub use crate::overlays::{BindingReview, Location};
+
+/// A file key and its independent destination name. Missing optional keys
+/// leave any earlier value visible. Empty assignments always bind a value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Mapping<'a> {
+    pub section: &'a str,
+    pub key: &'a str,
+    pub variable: &'a str,
+    pub mode: Mode,
+    pub required: bool,
+}
+
+/// A bounded, ordered set of declarations. Multiple names may intentionally
+/// read the same key, but a destination name can be declared only once.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Schema<'a> {
+    mappings: Vec<Mapping<'a>>,
+}
+
+/// Source positions use the same one-based lines as INI parse errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    MissingSection,
+    MissingKey { section_line: usize },
+    Assigned { line: usize, empty: bool },
+}
+
+/// An inspection of all selected entries. Only the explicit declarations
+/// determine whether a value is interpreted as an environment template.
+pub struct Bindings<'a> {
+    origins: Vec<Origin>,
+    missing: Vec<usize>,
+    values: Vec<(&'a str, Binding<'a>)>,
+    assignments: Vec<Assignment>,
+}
+
+struct Assignment {
+    mapping: usize,
+    line: usize,
+    offset: usize,
+}
+
+impl<'a> Schema<'a> {
+    /// Validate every source and target before examining a document,
+    /// including targets whose optional key might be absent.
+    pub fn new(&[Mapping<'a>] mappings) -> result<Self, Error> {
+        if mappings.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let mut names = NameIndex::default();
+        let mut units = 1;
+        for (index, mapping) in mappings.iter().enumerate() {
+            let _ = name(mapping.section)?;
+            let _ = name(mapping.key)?;
+            let identifier = key(mapping.variable)?;
+            units += identifier.len() + 1;
+            if units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+            if names.insert(identifier, index)?.is_some() { return err(Error::Invalid); }
+        }
+        ok(Self { mappings: mappings.to_vec() })
+    }
+
+    /// Borrow the mappings in the same order as the source positions.
+    pub fn mappings(&self) -> &[Mapping<'a>] { &self.mappings }
+
+    /// Read all selected positions without copying source values. This
+    /// remains useful when one or more required assignments are absent.
+    pub fn inspect<'b>(&'b self, &Ini<'b> document) -> result<Bindings<'b>, Error> {
+        let mut origins = Vec::with_capacity(self.mappings.len());
+        let mut missing = Vec::new();
+        let mut values = Vec::new();
+        let mut assignments = Vec::new();
+        for (index, mapping) in self.mappings.iter().enumerate() {
+            let origin = match document.section(mapping.section)? {
+                None => Origin::MissingSection,
+                Some(section) => match section.get(mapping.key)? {
+                    None => Origin::MissingKey { section_line: section.line },
+                    Some(entry) => {
+                        values.push((mapping.variable, mapping.mode.bind(entry.value)));
+                        let offset = entry.value_span().start;
+                        assignments.push(Assignment { mapping: index, line: entry.line, offset });
+                        Origin::Assigned { line: entry.line, empty: entry.value.is_empty() }
+                    }
+                }
+            };
+            if mapping.required && !matches!(origin, Origin::Assigned { .. }) { missing.push(index); }
+            origins.push(origin);
+        }
+        ok(Bindings { origins, missing, values, assignments })
+    }
+}
+
+impl<'a> Bindings<'a> {
+    /// Include absent and empty assignments in declaration order.
+    pub fn origins(&self) -> &[Origin] { &self.origins }
+
+    /// All zero-based indices whose required section or key was missing.
+    pub fn missing(&self) -> &[usize] { &self.missing }
+
+    /// Diagnose the present assignments even if another mapping is missing.
+    /// No expansion is performed. Roots refer to all assignments in schema
+    /// order. Repeated uses of a key can have different destination names.
+    pub fn diagnose(&self, &Block base, Composition options) -> result<BindingReview<'a>, Error> {
+        let mut plan = Plan::new();
+        plan.push(Layer::new(&self.values)?, options)?;
+        let trace = plan.trace_all(base)?;
+        let entries: Vec<_> = self.assignments.iter().zip(&self.values)
+            .map(|(entry, &(_, binding))| {
+                let value = match binding { Binding::Literal(raw) | Binding::Template(raw) => raw };
+                (entry.mapping, ValueMap::new(value, entry.offset, entry.line, none()))
+            }).collect();
+        BindingReview::mapped(trace, self.missing.clone(), &entries)
+    }
+
+    /// Prepare one isolated layer for all sections. References can cross
+    /// sections by destination name under dependency-aware composition.
+    pub fn layer(&self) -> result<Layer<'a>, Error> {
+        if !self.missing.is_empty() { return err(Error::Unavailable); }
+        Layer::new(&self.values)
+    }
+}

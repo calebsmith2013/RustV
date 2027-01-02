@@ -1,0 +1,271 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Gregorian dates in the Windows SYSTEMTIME range. Calendar arithmetic
+//! keeps the civil clock separate from time-zone gaps and repeated hours.
+
+use super::{Error, decoded, filetime, last_error, locale, timezone};
+use super::locale::{Locale, Weekday};
+use super::timezone::{DateTime, LocalTime, Resolution, Zone};
+use std::ptr::{null, null_mut};
+use std::time::SystemTime;
+
+const DAY_TICKS: i64 = 864_000_000_000;
+const WEEK: [Weekday; 7] = [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday,
+    Weekday::Thursday, Weekday::Friday, Weekday::Saturday, Weekday::Sunday];
+
+/// A validated Gregorian date independent of time zone and clock time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Date {
+    year: u16,
+    month: u16,
+    day: u16,
+    // Day zero is Monday, January 1, 1601 on the Windows time scale.
+    index: i32,
+}
+
+/// Choose what happens when shifting a date such as January 31 into February.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MonthEnd { Reject, Clamp }
+
+/// Windows regional choices for determining the first week of a year.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstWeek { JanuaryFirst, Full, FourDays }
+
+/// First column and week numbering rule for a Gregorian calendar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeekRules {
+    pub first_day: Weekday,
+    pub first_week: FirstWeek,
+}
+
+/// A one-based week number and its associated year. At a year boundary
+/// this year may differ from the year in the displayed date.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Week {
+    pub year: u16,
+    pub number: u16,
+}
+
+/// Windows supplies distinct short weekday labels for narrow columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DayStyle { Full, Abbreviated, Shortest }
+
+/// Genitive forms can differ when the month appears alongside a day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MonthStyle { Full, Abbreviated, Genitive, AbbreviatedGenitive }
+
+/// Use the current user locale or one validated Windows locale for labels.
+#[derive(Clone, Copy)]
+pub struct Names<'a> {
+    locale: option<&'a Locale>,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Read one textual CALTYPE. The count includes the final NUL.
+    fn GetCalendarInfoEx(*const u16 locale, u32 calendar, *const u16 reserved, u32 field,
+        *mut u16 output, i32 capacity, *mut u32 numeric) -> i32;
+}
+
+impl<'a> Names<'a> {
+    /// Use Windows' current user selection at the time of each lookup.
+    pub fn user() -> Self { Self { locale: none() } }
+
+    /// Use a named Windows locale without changing the caller's settings.
+    pub fn for_locale(&'a Locale locale) -> Self { Self { locale: some(locale) } }
+
+    // A fixed Gregorian selector keeps these labels consistent with Date
+    // even when the user's preferred calendar has another month sequence.
+    fn read(self, u32 field) -> result<text, Error> {
+        const GREGORIAN: u32 = 1;
+        let name = self.locale.map_or(null(), |locale| locale.wide_name().as_ptr());
+        let mut output = [0u16; 256];
+        // SAFETY: the input is null or a live terminated locale name.
+        // Only string fields are selected, with a full writable UTF-16 buffer.
+        let count = unsafe { GetCalendarInfoEx(name, GREGORIAN, null(), field,
+            output.as_mut_ptr(), output.len() as i32, null_mut()) };
+        if count == 0 { return err(last_error()); }
+        if count < 2 { return err(Error::Malformed); }
+        decoded(&output, count as usize - 1)
+    }
+
+    /// Read the name of a specific weekday independently of week order.
+    pub fn weekday(self, Weekday day, DayStyle style) -> result<text, Error> {
+        let first = match style {
+            DayStyle::Full => 0x07,
+            DayStyle::Abbreviated => 0x0e,
+            DayStyle::Shortest => 0x31,
+        };
+        self.read(first + day as u32)
+    }
+
+    /// Return the seven column headings in the same order as WeekRules::grid.
+    pub fn headings(self, WeekRules rules, DayStyle style) -> result<[text; 7], Error> {
+        let mut labels = std::array::from_fn(|_| String::new());
+        for (offset, label) in labels.iter_mut().enumerate() {
+            let day = WEEK[(rules.first_day as usize + offset) % 7];
+            *label = self.weekday(day, style)?;
+        }
+        ok(labels)
+    }
+
+    /// Read a Gregorian month name with January numbered one.
+    pub fn month(self, u16 month, MonthStyle style) -> result<text, Error> {
+        const GENITIVE: u32 = 0x10000000;
+        if !(1..=12).contains(&month) { return err(Error::Invalid); }
+        let first = match style {
+            MonthStyle::Full => 0x15,
+            MonthStyle::Abbreviated => 0x22,
+            MonthStyle::Genitive => GENITIVE | 0x15,
+            MonthStyle::AbbreviatedGenitive => GENITIVE | 0x22,
+        };
+        self.read(first + u32::from(month) - 1)
+    }
+}
+
+// Apply the same leap-year rule to date shifts and time-zone conversion.
+fn leap(u16 year) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// Return the number of days in one month within the SYSTEMTIME range.
+pub fn month_length(u16 year, u16 month) -> result<u16, Error> {
+    if !(1601..=30827).contains(&year) { return err(Error::Invalid); }
+    ok(match month {
+        2 if leap(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return err(Error::Invalid),
+    })
+}
+
+impl Date {
+    /// Reject invalid civil dates before asking Windows for the day count.
+    pub fn new(u16 year, u16 month, u16 day) -> result<Self, Error> {
+        let midnight = LocalTime { year, month, day, hour: 0, minute: 0, second: 0, millisecond: 0 };
+        let index = (midnight.ticks()? / DAY_TICKS) as i32;
+        ok(Self { year, month, day, index })
+    }
+
+    /// Return the date at a particular instant in an explicit time zone.
+    pub fn in_zone(&Zone zone, SystemTime instant) -> result<Self, Error> {
+        let wall = zone.at(instant)?;
+        Self::new(wall.year, wall.month, wall.day)
+    }
+
+    /// Return the Gregorian year, month and day.
+    pub fn parts(self) -> (u16, u16, u16) { (self.year, self.month, self.day) }
+
+    /// Interpret the Windows day count without a local time-zone conversion.
+    pub fn weekday(self) -> Weekday { WEEK[self.index as usize % 7] }
+
+    /// January 1 is day one. Calendar dates are independent of day length.
+    pub fn ordinal(self) -> u16 {
+        let offsets = [0u16, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+        let leap_day = if self.month > 2 && leap(self.year) { 1 } else { 0 };
+        offsets[self.month as usize - 1] + leap_day + self.day
+    }
+
+    /// Count calendar days since another date. A prior date gives a negative value.
+    pub fn days_since(self, Date other) -> i32 { self.index - other.index }
+
+    /// Move by calendar days without assuming a fixed elapsed time in a zone.
+    pub fn add_days(self, i32 days) -> result<Self, Error> {
+        let index = self.index.checked_add(days).ok_or(Error::Invalid)?;
+        if index < 0 { return err(Error::Invalid); }
+        let ticks = i64::from(index).checked_mul(DAY_TICKS).ok_or(Error::Invalid)?;
+        let instant = filetime::to_system_time(ticks as u64).ok_or(Error::Invalid)?;
+        let civil = timezone::utc(instant)?;
+        if civil.year > 30827 { return err(Error::Invalid); }
+        ok(Self { year: civil.year, month: civil.month, day: civil.day, index })
+    }
+
+    /// Move by a signed count of months, applying the selected end-of-month
+    /// rule once at the destination. For a series, shift the original date.
+    pub fn add_months(self, i32 months, MonthEnd end) -> result<Self, Error> {
+        let index = i64::from(self.year) * 12 + i64::from(self.month) - 1 + i64::from(months);
+        let year = u16::try_from(index.div_euclid(12)).map_err(|_| Error::Invalid)?;
+        let month = index.rem_euclid(12) as u16 + 1;
+        let last = month_length(year, month)?;
+        if self.day > last && end == MonthEnd::Reject { return err(Error::Invalid); }
+        Self::new(year, month, self.day.min(last))
+    }
+
+    /// Combine this date with a validated local clock. The caller can then
+    /// resolve it in a zone and inspect skipped or repeated readings.
+    pub fn at(self, u16 hour, u16 minute, u16 second, u16 millisecond) -> result<LocalTime, Error> {
+        if hour >= 24 || minute >= 60 || second >= 60 || millisecond >= 1000 {
+            return err(Error::Invalid);
+        }
+        ok(LocalTime { year: self.year, month: self.month, day: self.day,
+            hour, minute, second, millisecond })
+    }
+}
+
+impl DateTime {
+    /// Take the displayed date, discarding the offset and time of day.
+    pub fn date(&self) -> result<Date, Error> { Date::new(self.year, self.month, self.day) }
+}
+
+impl Zone {
+    /// Carry the original local clock to a new date, at millisecond precision.
+    /// The result explicitly represents gaps and overlaps in this zone.
+    pub fn on_date(&self, SystemTime original, Date date) -> result<Resolution, Error> {
+        let wall = self.at(original)?;
+        self.resolve(date.at(wall.hour, wall.minute, wall.second, wall.millisecond)?)
+    }
+}
+
+impl WeekRules {
+    pub const ISO: Self = Self { first_day: Weekday::Monday, first_week: FirstWeek::FourDays };
+
+    /// Read the current user's week settings, including regional overrides.
+    pub fn user() -> result<Self, Error> { locale::week_rules(none()) }
+
+    /// Read the regional defaults for a named locale.
+    pub fn for_locale(&Locale locale) -> result<Self, Error> { locale::week_rules(some(locale)) }
+
+    // The first week must contain January 1, 7 or 4 respectively. Use a
+    // signed index so the first week can begin before the Windows epoch.
+    fn first(self, i32 january) -> i32 {
+        let anchor = january + match self.first_week {
+            FirstWeek::JanuaryFirst => 0,
+            FirstWeek::Full => 6,
+            FirstWeek::FourDays => 3,
+        };
+        anchor - (anchor - self.first_day as i32).rem_euclid(7)
+    }
+
+    /// The JanuaryFirst rule splits a week at the year boundary. The other
+    /// rules assign complete weeks to the appropriate neighboring year.
+    pub fn week(self, Date date) -> Week {
+        let mut year = date.year;
+        let january = date.index - i32::from(date.ordinal()) + 1;
+        let mut start = self.first(january);
+        if date.index < start {
+            year -= 1;
+            start = self.first(january - if leap(year) { 366 } else { 365 });
+        } else if self.first_week == FirstWeek::FourDays {
+            let next = self.first(january + if leap(year) { 366 } else { 365 });
+            if date.index >= next { year += 1; start = next; }
+        }
+        Week { year, number: ((date.index - start) / 7 + 1) as u16 }
+    }
+
+    /// Lay out a month in four to six rows. Blank cells before and after
+    /// the month have no date. Columns start with the configured weekday.
+    pub fn grid(self, u16 year, u16 month) -> result<Vec<[option<Date>; 7]>, Error> {
+        let first = Date::new(year, month, 1)?;
+        let leading = (first.index - self.first_day as i32).rem_euclid(7) as usize;
+        let count = usize::from(month_length(year, month)?);
+        let mut weeks = vec![[None; 7]; (leading + count).div_ceil(7)];
+        for offset in 0..count {
+            let slot = leading + offset;
+            weeks[slot / 7][slot % 7] = some(Date {
+                day: offset as u16 + 1, index: first.index + offset as i32, ..first
+            });
+        }
+        ok(weeks)
+    }
+}

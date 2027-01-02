@@ -1,0 +1,180 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Separate the Windows regional locale, user overrides, home region
+//! and the caller's selected source of display languages.
+
+use super::{Error, languages, locale};
+use super::calendar::WeekRules;
+use super::desktop::{Notification, SettingsChange};
+use super::languages::{LanguagePriority, Source};
+use super::locale::{Formats, Locale};
+use super::paper::Paper;
+use super::regions::Code;
+use super::resources::MessageLanguages;
+
+/// Changes refer to effective user preferences or named-locale defaults,
+/// according to which pair of readings was compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Decimal, Thousands, Grouping, ListSeparator, CurrencySymbol, CurrencyCode,
+    ShortDate, Time, FirstWeekday, FirstWeek, Paper,
+}
+
+/// Calendar and formatting settings captured together.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Preferences {
+    pub formats: Formats,
+    pub week: WeekRules,
+    pub paper: result<Paper, Error>,
+}
+
+impl Preferences {
+    // Both underlying calls report the first weekday. Reject a mismatch
+    // rather than publishing contradictory calendar and formatting views.
+    fn read(option<&Locale> locale) -> result<Self, Error> {
+        let (formats, week) = match locale {
+            None => (locale::user_formats()?, WeekRules::user()?),
+            Some(selected) => (selected.formats()?, WeekRules::for_locale(selected)?),
+        };
+        if formats.first_weekday != week.first_day { return err(Error::Unavailable); }
+        let paper = match locale {
+            None => Paper::user(),
+            Some(selected) => Paper::for_locale(selected),
+        };
+        ok(Self { formats, week, paper })
+    }
+
+    /// Inspect the individual settings that differ from another reading.
+    pub fn differences(&self, &Self other) -> Vec<Field> {
+        let a = &self.formats;
+        let b = &other.formats;
+        let fields = [
+            (Field::Decimal, a.decimal_separator != b.decimal_separator),
+            (Field::Thousands, a.thousands_separator != b.thousands_separator),
+            (Field::Grouping, a.grouping != b.grouping),
+            (Field::ListSeparator, a.list_separator != b.list_separator),
+            (Field::CurrencySymbol, a.currency_symbol != b.currency_symbol),
+            (Field::CurrencyCode, a.currency_code != b.currency_code),
+            (Field::ShortDate, a.short_date != b.short_date),
+            (Field::Time, a.time != b.time),
+            (Field::FirstWeekday, self.week.first_day != other.week.first_day),
+            (Field::FirstWeek, self.week.first_week != other.week.first_week),
+            (Field::Paper, self.paper != other.paper),
+        ];
+        fields.into_iter().filter_map(|(field, changed)| changed.then_some(field)).collect()
+    }
+}
+
+/// A reusable individual reading. The home region is a separate, optional
+/// Windows feature. Its absence never substitutes the locale's territory.
+#[derive(Clone)]
+pub struct Snapshot {
+    name: text,
+    locale: Locale,
+    user: Preferences,
+    defaults: Preferences,
+    region: option<Code>,
+    home: result<option<Code>, Error>,
+    source: Source,
+    languages: Vec<text>,
+}
+
+/// Value-free changes since the previous successful capture.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub locale: bool,
+    pub preferences: Vec<Field>,
+    pub defaults: Vec<Field>,
+    pub locale_region: bool,
+    pub home_region: bool,
+    pub languages: bool,
+}
+
+impl Snapshot {
+    /// Choose the display-language source independently of number and date
+    /// formats. For a thread-specific source, refresh on the same UI thread.
+    pub fn capture(Source source) -> result<Self, Error> {
+        let name = locale::user()?;
+        let locale = Locale::new(&name)?;
+        let user = Preferences::read(none())?;
+        let defaults = Preferences::read(some(&locale))?;
+        let region = locale.region()?;
+        let home = Code::user();
+        let languages = languages::preferred(source)?;
+        if locale::user()? != name { return err(Error::Unavailable); }
+        ok(Self { name, locale, user, defaults, region, home, source, languages })
+    }
+
+    /// Borrow the original regional locale name.
+    pub fn name(&self) -> &str { &self.name }
+
+    /// Reuse the named locale for sorting, searching or calendar headings.
+    pub fn locale(&self) -> &Locale { &self.locale }
+
+    /// Effective settings including user customizations.
+    pub fn user(&self) -> &Preferences { &self.user }
+
+    /// Built-in settings of the same named locale, without user overrides.
+    pub fn defaults(&self) -> &Preferences { &self.defaults }
+
+    /// A difference identifies a deviation from defaults. An override set
+    /// to the default value cannot be distinguished by this comparison.
+    pub fn overrides(&self) -> Vec<Field> { self.user.differences(&self.defaults) }
+
+    /// Territory named by the locale, if specific.
+    pub fn locale_region(&self) -> option<&Code> { self.region.as_ref() }
+
+    /// The user's home region, with missing SDK support reported separately.
+    pub fn home_region(&self) -> result<option<&Code>, Error> {
+        self.home.as_ref().map(|value| value.as_ref()).map_err(|error| *error)
+    }
+
+    /// The exact source used for the captured display-language order.
+    pub fn source(&self) -> Source { self.source }
+
+    /// Ordered Windows display-language names. They may be independent of
+    /// the regional locale and of the active keyboard layout.
+    pub fn languages(&self) -> &[text] { &self.languages }
+
+    /// With an explicit preferredLanguage string from a directory contact,
+    /// use Windows order only to break ties among acceptable translations.
+    /// Without it, use exactly the captured Windows order. Invalid or empty
+    /// explicit input is an error and cannot silently change the selection.
+    pub fn ranked(&self, &[&str] supported, option<&str> preferred) -> result<Vec<usize>, Error> {
+        let order = languages::ranked_in(supported, &self.languages)?;
+        match preferred {
+            Some(value) => LanguagePriority::parse(value)?.ranked_with(supported, &order),
+            None => ok(order),
+        }
+    }
+
+    /// Prepare an explicit fallback order for application or system messages
+    /// and localized version strings, using the same language selection.
+    pub fn messages(&self, &[&str] supported, option<&str> preferred) -> result<MessageLanguages, Error> {
+        MessageLanguages::new(supported, &self.ranked(supported, preferred)?)
+    }
+
+    /// Install all required readings together and report which fields changed.
+    pub fn refresh(&mut self) -> result<Changes, Error> {
+        let next = Self::capture(self.source)?;
+        let changes = Changes {
+            locale: self.name != next.name,
+            preferences: self.user.differences(&next.user),
+            defaults: self.defaults.differences(&next.defaults),
+            locale_region: self.region != next.region,
+            home_region: self.home != next.home,
+            languages: self.languages != next.languages,
+        };
+        *self = next;
+        ok(changes)
+    }
+
+    /// Recheck regional settings after a matching desktop broadcast.
+    /// Input-language changes alone only describe a keyboard layout.
+    pub fn notified(&mut self, Notification event) -> result<option<Changes>, Error> {
+        match event {
+            Notification::Settings(SettingsChange::Region) => self.refresh().map(Some),
+            _ => ok(none()),
+        }
+    }
+}

@@ -1,0 +1,268 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows file attributes and timestamps for one caller-selected path
+//! or an existing file handle owned by the application.
+
+use super::{Error, FileTime, filetime, last_error, paths};
+use std::ffi::c_void;
+use std::fs::File;
+use std::os::windows::io::AsRawHandle;
+use std::path::Path;
+use std::time::SystemTime;
+
+/// Attribute bits are independent. A directory can also be a reparse point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Attribute {
+    ReadOnly = 0x00000001,
+    Hidden = 0x00000002,
+    System = 0x00000004,
+    Directory = 0x00000010,
+    Archive = 0x00000020,
+    Temporary = 0x00000100,
+    Sparse = 0x00000200,
+    ReparsePoint = 0x00000400,
+    Compressed = 0x00000800,
+    Offline = 0x00001000,
+    NotContentIndexed = 0x00002000,
+    Encrypted = 0x00004000,
+    Pinned = 0x00080000,
+    Unpinned = 0x00100000,
+    RecallOnDataAccess = 0x00400000,
+}
+
+/// Directory lengths and unsupported timestamps yield none. The precision
+/// and update frequency of each time are determined by the file system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Metadata {
+    attributes: u32,
+    pub length_bytes: option<u64>,
+    pub created: option<SystemTime>,
+    pub accessed: option<SystemTime>,
+    pub modified: option<SystemTime>,
+}
+
+/// Bounded to the identity reported by the file system. Compare while both
+/// files remain open. Volume and file IDs can be reused after deletion.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Identity {
+    volume: u64,
+    id: [u8; 16],
+}
+
+/// Information read from the open file, including its hard-link count.
+/// Network providers may expose only part of the metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenFile {
+    pub metadata: Metadata,
+    pub links: option<u32>,
+}
+
+/// Sizes for an open data file. A sparse file can have a logical length
+/// greater than its allocated storage. Neither size is inferred from the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sizes {
+    pub allocated_bytes: u64,
+    pub length_bytes: u64,
+}
+
+/// One FileStandardInfo reading. Directory handles have no file sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Allocation {
+    pub sizes: option<Sizes>,
+    pub links: u32,
+    pub delete_pending: bool,
+}
+
+/// Basic handle information. LastWriteTime concerns the data stream and
+/// ChangeTime also covers metadata changes such as a rename. Providers may
+/// omit timestamps or update them after another handle is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Basic {
+    pub created: option<SystemTime>,
+    pub accessed: option<SystemTime>,
+    pub modified: option<SystemTime>,
+    pub changed: option<SystemTime>,
+    attributes: u32,
+}
+
+impl Basic {
+    /// Query one attribute from this same observation.
+    pub fn has(&self, Attribute attribute) -> bool { self.attributes & attribute as u32 != 0 }
+}
+
+impl Metadata {
+    /// Query one returned attribute without inferring file permissions.
+    pub fn has(&self, Attribute attribute) -> bool {
+        self.attributes & attribute as u32 != 0
+    }
+}
+
+// WIN32_FILE_ATTRIBUTE_DATA orders the size halves high then low, unlike FILETIME.
+#[repr(C)]
+#[derive(Default)]
+struct AttributeData {
+    attributes: u32,
+    created: FileTime,
+    accessed: FileTime,
+    modified: FileTime,
+    size_high: u32,
+    size_low: u32,
+}
+
+// BY_HANDLE_FILE_INFORMATION has a separate volume serial before the size.
+// The 64-bit file index here is insufficient on file systems with wider IDs.
+#[repr(C)]
+#[derive(Default)]
+struct HandleData {
+    attributes: u32,
+    created: FileTime,
+    accessed: FileTime,
+    modified: FileTime,
+    volume: u32,
+    size_high: u32,
+    size_low: u32,
+    links: u32,
+    index_high: u32,
+    index_low: u32,
+}
+
+// FILE_STANDARD_INFO ends in two single-byte BOOLEANs.
+#[repr(C)]
+#[derive(Default)]
+struct StandardInfo {
+    allocated: i64,
+    end: i64,
+    links: u32,
+    delete_pending: u8,
+    directory: u8,
+}
+
+// FILE_BASIC_INFO stores LARGE_INTEGERs, with different alignment from
+// the pairs of DWORDs in WIN32_FILE_ATTRIBUTE_DATA.
+#[repr(C)]
+#[derive(Default)]
+struct BasicInfo {
+    created: i64,
+    accessed: i64,
+    modified: i64,
+    changed: i64,
+    attributes: u32,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Level zero requests GetFileExInfoStandard.
+    fn GetFileAttributesExW(*const u16 name, i32 level, *mut AttributeData data) -> i32;
+    // Query a borrowed handle without moving its file pointer.
+    fn GetFileInformationByHandle(*mut c_void file, *mut HandleData data) -> i32;
+    // Request one information class into its corresponding fixed-size record.
+    fn GetFileInformationByHandleEx(*mut c_void file, i32 class, *mut c_void data, u32 size) -> i32;
+}
+
+// Callers must use the class's exact SDK record with no invalid bit patterns.
+pub(super) unsafe fn information<T>(&File file, i32 class, &mut T data) -> result<(), Error> {
+    let size = u32::try_from(std::mem::size_of::<T>()).map_err(|_| Error::Limit)?;
+    // SAFETY: file keeps the handle open, data is an exclusive aligned borrow
+    // of the matching record, and size describes its full writable capacity.
+    if unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), class,
+        (data as *mut T).cast(), size) } == 0 {
+        return err(last_error());
+    }
+    ok(())
+}
+
+// Zero denotes an unsupported file timestamp. Reject invalid nonzero dates.
+fn timestamp(u64 ticks) -> result<option<SystemTime>, Error> {
+    if ticks == 0 { return ok(none()); }
+    filetime::to_system_time(ticks).map(Some).ok_or(Error::Malformed)
+}
+
+impl AttributeData {
+    // Use the same file size and unsupported timestamp conventions for both
+    // a path lookup and an open handle, including directory handles.
+    fn decode(self) -> result<Metadata, Error> {
+        let size = (u64::from(self.size_high) << 32) | u64::from(self.size_low);
+        let directory = self.attributes & Attribute::Directory as u32 != 0;
+        ok(Metadata { attributes: self.attributes, length_bytes: (!directory).then_some(size),
+            created: timestamp(self.created.ticks())?, accessed: timestamp(self.accessed.ticks())?,
+            modified: timestamp(self.modified.ticks())? })
+    }
+}
+
+/// Read metadata without opening file contents. For a final symbolic link,
+/// Windows reports attributes of the link. Use trusted absolute paths since
+/// intermediate directories may be redirected. Missing paths return none.
+pub fn metadata(&Path path) -> result<option<Metadata>, Error> {
+    let name = paths::path_name(path, false)?;
+    let mut data = AttributeData::default();
+    // SAFETY: name is terminated and data matches the selected Windows layout.
+    if unsafe { GetFileAttributesExW(name.as_ptr(), 0, &mut data) } == 0 {
+        return match last_error() {
+            Error::Win32(2 | 3) => ok(none()),
+            other => err(other),
+        };
+    }
+    data.decode().map(Some)
+}
+
+/// Query the object behind a borrowed file handle even if its original
+/// path has since been renamed. No additional file is opened.
+pub fn from_file(&File file) -> result<OpenFile, Error> {
+    let mut data = HandleData::default();
+    // SAFETY: the borrow keeps the handle live. The output is a complete
+    // writable BY_HANDLE_FILE_INFORMATION with the SDK field order.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut data) } == 0 {
+        return err(last_error());
+    }
+    let metadata = AttributeData {
+        attributes: data.attributes, created: data.created, accessed: data.accessed,
+        modified: data.modified, size_high: data.size_high, size_low: data.size_low,
+    }.decode()?;
+    ok(OpenFile { metadata, links: (data.links != 0).then_some(data.links) })
+}
+
+/// Read the 128-bit identity and volume together on Windows 8 and later.
+/// An unsupported provider is an error, never a fallback to path equality.
+pub fn identity(&File file) -> result<Identity, Error> {
+    const FILE_ID_INFO: i32 = 18;
+    let mut value = Identity { volume: 0, id: [0; 16] };
+    // SAFETY: Identity is the two-field FILE_ID_INFO record.
+    unsafe { information(file, FILE_ID_INFO, &mut value) }?;
+    ok(value)
+}
+
+/// Read the logical length, allocated length, hard-link count and pending
+/// deletion state together. The file position is unchanged.
+pub fn allocation(&File file) -> result<Allocation, Error> {
+    const FILE_STANDARD_INFO: i32 = 1;
+    let mut value = StandardInfo::default();
+    // SAFETY: StandardInfo has the exact layout for FileStandardInfo.
+    unsafe { information(file, FILE_STANDARD_INFO, &mut value) }?;
+    let sizes = if value.directory != 0 {
+        None
+    } else {
+        some(Sizes {
+            allocated_bytes: u64::try_from(value.allocated).map_err(|_| Error::Malformed)?,
+            length_bytes: u64::try_from(value.end).map_err(|_| Error::Malformed)?,
+        })
+    };
+    ok(Allocation { sizes, links: value.links, delete_pending: value.delete_pending != 0 })
+}
+
+/// Read all four file times and the attributes without moving the file
+/// cursor. A zero timestamp is reported as missing.
+pub fn basic(&File file) -> result<Basic, Error> {
+    const FILE_BASIC_INFO: i32 = 0;
+    let mut data = BasicInfo::default();
+    // SAFETY: BasicInfo has the four aligned LARGE_INTEGERs and final DWORD.
+    unsafe { information(file, FILE_BASIC_INFO, &mut data) }?;
+    ok(Basic {
+        created: timestamp(data.created as u64)?,
+        accessed: timestamp(data.accessed as u64)?,
+        modified: timestamp(data.modified as u64)?,
+        changed: timestamp(data.changed as u64)?,
+        attributes: data.attributes,
+    })
+}

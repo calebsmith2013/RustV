@@ -1,0 +1,116 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Exact changes within a selected set of contact or office values.
+
+use super::{BaseSnapshot, ContactDetails, ContainerProperty, DetailProperty, Error};
+use std::collections::BTreeMap;
+
+/// A single addition or removal and its position in the corresponding list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct IndexedValue<'a> {
+    pub index: usize,
+    pub value: &'a str,
+}
+
+/// Positions refer to display order within each reading. A change in
+/// position alone does not indicate any change in directory preference.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct RetainedValue<'a> {
+    pub before: usize,
+    pub current: usize,
+    pub value: &'a str,
+}
+
+/// Additions follow the new list. Removed and retained values follow the
+/// previous list. Spelling changes are reported as removal and addition.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ListChanges<'a> {
+    added: Vec<IndexedValue<'a>>,
+    removed: Vec<IndexedValue<'a>>,
+    retained: Vec<RetainedValue<'a>>,
+}
+
+impl<'a> ListChanges<'a> {
+    // Both sets have unique strings. SMTP aliases may be displayed in
+    // case-insensitive order, so do not assume a bytewise sorted input.
+    pub(super) fn compare(&'a [text] before, &'a [text] current) -> Self {
+        let mut positions: BTreeMap<&str, usize> = current.iter().enumerate()
+            .map(|(index, value)| (value.as_str(), index)).collect();
+        let mut removed = Vec::new();
+        let mut retained = Vec::new();
+        for (index, value) in before.iter().enumerate() {
+            if let Some(next) = positions.remove(value.as_str()) {
+                retained.push(RetainedValue { before: index, current: next, value: &current[next] });
+            } else {
+                removed.push(IndexedValue { index, value });
+            }
+        }
+        let mut added: Vec<_> = positions.into_iter().map(|(value, index)| IndexedValue { index, value }).collect();
+        added.sort_unstable_by_key(|entry| entry.index);
+        Self { added, removed, retained }
+    }
+
+    /// Newly visible values in current order.
+    pub fn added(&self) -> &[IndexedValue<'a>] { &self.added }
+
+    /// Previously visible values that disappeared, in their original order.
+    pub fn removed(&self) -> &[IndexedValue<'a>] { &self.removed }
+
+    /// Exact matches, including position changes caused by other edits.
+    pub fn retained(&self) -> &[RetainedValue<'a>] { &self.retained }
+
+    /// Reapply an old selection only when the identical value remains.
+    pub fn current_index(&self, usize previous) -> option<usize> {
+        let index = self.retained.binary_search_by_key(&previous, |item| item.before).ok()?;
+        some(self.retained[index].current)
+    }
+}
+
+impl ContactDetails {
+    /// Borrow a requested multivalue property, including an empty list.
+    /// Unread sections and single-valued properties are invalid here.
+    pub fn list(&self, DetailProperty property) -> result<&[text], Error> {
+        match property {
+            DetailProperty::AlternatePhones(kind) => {
+                let phones = self.phones().ok_or(Error::Invalid)?;
+                let list = phones.lists.iter().find(|item| item.kind == kind).ok_or(Error::Invalid)?;
+                ok(&list.alternatives)
+            }
+            DetailProperty::SmtpAliases => ok(&self.email_addresses().ok_or(Error::Invalid)?.smtp_aliases),
+            DetailProperty::PostOfficeBoxes => self.post_office_boxes().ok_or(Error::Invalid),
+            DetailProperty::Organization(part) if part.multiple() => {
+                self.organization().ok_or(Error::Invalid)?.values(part)
+            }
+            _ => err(Error::Invalid),
+        }
+    }
+
+    /// Compare one shared list even when unrelated selected fields differ.
+    /// Both snapshots must be for the same eligible contact and scope.
+    pub fn list_changes<'a>(&'a self, &'a Self before, DetailProperty property)
+        -> result<ListChanges<'a>, Error> {
+        self.profile().check_previous(before.profile())?;
+        ok(ListChanges::compare(before.list(property)?, self.list(property)?))
+    }
+}
+
+impl BaseSnapshot {
+    /// Borrow a selected location's descriptions or one of its office sets.
+    pub fn list(&self, ContainerProperty property) -> result<&[text], Error> {
+        if property == ContainerProperty::Descriptions { return ok(&self.info().descriptions); }
+        let office = self.office().ok_or(Error::Invalid)?;
+        match property {
+            ContainerProperty::Categories => ok(&office.categories),
+            ContainerProperty::PostalAddresses => ok(&office.postal_addresses),
+            ContainerProperty::PostOfficeBoxes => ok(&office.post_office_boxes),
+            _ => err(Error::Invalid),
+        }
+    }
+
+    /// Review only one selected set on the same directory location.
+    pub fn list_changes<'a>(&'a self, &'a Self before, ContainerProperty property)
+        -> result<ListChanges<'a>, Error> {
+        self.check_previous(before)?;
+        ok(ListChanges::compare(before.list(property)?, self.list(property)?))
+    }
+}

@@ -1,0 +1,169 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Resource accounting for the calling application. No process ID or handle
+//! is accepted. Each sample reads the counters in separate Windows calls.
+
+use super::{Error, FileTime, filetime, last_error};
+use std::ffi::c_void;
+use std::time::{Duration, Instant, SystemTime};
+
+/// Kernel and user CPU time summed over all threads in the process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cpu {
+    pub kernel: Duration,
+    pub user: Duration,
+}
+
+/// I/O accounting includes devices and other operations as well as files.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Io {
+    pub read_operations: u64,
+    pub write_operations: u64,
+    pub other_operations: u64,
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    pub other_bytes: u64,
+}
+
+/// Current and peak resident and committed private memory, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Memory {
+    pub working_set: usize,
+    pub peak_working_set: usize,
+    pub private_commit: usize,
+    pub peak_private_commit: usize,
+    pub page_faults: u32,
+}
+
+/// Lifetime totals and current resource gauges, observed at a monotonic time.
+#[derive(Clone, Copy, Debug)]
+pub struct Sample {
+    pub started: SystemTime,
+    pub cpu: Cpu,
+    pub io: Io,
+    pub memory: Memory,
+    pub handles: u32,
+    observed: Instant,
+}
+
+/// CPU and I/O consumed during a sampling interval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Activity {
+    pub elapsed: Duration,
+    pub cpu: Cpu,
+    pub io: Io,
+}
+
+// PROCESS_MEMORY_COUNTERS_EX uses two DWORDs followed by nine SIZE_Ts.
+#[repr(C)]
+#[derive(Default)]
+struct Counters {
+    size: u32,
+    faults: u32,
+    peak_resident: usize,
+    resident: usize,
+    pool_quotas: [usize; 4],
+    pagefile: usize,
+    peak_pagefile: usize,
+    private_usage: usize,
+}
+
+type Handle = *mut c_void;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Borrow the process pseudo-handle. It needs no CloseHandle call.
+    fn GetCurrentProcess() -> Handle;
+    // The creation time is absolute. The two CPU counts are durations.
+    fn GetProcessTimes(Handle process, *mut FileTime creation, *mut FileTime exit,
+        *mut FileTime kernel, *mut FileTime user) -> i32;
+    // Read cumulative process I/O counts.
+    fn GetProcessIoCounters(Handle process, *mut Io output) -> i32;
+    // Request the extended memory record using its exact byte size.
+    fn K32GetProcessMemoryInfo(Handle process, *mut Counters output, u32 capacity) -> i32;
+    // Count the currently open handles owned by this process.
+    fn GetProcessHandleCount(Handle process, *mut u32 count) -> i32;
+}
+
+/// Take a sample without opening a process handle or recording any paths.
+pub fn sample() -> result<Sample, Error> {
+    let mut creation = FileTime::default();
+    let mut exit = FileTime::default();
+    let mut kernel = FileTime::default();
+    let mut user = FileTime::default();
+    let mut io = Io::default();
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut counters = Counters { size, ..Counters::default() };
+    let mut handles = 0;
+    let observed = Instant::now();
+    // SAFETY: each output is a separate writable SDK-layout object. Only
+    // the current process pseudo-handle is used. Short-circuit on failure
+    // so the last error belongs to the failed call.
+    unsafe {
+        let process = GetCurrentProcess();
+        if GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) == 0
+            || GetProcessIoCounters(process, &mut io) == 0
+            || K32GetProcessMemoryInfo(process, &mut counters, size) == 0
+            || GetProcessHandleCount(process, &mut handles) == 0 {
+            return err(last_error());
+        }
+    }
+    // A provider may return the complete base PROCESS_MEMORY_COUNTERS
+    // record even with room for EX. Its PagefileUsage is the commit charge.
+    // Never consume an absent PrivateUsage field or an unknown layout.
+    let private_commit = if counters.size == size {
+        counters.private_usage
+    } else if counters.size as usize == std::mem::offset_of!(Counters, private_usage) {
+        counters.pagefile
+    } else {
+        return err(Error::Malformed);
+    };
+    let started = filetime::to_system_time(creation.ticks()).ok_or(Error::Malformed)?;
+    let cpu = Cpu { kernel: filetime::duration(kernel.ticks()), user: filetime::duration(user.ticks()) };
+    let memory = Memory {
+        working_set: counters.resident,
+        peak_working_set: counters.peak_resident,
+        private_commit,
+        peak_private_commit: counters.peak_pagefile,
+        page_faults: counters.faults,
+    };
+    ok(Sample { started, cpu, io, memory, handles, observed })
+}
+
+impl Sample {
+    /// Subtract an earlier sample. Reject reversed or zero intervals and any
+    /// counter regression. Wall clock adjustments cannot alter elapsed time.
+    pub fn since(&self, &Self earlier) -> result<Activity, Error> {
+        if self.started != earlier.started || self.observed <= earlier.observed {
+            return err(Error::Invalid);
+        }
+        let elapsed = self.observed.duration_since(earlier.observed);
+        let cpu = Cpu {
+            kernel: self.cpu.kernel.checked_sub(earlier.cpu.kernel).ok_or(Error::Invalid)?,
+            user: self.cpu.user.checked_sub(earlier.cpu.user).ok_or(Error::Invalid)?,
+        };
+        let old = earlier.io;
+        let new = self.io;
+        let change = |next: u64, prior| next.checked_sub(prior).ok_or(Error::Invalid);
+        let io = Io {
+            read_operations: change(new.read_operations, old.read_operations)?,
+            write_operations: change(new.write_operations, old.write_operations)?,
+            other_operations: change(new.other_operations, old.other_operations)?,
+            read_bytes: change(new.read_bytes, old.read_bytes)?,
+            write_bytes: change(new.write_bytes, old.write_bytes)?,
+            other_bytes: change(new.other_bytes, old.other_bytes)?,
+        };
+        ok(Activity { elapsed, cpu, io })
+    }
+}
+
+impl Activity {
+    /// Average busy logical processors during the interval. One fully busy
+    /// logical processor yields 1.0. Parallel workloads can exceed that.
+    pub fn cpu_cores(&self) -> option<f64> {
+        if self.elapsed.is_zero() { return none(); }
+        let seconds = self.cpu.kernel.as_secs_f64() + self.cpu.user.as_secs_f64();
+        some(seconds / self.elapsed.as_secs_f64())
+    }
+}

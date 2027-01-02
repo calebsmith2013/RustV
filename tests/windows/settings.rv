@@ -1,0 +1,336 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::{rewrite, scratch, windows};
+use windows::{Error, MergeChoice, MergeState, configuration, documents, env_schema, ini, overlays, policy, scenarios};
+use windows::configuration::{Context, Input, Kind, Monitor, Trigger};
+use windows::desktop::SettingsChange;
+use windows::documents::{ReadError, Replacement};
+use windows::encoding::{Document, Encoding};
+use windows::environment::{Action, Binding, Block, Composition, Condition, DependencyOrder, Edit, Expansion,
+    Interpretation, Layer, Missing, Scope, Template, UserPath};
+use windows::policy::{Issue, Requirement, Rule};
+use windows::settings::{Application, Inspection, Observation, Source, StoredType, Value};
+use windows::tables::{Mode, Separator, Table};
+use std::time::Duration;
+
+// Only missing-key tests access the registry. Create an application name
+// unrelated to any installed product without creating a key or directory.
+fn application() -> Application {
+    Application::new("RustV", &format!("Checks-{}", windows::guid::Guid::create().unwrap())).unwrap()
+}
+
+// Resolve expandable variables in dependency order and require every input.
+fn options() -> Composition {
+    Composition { expansion: Expansion::Dependencies, missing: Missing::Reject, user_path: UserPath::Replace }
+}
+
+// Verify stored-type comparisons and prevent fallback past a failed source.
+#[test]
+fn inspections_distinguish_errors_overrides_and_empty_values() {
+    assert!(Application::new("Policies", "Any").is_err());
+    assert!(Application::new("Vendor", r"Product\Other").is_err());
+    let failure = Inspection::simulate("Count", |source| match source {
+        Source::MachinePolicy => err(Error::Win32(5)),
+        _ => ok(some(Value::Dword(1))),
+    }).unwrap();
+    assert!(failure.simulated());
+    assert!(matches!(failure.effective(), Err(Error::Win32(5))));
+    assert_eq!(failure.sources()[1].1, Observation::BlockedByError(StoredType::Dword));
+    let stored = Inspection::simulate("Count", |source| match source {
+        Source::MachinePolicy | Source::UserPolicy => ok(some(Value::Dword(0))),
+        Source::User => ok(some(Value::Qword(0))),
+        Source::Machine => err(Error::Unavailable),
+    }).unwrap();
+    assert_eq!(stored.sources()[1].1, Observation::Same(StoredType::Dword));
+    assert_eq!(stored.sources()[2].1, Observation::Overridden(StoredType::Qword));
+    assert_eq!(stored.effective().unwrap().unwrap().source, Source::MachinePolicy);
+    let bad = Inspection::simulate("Names", |_| ok(some(Value::Strings(vec![String::new()])))).unwrap();
+    assert!(matches!(bad.effective(), Err(Error::Invalid)));
+    let too_long = Inspection::simulate("Text", |_| ok(some(Value::String("a".repeat(32768))))).unwrap();
+    assert!(matches!(too_long.effective(), Err(Error::Limit)));
+    let app = application();
+    let actual = app.inspect("Count").unwrap();
+    assert!(!actual.simulated() && actual.effective().unwrap().is_none());
+    assert!(actual.sources().iter().all(|pair| pair.1 == Observation::Absent));
+    assert!(app.resolve("Count").unwrap().is_none());
+}
+
+// Source and type requirements apply before interpretation. The same
+// readings can be evaluated repeatedly against distinct private blocks.
+#[test]
+fn application_policy_can_be_previewed_without_registry_writes() {
+    let app = application();
+    let rules = [
+        Rule { name: "Enabled", kind: Kind::Switch, requirement: Requirement::MachinePolicy },
+        Rule { name: "Retries", kind: Kind::Unsigned, requirement: Requirement::Policy },
+        Rule { name: "Folder", kind: Kind::RelativePath, requirement: Requirement::Present },
+        Rule { name: "Labels", kind: Kind::Strings, requirement: Requirement::Optional },
+        Rule { name: "Message", kind: Kind::ResolvedText, requirement: Requirement::Policy },
+    ];
+    let mut reads = 0;
+    let model = policy::Review::simulate(&app, &rules, |name, source| {
+        reads += 1;
+        ok(match (name, source) {
+            ("Enabled", Source::MachinePolicy) => some(Value::Dword(1)),
+            ("Retries", Source::UserPolicy) => some(Value::Qword(4294967297)),
+            ("Folder", Source::User) => some(Value::Expandable(r"%Dir%\data".into())),
+            ("Labels", Source::Machine) => some(Value::Strings(vec!["A".into(), "B".into()])),
+            ("Message", Source::UserPolicy) => some(Value::Expandable("Hello %Who%".into())),
+            _ => none(),
+        })
+    }).unwrap();
+    assert_eq!(reads, rules.len() * 4);
+    assert!(model.simulated());
+    assert_eq!(model.entries().len(), 5);
+    assert_eq!(model.get("eNabled").unwrap().rule().name, "Enabled");
+    let empty = Block::new();
+    let failed = model.evaluate(&empty);
+    assert!(failed.accepted().is_none());
+    assert!(matches!(failed.decisions()[4], Err(Issue::Interpretation(_))));
+    let plan = overlays::Plan::new();
+    let trace = model.get("Message").unwrap().diagnose(&plan, &empty).unwrap().unwrap();
+    assert_eq!(trace.diagnosis.missing_roots, [0]);
+    let mut input = Block::new();
+    input.set("Dir", "Reports").unwrap();
+    input.set("Who", "Team").unwrap();
+    let accepted = model.evaluate(&input);
+    assert!(accepted.review().simulated());
+    let values = accepted.accepted().unwrap();
+    assert_eq!(values.get("enabled").unwrap().switch().unwrap(), Some(true));
+    assert!(values.get("Enabled").unwrap().unsigned().is_err());
+    assert_eq!(values.get("Retries").unwrap().unsigned().unwrap(), Some(4294967297));
+    let folder = values.get("Folder").unwrap();
+    assert_eq!(folder.path().unwrap().unwrap().as_path().to_str(), Some(r"Reports\data"));
+    assert_eq!(values.get("Labels").unwrap().strings().unwrap().unwrap(), ["A", "B"]);
+    let message = values.get("Message").unwrap();
+    assert_eq!(message.kind(), Kind::ResolvedText);
+    assert_eq!(message.string().unwrap(), Some("Hello Team"));
+    assert_eq!(message.template().unwrap().unwrap().references()[0].name, "Who");
+    assert_eq!(message.trace(&plan, &input).unwrap().unwrap().base_names(), ["Who"]);
+    assert_eq!(message.diagnose(&plan, &input).unwrap().unwrap().ranges, [6..11]);
+    assert_eq!(values.dependents("who").unwrap()[0].name(), "Message");
+    assert_eq!(values.base_dependents("dir", &plan, &input).unwrap()[0].name(), "Folder");
+    input.set("Who", "Everyone").unwrap();
+    assert_eq!(values.with_variables(&input).unwrap().get("Message").unwrap().string().unwrap(),
+        Some("Hello Everyone"));
+    let lower = policy::Review::simulate(&app, &rules, |_, source| {
+        ok((source == Source::User).then_some(Value::Dword(1)))
+    }).unwrap();
+    assert_eq!(lower.evaluate(&input).decisions()[0], Err(Issue::WrongSource(Source::User)));
+    assert_eq!(lower.changes_since(&model).unwrap().len(), rules.len());
+    let (real, changes) = model.reread().unwrap();
+    assert!(!real.simulated() && changes.len() == rules.len());
+    assert_eq!(real.evaluate(&input).decisions()[0], Err(Issue::Missing));
+    assert_eq!(real.get("Enabled").unwrap().sources().len(), 4);
+    assert!(policy::Review::simulate(&app, &[rules[0], rules[0]], |_, _| panic!("invalid plan")).is_err());
+}
+
+// Preview changes and coalesced retries for absent application keys. Do not
+// require desktop messages, modify a registry value or change the process.
+#[test]
+fn absent_settings_still_support_previews_and_manual_refresh() {
+    let app = application();
+    let names = [("Mode", Kind::Text), ("File", Kind::RelativePath)];
+    let base = Block::new();
+    let mut selection = configuration::Snapshot::capture(&app, &names, &base).unwrap();
+    assert_eq!(selection.entries().len(), 2);
+    assert!(selection.data_path("File", windows::profile::DataLocation::Local).unwrap().is_none());
+    let folders = windows::locations::Snapshot::capture(&[windows::folders::Folder::LocalAppData],
+        windows::locations::Projection::WithDefaults).unwrap();
+    let local = windows::profile::DataLocation::Local;
+    assert!(selection.data_path_in("File", local, &folders).unwrap().is_none());
+    assert!(app.watch_data(local).unwrap().is_none());
+    assert!(selection.refresh(&base).unwrap().is_empty());
+    let mut context = Context::capture(&app, &names, &[], &base, UserPath::Replace, Missing::Reject).unwrap();
+    assert_eq!(context.composition().missing, Missing::Reject);
+    assert!(context.preferences().get("Mode").unwrap().string().unwrap().is_none());
+    assert!(context.persistent().machine().samples().is_empty());
+    let edit = Edit { name: "X", condition: Condition::Absent, action: Action::Set("local") };
+    let preview = context.preview_edits(&[edit]).unwrap().unwrap();
+    assert_eq!(preview.variable_changes().len(), 1);
+    assert!(preview.changed_preferences().is_empty() && preview.impacts().unwrap().is_empty());
+    assert_eq!(preview.preferences().entries().len(), 2);
+    let (next, _) = preview.into_parts();
+    let plan = context.environment_plan().unwrap();
+    assert!(context.preview_plan(&plan, &next).unwrap().variables() == &next);
+    assert!(context.preview_base(&next, options()).unwrap().variables() == &next);
+    drop(plan);
+    assert!(context.refresh(&next).unwrap().variables_changed);
+    assert!(context.variables() == &next);
+    assert!(configuration::watch(&app, &[Input::Environment(Scope::Process)]).is_err());
+    let source = Input::Setting(Source::MachinePolicy);
+    let mut monitor = Monitor::capture(&app, &names, &[], &base, options(), &[source]).unwrap();
+    assert_eq!(monitor.missing(), [source]);
+    assert!(monitor.poll(&base).unwrap().is_none());
+    assert!(!monitor.settings_changed(SettingsChange::Region));
+    assert!(monitor.settings_changed(SettingsChange::Policy(windows::changes::Policy::Computer)));
+    monitor.request_refresh();
+    assert_eq!(monitor.pending(), [Trigger::Recheck]);
+    assert_eq!(monitor.wait(&next, Duration::ZERO).unwrap().unwrap().triggers, [Trigger::Recheck]);
+    assert!(monitor.context().variables() == &next && monitor.pending().is_empty());
+    monitor.request_refresh();
+    assert!(matches!(monitor.wait_ui(&base, Duration::ZERO).unwrap(), windows::changes::Wake::Ready(_)));
+}
+
+// Verify both a successful layered composition and a cycle independent
+// of another unresolved input. A failed layer publishes no partial block.
+#[test]
+fn template_dependencies_and_cycles_are_reported_at_their_source() {
+    let mut base = Block::new();
+    base.set("BASE", "work").unwrap();
+    let layer = Layer::new(&[
+        ("Output", Binding::Template(r"%Folder%\done")),
+        ("Folder", Binding::Template(r"%BASE%\%Name%")),
+        ("Name", Binding::Literal("reports")),
+    ]).unwrap();
+    assert_eq!(layer.names(), ["Output", "Folder", "Name"]);
+    assert_eq!(layer.external_names(Expansion::Dependencies).unwrap(), ["BASE"]);
+    assert_eq!(layer.references("folder", &base, Expansion::Dependencies).unwrap().len(), 2);
+    assert!(matches!(layer.dependency_order().unwrap(), DependencyOrder::Ready(_)));
+    let mut plan = overlays::Plan::new();
+    plan.push(layer, options()).unwrap();
+    assert_eq!(plan.layers().len(), 1);
+    let variables = plan.compose(&base).unwrap();
+    assert_eq!(variables.get("Output").unwrap(), Some(r"work\reports\done"));
+    let trace = plan.trace(&base, &["Output", "Output"]).unwrap();
+    assert_eq!(trace.roots()[0], trace.roots()[1]);
+    assert_eq!(trace.base_names(), ["BASE"]);
+    let target = trace.nodes().iter().position(|node| node.name == "BASE").unwrap();
+    assert_eq!(trace.path(0, target).unwrap().unwrap().len(), 2);
+    assert_eq!(trace.evaluation_order().unwrap().last(), Some(&trace.roots()[0]));
+    assert_eq!(plan.trace_layer(&base, 0).unwrap().dependencies().len(), 3);
+    let name = Template::parse(r"%Output%\file.txt").unwrap();
+    assert_eq!(name.missing(&base).unwrap()[0].name, "Output");
+    assert_eq!(name.relative(&variables).unwrap().as_path().to_str(), Some(r"work\reports\done\file.txt"));
+    let cycle = Layer::new(&[("A", Binding::Template("%B%")), ("B", Binding::Template("%A%")),
+        ("C", Binding::Template("%A%-%MISSING%"))]).unwrap();
+    assert!(matches!(cycle.dependency_order().unwrap(), DependencyOrder::Cycle(_)));
+    plan.push(cycle, options()).unwrap();
+    assert!(plan.compose(&base).is_err());
+    let trace = plan.trace_all(&base).unwrap();
+    assert!(trace.evaluation_order().is_none());
+    assert_eq!(trace.unresolved().len(), 1);
+    let diagnosis = trace.diagnose(Missing::Reject);
+    assert_eq!(diagnosis.cycles.len(), 1);
+    assert_eq!(diagnosis.cycles[0].len(), 2);
+    assert_eq!(diagnosis.missing_edges.len(), 1);
+}
+
+// Case-insensitive INI selection keeps comments and padding for untouched
+// text. A missing required mapping and a missing dependency are separate.
+#[test]
+fn ini_edits_preserve_surrounding_lines_and_key_positions() {
+    use ini::{Edit, Ini, Mapping, Mutation, Origin};
+    let source = "; config\r\n[App]\r\nRoot = 'data'\r\nCount=2\r\n[More]\r\nPath=%ROOT%\\docs\r\n";
+    let document = Document::decode(source.as_bytes(), Encoding::UTF8).unwrap();
+    let parsed = Ini::parse(&document).unwrap();
+    assert_eq!(parsed.sections().len(), 2);
+    let app = parsed.section("app").unwrap().unwrap();
+    assert_eq!(app.entries().len(), 2);
+    let root = app.get("ROOT").unwrap().unwrap();
+    assert_eq!(&source[root.value_span()], "data");
+    let layer = app.layer(&[("Root", ini::Mode::Literal)]).unwrap();
+    assert_eq!(layer.compose(&Block::new(), options()).unwrap().get("ROOT").unwrap(), Some("data"));
+    let edit = Edit { section: "App", key: "Root", value: "next" };
+    let fresh = parsed.replace(&[Edit { value: "other", ..edit }]).unwrap();
+    let changes = [Mutation::Replace(edit), Mutation::Remove { section: "App", key: "Count" },
+        Mutation::Insert(Edit { section: "Last", key: "New", value: "x" })];
+    let updated = parsed.apply(&changes).unwrap();
+    let new = Ini::parse(&updated).unwrap();
+    assert_eq!(new.value("App", "Count").unwrap(), None);
+    assert_eq!(new.value("Last", "New").unwrap(), Some("x"));
+    assert!(updated.value.starts_with("; config\r\n[App]\r\nRoot = 'next'\r\n"));
+    let other = Ini::parse(&fresh).unwrap();
+    let review = other.review(&parsed, &changes).unwrap();
+    assert_eq!(review.changes()[0].state, MergeState::Conflict);
+    assert!(review.resolve(&[]).is_err());
+    assert!(review.resolve(&[(0, MergeChoice::Incoming)]).unwrap() == updated);
+    let mappings = [
+        Mapping { section: "App", key: "Root", variable: "ROOT", mode: ini::Mode::Literal, required: true },
+        Mapping { section: "More", key: "Path", variable: "PATH_OUT", mode: ini::Mode::Template, required: true },
+        Mapping { section: "Other", key: "Key", variable: "OPT", mode: ini::Mode::Literal, required: true },
+    ];
+    let schema = ini::Schema::new(&mappings).unwrap();
+    let bindings = schema.inspect(&parsed).unwrap();
+    assert_eq!(bindings.origins()[2], Origin::MissingSection);
+    assert_eq!(bindings.missing(), [2]);
+    let review = bindings.diagnose(&Block::new(), options()).unwrap();
+    assert_eq!(review.locations[0].line, 6);
+    assert_eq!(&source[review.locations[0].range.clone().unwrap()], "%ROOT%");
+    assert!(bindings.layer().is_err());
+    let invalid = document.with_value("[A]\nName=1\nNAME=2".into()).unwrap();
+    let issue = Ini::parse(&invalid).err().unwrap();
+    assert_eq!(issue.line, Some(3));
+    assert!(!issue.to_string().contains("NAME"));
+}
+
+// A typed reload cannot replace the last usable INI environment on a type
+// failure. Source line changes are reported separately from assignment edits.
+#[test]
+fn ini_environment_reload_validates_before_publish() {
+    let source = b"[App]\nCount=3\n";
+    let (_owned, mut file) = scratch(source);
+    let mapping = ini::Schema::new(&[ini::Mapping { section: "App", key: "Count",
+        variable: "COUNT", mode: ini::Mode::Literal, required: true }]).unwrap();
+    let base = Block::new();
+    let first = documents::Snapshot::capture(&mut file, Encoding::UTF8).unwrap();
+    let mut settings = documents::IniEnvironment::new(first, &mapping, &base, options()).unwrap();
+    assert_eq!(settings.schema().mappings().len(), 1);
+    assert_eq!(settings.origins()[0], ini::Origin::Assigned { line: 2, empty: false });
+    let schema = env_schema::Schema::new(&[env_schema::Field { name: "COUNT",
+        kind: env_schema::Kind::Integer { minimum: 1, maximum: 10 }, presence: env_schema::Presence::Required }]).unwrap();
+    rewrite(&mut file, b"[App]\nCount=99\n");
+    assert!(matches!(settings.refresh_typed(&mut file, Replacement::RequireSame, &base, &schema),
+        Err(ReadError::Variable(_))));
+    assert_eq!(settings.snapshot().bytes(), source);
+    let edited = Document::decode(b"; new\n[App]\nCount=4\n", Encoding::UTF8).unwrap();
+    assert_eq!(settings.preview(&edited, &base).unwrap().get("COUNT").unwrap(), Some("4"));
+    rewrite(&mut file, &edited.encode().unwrap());
+    let (changes, values) = settings.refresh_typed(&mut file, Replacement::RequireSame, &base, &schema).unwrap();
+    assert_eq!(changes.origins, [0]);
+    assert!(values.block() == settings.variables());
+    assert!(settings.refresh(&mut file, Replacement::RequireSame, &base).unwrap().variables.is_empty());
+}
+
+// A blank scenario cell can inherit or hide an input. Quoted empty text
+// always overrides it. Missing required cells suppress a composed result.
+#[test]
+fn scenarios_apply_removals_before_template_expansion() {
+    use scenarios::{Absent, Column};
+    let schema = scenarios::Schema::new(&[
+        Column { label: "Setting", variable: "NAME", interpretation: Interpretation::Literal, absent: Absent::Reject },
+        Column { label: "Drop", variable: "DROP", interpretation: Interpretation::Literal, absent: Absent::Remove },
+        Column { label: "Display", variable: "LABEL", interpretation: Interpretation::Template, absent: Absent::Inherit },
+    ]).unwrap();
+    let raw = "Setting,Drop,Display\nA,,[%NAME%]\n,\"\",%NAME%\n";
+    let table = Table::parse(raw, Separator::Comma, Mode::Literal).unwrap();
+    let selection = schema.select(&table).unwrap();
+    let row = selection.row(0).unwrap();
+    assert_eq!(row.assigned(), [0, 2]);
+    assert_eq!(row.removed(), [(1, "DROP")]);
+    let mut base = Block::new();
+    base.set("DROP", "old").unwrap();
+    let diagnostic = row.diagnose(&base, options()).unwrap();
+    assert_eq!(diagnostic.locations[0].line, 2);
+    assert_eq!(row.trace(&base, options()).unwrap().dependencies().len(), 1);
+    let block = row.compose(&base, options()).unwrap();
+    assert_eq!(block.get("Drop").unwrap(), None);
+    assert_eq!(block.get("Label").unwrap(), Some("[A]"));
+    let missing = selection.row(1).unwrap();
+    assert_eq!(missing.missing(), [0]);
+    assert!(missing.compose(&base, options()).is_err());
+    assert_eq!(missing.literals().unwrap().get("Drop").unwrap(), Some(""));
+    let app = application();
+    let review = policy::Review::capture(&app, &[Rule { name: "Optional", kind: Kind::Switch,
+        requirement: Requirement::Optional }]).unwrap();
+    let assessment = row.assess(&review, &base, options()).unwrap();
+    assert!(assessment.report.accepted().is_some() && assessment.variables == block);
+    let context = Context::capture_with(&app, &[("Optional", Kind::Switch)], &[], &base, options()).unwrap();
+    assert!(row.preview(&context, options()).unwrap().variables() == &block);
+    let layer = Layer::new(&[("Optional", Binding::Literal("data"))]).unwrap();
+    assert_eq!(context.preview_layer(&layer, options()).unwrap().variable_changes().len(), 1);
+    let single = scenarios::Schema::new(&schema.columns()[..1]).unwrap();
+    let content = single.render(&[&block], Separator::Comma, Mode::Literal).unwrap();
+    assert!(content.contains("\"A\""));
+}

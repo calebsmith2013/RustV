@@ -4,6 +4,9 @@ use rust native;
 use super::*;
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
+#[path = "checks_contacts.rs"]
+mod contacts;
+
 const HOST: &str = "dc1.example.org";
 const DOMAIN: &str = "DC=example,DC=org";
 const BASE: &str = "OU=Research,DC=example,DC=org";
@@ -54,6 +57,7 @@ struct Fake {
     calls: usize,
     writes: Rc<Cell<usize>>,
     denied: bool,
+    contacts: bool,
 }
 
 impl Transport for Fake {
@@ -63,6 +67,12 @@ impl Transport for Fake {
         match self.calls {
             0 => assert!(!subtree && base.is_empty() && cookie.is_none()),
             1 => assert!(!subtree && base == BASE && cookie.is_none()),
+            _ if self.contacts => {
+                assert!(cookie.is_none());
+                self.calls += 1;
+                return contacts::project(self.replies.pop_front().expect("unexpected contact read")?,
+                    base, predicate, names, subtree, limit);
+            }
             _ if !subtree && names.contains(&"userAccountControl") => {
                 assert!(cookie.is_none() && limit == 1);
                 assert!(inside(base, BASE) && base.starts_with("CN=User "));
@@ -122,6 +132,7 @@ impl Transport for Fake {
 
     // Check that the client sends exactly one reviewed old-value and new-value pair.
     fn modify(&mut self, Guid id, &[Replacement] edits) -> result<(), Error> {
+        assert!(!self.contacts, "local contact editing must never submit changes");
         assert_eq!(id.to_string(), FIRST);
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].key, Field::Telephone);
@@ -138,7 +149,7 @@ fn fake(Entry root, Vec<result<Page, Error>> pages, bool denied) -> Fake {
     add(&mut container, "distinguishedName", BASE);
     let mut replies = VecDeque::from([Ok(page(vec![root], &[])), Ok(page(vec![container], &[]))]);
     replies.extend(pages);
-    Fake { replies, denied, writes: Rc::new(Cell::new(0)), calls: 0 }
+    Fake { replies, denied, writes: Rc::new(Cell::new(0)), calls: 0, contacts: false }
 }
 
 // Use the common research scope and a group whose name needs filter escaping.

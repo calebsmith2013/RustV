@@ -1,0 +1,189 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Desktop visual preferences for an application's own controls. Capture
+//! on a UI thread after initialization and re-read after desktop changes.
+
+use super::{Error, accessibility};
+use super::accessibility::{Color, Pair, Palette, Preferences};
+use super::desktop::{Notification, Parameter, SettingsChange, parameter};
+use super::dpi::Dpi;
+use super::typography::UiFonts;
+
+/// System visual styles and this application's use of visual styles are
+/// separate readings. Neither identifies a light or dark palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Styles {
+    pub system: bool,
+    pub application: bool,
+}
+
+/// The DWM color uses ARGB channel order, different from a COLORREF.
+/// The blend preference is independent of the high alpha byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameColor {
+    pub color: Color,
+    pub alpha: u8,
+    pub opaque_blend: bool,
+}
+
+/// The per-control preference, with the animation switch applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transition { Off, Slide, Fade }
+
+/// These readings describe the user preferences. Applications can also
+/// respect the global client animation switch in accessibility::Preferences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Effects {
+    pub enabled: bool,
+    pub disable_overlapped_content: bool,
+    pub drop_shadow: bool,
+    pub smooth_list_scrolling: bool,
+    pub combo_animation: bool,
+    pub menu: Transition,
+    pub tooltip: Transition,
+}
+
+/// A complete set of control readings. The optional desktop compositor
+/// reading preserves its own error without hiding system colors or fonts.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub styles: Styles,
+    pub colors: Palette,
+    pub preferences: Preferences,
+    pub effects: Effects,
+    pub fonts: UiFonts,
+    pub frame: result<FrameColor, Error>,
+    dpi: option<Dpi>,
+}
+
+/// Independent reasons to update the layout or repaint a control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub styles: bool,
+    pub colors: bool,
+    pub preferences: bool,
+    pub effects: bool,
+    pub fonts: bool,
+    pub frame: bool,
+    pub dpi: bool,
+}
+
+#[link(name = "uxtheme")]
+unsafe extern "system" {
+    // Read current system visual-style activation.
+    fn IsThemeActive() -> i32;
+    // Read whether this application uses themed controls.
+    fn IsAppThemed() -> i32;
+}
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    // Request the ARGB color and the separate BOOL blend mode.
+    fn DwmGetColorizationColor(*mut u32 color, *mut i32 opaque) -> i32;
+}
+
+impl Styles {
+    /// Read after the application's visual style context is initialized.
+    pub fn read() -> Self {
+        // SAFETY: both functions have no arguments and return SDK BOOLs.
+        unsafe { Self { system: IsThemeActive() != 0, application: IsAppThemed() != 0 } }
+    }
+}
+
+impl FrameColor {
+    /// Split a DWM ARGB value, including a value copied from the window's
+    /// WM_DWMCOLORIZATIONCOLORCHANGED message.
+    pub fn from_argb(u32 argb, bool opaque_blend) -> Self {
+        let [alpha, red, green, blue] = argb.to_be_bytes();
+        Self { color: Color { red, green, blue }, alpha, opaque_blend }
+    }
+
+    /// Read the compositor's configured color without obtaining a window.
+    pub fn read() -> result<Self, Error> {
+        let mut color = 0;
+        let mut opaque = 0;
+        // SAFETY: color and opaque are independent DWORD and BOOL outputs.
+        let code = unsafe { DwmGetColorizationColor(&mut color, &mut opaque) };
+        if code < 0 { return err(Error::HResult(code)); }
+        ok(Self::from_argb(color, opaque != 0))
+    }
+}
+
+// Ignore the fade/slide setting entirely when its control is not animated.
+fn transition(Parameter animation, Parameter fade) -> result<Transition, Error> {
+    if parameter(animation)? == 0 { return ok(Transition::Off); }
+    if parameter(fade)? == 0 { ok(Transition::Slide) } else { ok(Transition::Fade) }
+}
+
+impl Effects {
+    /// Read only the documented system parameter getters.
+    pub fn read() -> result<Self, Error> {
+        ok(Self {
+            enabled: parameter(Parameter::Effects)? != 0,
+            disable_overlapped_content: parameter(Parameter::DisableOverlappedContent)? != 0,
+            drop_shadow: parameter(Parameter::DropShadow)? != 0,
+            smooth_list_scrolling: parameter(Parameter::SmoothListScrolling)? != 0,
+            combo_animation: parameter(Parameter::ComboAnimation)? != 0,
+            menu: transition(Parameter::MenuAnimation, Parameter::MenuFade)?,
+            tooltip: transition(Parameter::TooltipAnimation, Parameter::TooltipFade)?,
+        })
+    }
+}
+
+impl Snapshot {
+    /// Select the calling thread's default fonts or an explicit target DPI.
+    /// Each independent Windows API can observe a different moment.
+    pub fn capture(option<Dpi> dpi) -> result<Self, Error> {
+        let fonts = match dpi {
+            Some(value) => UiFonts::at(value)?,
+            None => UiFonts::current()?,
+        };
+        ok(Self { styles: Styles::read(), colors: accessibility::palette(),
+            preferences: accessibility::preferences()?, effects: Effects::read()?,
+            fonts, frame: FrameColor::read(), dpi })
+    }
+
+    /// The explicit font DPI, if one was used for this reading.
+    pub fn dpi(&self) -> option<Dpi> { self.dpi }
+
+    /// Use the paired window colors in high contrast mode. Otherwise
+    /// prefer the strongest candidate against the supplied opaque background.
+    /// Empty candidate lists also fall back to the complete system pair.
+    pub fn window_text(&self, Color background, &[Color] candidates) -> Pair {
+        if self.preferences.desktop.high_contrast { return self.colors.window; }
+        Pair::strongest(background, candidates).unwrap_or(self.colors.window)
+    }
+
+    /// Respect both global animation preferences for custom transitions.
+    pub fn animate(&self) -> bool { self.effects.enabled && self.preferences.desktop.animations }
+
+    /// Publish a complete replacement after all required readings succeed.
+    pub fn refresh(&mut self, option<Dpi> dpi) -> result<Changes, Error> {
+        let next = Self::capture(dpi)?;
+        let changes = Changes {
+            styles: self.styles != next.styles,
+            colors: self.colors != next.colors,
+            preferences: self.preferences != next.preferences,
+            effects: self.effects != next.effects,
+            fonts: self.fonts != next.fonts,
+            frame: self.frame != next.frame,
+            dpi: self.dpi != next.dpi,
+        };
+        *self = next;
+        ok(changes)
+    }
+
+    /// Handle a decoded desktop event after returning from message dispatch.
+    /// Unrelated notifications do not trigger a read. A DPI notification
+    /// selects its supplied font DPI for subsequent refreshes.
+    pub fn notified(&mut self, Notification event) -> result<option<Changes>, Error> {
+        let dpi = match event {
+            Notification::Dpi(value) => some(value),
+            Notification::Theme | Notification::SystemColors | Notification::Fonts
+                | Notification::Display { .. } | Notification::Composition | Notification::Colorization
+                | Notification::Settings(SettingsChange::Other) => self.dpi,
+            _ => return ok(none()),
+        };
+        self.refresh(dpi).map(Some)
+    }
+}

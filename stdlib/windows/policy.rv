@@ -1,0 +1,222 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Check an application's declared preferences against the four existing
+//! registry sources. A policy location does not identify a Group Policy
+//! object, establish domain membership or prove access rights.
+
+use super::{Error, ordinal, overlays, wide};
+use super::configuration::{Kind, Preference, Snapshot, TemplateReview};
+use super::environment::Block;
+use super::settings::{Application, Inspection, Observation, Setting, Source, Value};
+
+/// A lower-precedence value cannot satisfy a policy requirement. An
+/// optional value must still be readable and correctly typed when present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Requirement { Optional, Present, Policy, MachinePolicy }
+
+/// One preference in the application's declared schema.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Rule<'a> {
+    pub name: &'a str,
+    pub kind: Kind,
+    pub requirement: Requirement,
+}
+
+/// A failure of the winning source, required location, or interpretation.
+/// No raw registry data or expanded text is included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Issue {
+    Read(Error),
+    Missing,
+    WrongSource(Source),
+    Interpretation(Error),
+}
+
+/// Source-only changes are visible even when the effective setting is equal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub index: usize,
+    pub sources: Vec<Source>,
+    pub effective_changed: bool,
+}
+
+/// Four observations for one setting. The winning data stays private
+/// until the complete schema has passed evaluation.
+pub struct Entry {
+    inspection: Inspection,
+    kind: Kind,
+    requirement: Requirement,
+}
+
+/// Re-evaluate one capture against multiple isolated environment blocks.
+pub struct Review {
+    application: Application,
+    simulated: bool,
+    entries: Vec<Entry>,
+}
+
+/// Decisions retain the original rule order. The resolved snapshot is
+/// available only when every rule passed against the same supplied block.
+pub struct Report<'a> {
+    review: &'a Review,
+    decisions: Vec<result<option<Source>, Issue>>,
+    snapshot: option<Snapshot>,
+}
+
+impl Entry {
+    /// Recover the application-declared rule, even if the read failed.
+    pub fn rule(&self) -> Rule<'_> {
+        Rule { name: self.inspection.name(), kind: self.kind, requirement: self.requirement }
+    }
+
+    /// See every source, including a failure below an effective value.
+    pub fn sources(&self) -> &[(Source, Observation)] { self.inspection.sources() }
+
+    // Check source requirements before resolving any template in the value.
+    fn winner(&self) -> result<option<&Setting>, Issue> {
+        let effective = self.inspection.effective().map_err(Issue::Read)?;
+        match effective {
+            None if self.requirement != Requirement::Optional => return err(Issue::Missing),
+            Some(setting) => {
+                let allowed = match self.requirement {
+                    Requirement::Optional | Requirement::Present => true,
+                    Requirement::Policy => setting.source.is_policy(),
+                    Requirement::MachinePolicy => setting.source == Source::MachinePolicy,
+                };
+                if !allowed { return err(Issue::WrongSource(setting.source)); }
+            }
+            None => {}
+        }
+        ok(effective)
+    }
+
+    /// Inspect the dependencies of an allowed expandable setting before
+    /// composing a block, even if a prior evaluation failed. Missing optional
+    /// settings and non-template types yield none. This does not accept a
+    /// preference or bypass type, path or size checks during evaluation.
+    pub fn diagnose<'a>(&'a self, &'a overlays::Plan<'a> plan, &Block base)
+        -> result<option<TemplateReview<'a>>, Issue> {
+        match self.winner()?.map(|setting| &setting.value) {
+            Some(Value::Expandable(source)) => self.kind.diagnose(source, plan, base)
+                .map(Some).map_err(Issue::Interpretation),
+            _ => ok(none()),
+        }
+    }
+
+    // Both passes use the same stored inspection without another registry call.
+    fn evaluate(&self, &Block variables) -> result<Preference, Issue> {
+        let _ = self.winner()?;
+        Preference::from_inspection(&self.inspection, self.kind, variables)
+            .map_err(Issue::Interpretation)
+    }
+}
+
+impl Review {
+    /// Validate the complete selection before any registry access. All four
+    /// sources are read independently for each name, even after an error.
+    /// Only an error above the first readable value blocks normal resolution.
+    pub fn capture(&Application application, &[Rule<'_>] rules) -> result<Self, Error> {
+        Self::collect(application, rules, false, |name| application.inspect(name))
+    }
+
+    /// Model a complete set of application rules with supplied values. The
+    /// callback runs once per rule and source, after all rules validate.
+    /// This neither inspects the registry nor changes any system policy.
+    pub fn simulate(&Application application, &[Rule<'_>] rules,
+        mut impl FnMut(&str, Source) -> result<option<Value>, Error> read) -> result<Self, Error> {
+        Self::collect(application, rules, true,
+            |name| Inspection::simulate(name, |source| read(name, source)))
+    }
+
+    /// Simulated reviews contain application-supplied observations only.
+    pub fn simulated(&self) -> bool { self.simulated }
+
+    // Validate all names before invoking either kind of reader.
+    fn collect(&Application application, &[Rule<'_>] rules, bool simulated,
+        mut impl FnMut(&str) -> result<Inspection, Error> inspect) -> result<Self, Error> {
+        if rules.len() > 64 { return err(Error::Limit); }
+        let requests: Vec<_> = rules.iter().map(|rule| (rule.name, rule.kind)).collect();
+        let _ = Snapshot::plan(&requests)?;
+        let mut entries = Vec::with_capacity(rules.len());
+        for rule in rules {
+            let inspection = inspect(rule.name)?;
+            entries.push(Entry { inspection, kind: rule.kind, requirement: rule.requirement });
+        }
+        ok(Self { application: application.clone(), simulated, entries })
+    }
+
+    /// Borrow all observed source states, without returning setting contents.
+    pub fn entries(&self) -> &[Entry] { &self.entries }
+
+    /// Look up an explicitly selected preference by Windows ordinal name.
+    pub fn get(&self, &str name) -> result<&Entry, Error> {
+        let identifier = wide(name, 16383)?;
+        for entry in &self.entries {
+            if ordinal(&identifier, &wide(entry.inspection.name(), 16383)?)?.is_eq() {
+                return ok(entry);
+            }
+        }
+        err(Error::Invalid)
+    }
+
+    /// Evaluate all rules without reading the registry again. A malformed
+    /// policy or unresolved required placeholder cannot trigger fallback.
+    pub fn evaluate(&self, &Block variables) -> Report<'_> {
+        let mut decisions = Vec::with_capacity(self.entries.len());
+        let mut preferences = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            match entry.evaluate(variables) {
+                Ok(preference) => {
+                    decisions.push(ok(preference.setting().map(|setting| setting.source)));
+                    preferences.push(preference);
+                }
+                Err(issue) => decisions.push(err(issue)),
+            }
+        }
+        let snapshot = (preferences.len() == self.entries.len())
+            .then(|| Snapshot::from_plan(&self.application, preferences));
+        Report { review: self, decisions, snapshot }
+    }
+
+    /// Compare two readings or previews of the same application and exact
+    /// rule sequence. Changed values and source changes are independent.
+    pub fn changes_since(&self, &Self before) -> result<Vec<Change>, Error> {
+        if self.application != before.application || self.entries.len() != before.entries.len() {
+            return err(Error::Invalid);
+        }
+        let mut changes = Vec::new();
+        for (index, (old, new)) in before.entries.iter().zip(&self.entries).enumerate() {
+            if old.rule() != new.rule() { return err(Error::Invalid); }
+            let effective_changed = old.inspection.effective() != new.inspection.effective();
+            let mut sources = Vec::new();
+            for ((source, before), (_, after)) in old.sources().iter().zip(new.sources()) {
+                if before != after { sources.push(*source); }
+            }
+            if effective_changed || !sources.is_empty() {
+                changes.push(Change { index, sources, effective_changed });
+            }
+        }
+        ok(changes)
+    }
+
+    /// Capture the same names and rules from the local registry. This
+    /// explicitly requests live readings even if the baseline was simulated.
+    pub fn reread(&self) -> result<(Self, Vec<Change>), Error> {
+        let rules: Vec<_> = self.entries.iter().map(Entry::rule).collect();
+        let current = Self::capture(&self.application, &rules)?;
+        let changes = current.changes_since(self)?;
+        ok((current, changes))
+    }
+}
+
+impl Report<'_> {
+    /// Rules and source observations corresponding to the decision indices.
+    pub fn review(&self) -> &Review { self.review }
+
+    /// An optional missing preference is a successful decision with no source.
+    pub fn decisions(&self) -> &[result<option<Source>, Issue>] { &self.decisions }
+
+    /// Borrow the complete validated preferences, including resolved text
+    /// and paths. Perform a fresh evaluation after changing the environment.
+    pub fn accepted(&self) -> option<&Snapshot> { self.snapshot.as_ref() }
+}

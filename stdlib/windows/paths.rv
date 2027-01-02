@@ -1,0 +1,132 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows path syntax for application files. These operations neither
+//! access the file system nor resolve symbolic links or directory junctions.
+
+use super::Error;
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf, Prefix};
+
+const MAX_PATH_UNITS: usize = 32766;
+
+/// The drive letter or UNC share of a complete file-system path. A drive
+/// letter alone cannot determine whether its storage is local or remote.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Root<'a> {
+    Drive(u8),
+    Share { server: &'a OsStr, name: &'a OsStr },
+}
+
+// Reject drive-relative paths, incomplete UNC roots and device namespaces.
+// Retain any non-Unicode units in the caller's original native path.
+fn classify(&Path input) -> result<(Root<'_>, bool), Error> {
+    let Some(Component::Prefix(prefix)) = input.components().next() else {
+        return err(Error::Invalid);
+    };
+    if !input.is_absolute() { return err(Error::Invalid); }
+    let root = match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => Root::Drive(letter),
+        Prefix::UNC(server, name) | Prefix::VerbatimUNC(server, name)
+            if !server.is_empty() && server != "." && server != "?" && server != ".."
+                && !name.is_empty() && name != "." && name != ".." => Root::Share { server, name },
+        _ => return err(Error::Invalid),
+    };
+    ok((root, prefix.kind().is_verbatim()))
+}
+
+/// Classify an absolute drive or share path, including verbatim forms.
+/// The existing components are trusted and are never canonicalized here.
+pub fn root(&Path input) -> result<Root<'_>, Error> {
+    let (root, verbatim) = classify(input)?;
+    for (index, unit) in input.as_os_str().encode_wide().enumerate() {
+        if index >= MAX_PATH_UNITS { return err(Error::Limit); }
+        if unit == 0 || (verbatim && unit == b'/' as u16) { return err(Error::Invalid); }
+    }
+    ok(root)
+}
+
+// The disk space API needs a final backslash on a UNC share. Leave the
+// original spelling alone for metadata and other file operations.
+pub(super) fn path_name(&Path input, bool directory) -> result<Vec<u16>, Error> {
+    let volume = root(input)?;
+    let mut path: Vec<_> = input.as_os_str().encode_wide().collect();
+    if directory && matches!(volume, Root::Share { .. }) {
+        if path.last().copied() == some(b'/' as u16) { path.pop(); }
+        if path.last().copied() != some(b'\\' as u16) { path.push(b'\\' as u16); }
+        if path.len() > MAX_PATH_UNITS { return err(Error::Limit); }
+    }
+    path.push(0);
+    ok(path)
+}
+
+// Windows also recognizes DOS device names followed by a file extension.
+fn device_name(&str name) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    if matches!(stem.as_str(), "AUX" | "CON" | "NUL" | "PRN" | "CONIN$" | "CONOUT$") {
+        return true;
+    }
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    matches!(port, Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+}
+
+/// Validate one literal file or directory name. Exclude alternate streams,
+/// device names, path syntax and ambiguous leading or trailing whitespace.
+pub fn component(&str name) -> result<(), Error> {
+    if name.len() > 3 * 255 || name.encode_utf16().count() > 255 { return err(Error::Limit); }
+    if name.is_empty() || name.trim() != name || name.ends_with('.') || device_name(name)
+        || name.chars().any(|c| c.is_control() || matches!(c,
+            '<' | '>' | ':' | '\x22' | '/' | '\\' | '|' | '?' | '*')) {
+        return err(Error::Invalid);
+    }
+    ok(())
+}
+
+/// A nonempty sequence of validated literal file-name components.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Relative(PathBuf);
+
+impl Relative {
+    /// Accept either slash as a separator. Reject rooted paths, empty
+    /// components and dot segments before Windows can normalize them.
+    pub fn parse(&str path) -> result<Self, Error> {
+        if path.len() > 3 * MAX_PATH_UNITS { return err(Error::Limit); }
+        Self::collect(path.split(['/', '\\']))
+    }
+
+    /// Build from separate literal names. A separator inside a name fails.
+    pub fn from_components(&[&str] names) -> result<Self, Error> {
+        Self::collect(names.iter().copied())
+    }
+
+    // Keep a running bound before extending the path, including separators.
+    fn collect<'a>(impl Iterator<Item = &'a str> names) -> result<Self, Error> {
+        let mut path = PathBuf::new();
+        let mut units = 0;
+        for name in names {
+            component(name)?;
+            if units != 0 { units += 1; }
+            units += name.encode_utf16().count();
+            if units > MAX_PATH_UNITS { return err(Error::Limit); }
+            path.push(name);
+        }
+        if units == 0 { return err(Error::Invalid); }
+        ok(Self(path))
+    }
+
+    /// Borrow the relative path with native separators.
+    pub fn as_path(&self) -> &Path { &self.0 }
+
+    /// Append to a trusted absolute drive or UNC directory. This is a lexical
+    /// join only. A link or junction can redirect a subsequent file operation.
+    pub fn under(&self, &Path base) -> result<PathBuf, Error> {
+        root(base)?;
+        let mut value = base.as_os_str().to_owned();
+        let separated = value.encode_wide().last()
+            .is_some_and(|unit| unit == b'/' as u16 || unit == b'\\' as u16);
+        if !separated { value.push("\\"); }
+        value.push(self.as_path());
+        if value.encode_wide().count() > MAX_PATH_UNITS { return err(Error::Limit); }
+        ok(PathBuf::from(value))
+    }
+}

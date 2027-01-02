@@ -1,0 +1,247 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Display the path of an existing directory selection or loaded profile.
+//! Display names never replace the original distinguished names in lookups.
+
+use super::{CONTAINER_FILTER, Directory, Entry, Error, Guid, Profile, Scope, User, clean, distinguished, inside, logic};
+
+const MAX_DEPTH: usize = 128;
+
+/// Describes how the label was obtained. A naming attribute alone cannot
+/// establish an object's class or whether a container is selectable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelKind { DnsDomain, OrganizationalUnit, CommonName, RelativeName }
+
+/// A display label and the exact DN it represents. RelativeName preserves
+/// a complex or unsupported relative distinguished name in escaped form.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Breadcrumb {
+    pub kind: LabelKind,
+    pub label: text,
+    pub dn: text,
+}
+
+impl Breadcrumb {
+    /// Inspect the original relative name, including a compound label that
+    /// the abbreviated breadcrumb preserves in its original spelling.
+    pub fn component(&self) -> result<distinguished::Relative<'_>, Error> {
+        if self.kind == LabelKind::DnsDomain { return err(Error::Invalid); }
+        distinguished::Relative::parse(split(&self.dn)?.0)
+    }
+}
+
+impl User {
+    /// Decode the saved distinguished name locally for a display view.
+    pub fn distinguished_name(&self) -> result<distinguished::Name<'_>, Error> {
+        distinguished::Name::parse(&self.dn)
+    }
+}
+
+/// An exact previously selected location. Keep both the distinguished name
+/// and the object identity so replacement at the same name is detectable.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Bookmark {
+    scope: Scope,
+    original: text,
+    domain: text,
+    id: Guid,
+}
+
+impl Bookmark {
+    /// The exact location name observed when the bookmark was made.
+    pub fn dn(&self) -> &str { &self.scope.base }
+
+    /// Decode the selected location without contacting the controller.
+    pub fn distinguished_name(&self) -> result<distinguished::Name<'_>, Error> {
+        distinguished::Name::parse(self.dn())
+    }
+
+    /// The selected object's GUID. At the naming-context root this identifies
+    /// the domain itself, and at a narrower selection it identifies that object.
+    pub fn id(&self) -> Guid { self.id }
+
+    /// The verified domain name, even for a bookmark within an OU.
+    pub fn dns_domain(&self) -> option<text> {
+        logic::rv__directory_dns_domain(self.domain.clone())
+    }
+
+    /// Only a bookmark at the verified domain root identifies the domain
+    /// object itself. A narrower selection has its own distinct GUID.
+    pub fn domain_id(&self) -> option<Guid> {
+        self.dn().eq_ignore_ascii_case(&self.domain).then_some(self.id)
+    }
+
+    // The active DN can differ when restoring within the original scope.
+    fn matches_scope(&self, &Scope scope, &str original, &str domain) -> bool {
+        self.scope.server == scope.server && self.scope.group == scope.group
+            && self.domain.eq_ignore_ascii_case(domain)
+            && self.original.eq_ignore_ascii_case(original)
+    }
+
+    // Compare selection boundaries without treating an object replacement
+    // at the same DN as a change of scope.
+    pub(super) fn same_location(&self, &Bookmark before) -> bool {
+        self.matches_scope(&before.scope, &before.original, &before.domain)
+            && self.dn().eq_ignore_ascii_case(before.dn())
+    }
+
+    /// Display the saved path even while the active selection is elsewhere.
+    pub fn breadcrumbs(&self) -> result<Vec<Breadcrumb>, Error> {
+        path(self.dn(), &self.original)
+    }
+}
+
+// Reuse the same escaped-comma rule as Directory::parent_base.
+fn split(&str dn) -> result<(&str, option<&str>), Error> {
+    let Some(at) = logic::rv__directory_parent(dn.into()) else { return ok((dn, none())); };
+    let at = at as usize;
+    if at < 2 || at >= dn.len() { return err(Error::Read); }
+    let relative = dn.get(..at - 1).ok_or(Error::Read)?;
+    let parent = dn.get(at..).ok_or(Error::Read)?;
+    ok((relative, some(parent)))
+}
+
+// Preserve the exact DN even when a label cannot be decoded safely.
+fn crumb(&str dn, &str relative) -> Breadcrumb {
+    let decoded = distinguished::Relative::parse(relative).ok().and_then(|part| {
+        let attribute = part.single()?;
+        let key = attribute.kind();
+        let kind = if key.eq_ignore_ascii_case("OU") { LabelKind::OrganizationalUnit }
+            else if key.eq_ignore_ascii_case("CN") { LabelKind::CommonName }
+            else { return none(); };
+        let value = attribute.display()?;
+        clean(value, 4096).then(|| (kind, value.to_owned()))
+    });
+    let (kind, label) = decoded.unwrap_or_else(|| (LabelKind::RelativeName, relative.to_owned()));
+    Breadcrumb { kind, label, dn: dn.to_owned() }
+}
+
+// Walk only the suffixes between the selected object and its original bound.
+// Display a full domain as one entry instead of exposing its parent labels.
+fn path(&str dn, &str base) -> result<Vec<Breadcrumb>, Error> {
+    if !inside(dn, base) { return err(Error::Scope); }
+    let mut current = dn;
+    let mut result = Vec::new();
+    while !current.eq_ignore_ascii_case(base) {
+        if result.len() >= MAX_DEPTH { return err(Error::Limit); }
+        let (relative, parent) = split(current)?;
+        result.push(crumb(current, relative));
+        current = parent.ok_or(Error::Scope)?;
+        if current.len() < base.len() { return err(Error::Scope); }
+    }
+    if let Some(label) = logic::rv__directory_dns_domain(base.to_owned()) {
+        result.push(Breadcrumb { kind: LabelKind::DnsDomain, label, dn: base.to_owned() });
+    } else {
+        result.push(crumb(base, split(base)?.0));
+    }
+    result.reverse();
+    ok(result)
+}
+
+impl Entry {
+    // A missing or invalid GUID cannot identify a saved selection.
+    pub(super) fn location_id(&self) -> result<Guid, Error> {
+        let bytes = self.scalar("objectGUID")?.ok_or(Error::Read)?;
+        Guid::from_directory(bytes).map_err(|_| Error::Read)
+    }
+}
+
+impl Directory {
+    // Require the same exact base and object class as normal navigation.
+    // No identity lookup may walk above the original session boundary.
+    fn location_id(&mut self, &str dn) -> result<Guid, Error> {
+        if !clean(dn, 2048) { return err(Error::Invalid); }
+        if !inside(dn, &self.original_base) { return err(Error::Scope); }
+        let predicate = if dn.eq_ignore_ascii_case(&self.original_base) { "(objectClass=*)" }
+            else { CONTAINER_FILTER };
+        let entry = Self::base_entry(self.session.as_mut(), dn, predicate,
+            &["distinguishedName", "objectGUID"])?;
+        entry.location_id()
+    }
+
+    // Bind a GUID obtained in the same read as the rest of a snapshot.
+    pub(super) fn saved_location(&self, Guid id) -> Bookmark {
+        Bookmark { scope: self.scope.clone(), id, original: self.original_base.clone(),
+            domain: self.domain.clone() }
+    }
+
+    // Verify the original session limits before restoring or refreshing.
+    pub(super) fn check_bookmark(&self, &Bookmark bookmark) -> result<(), Error> {
+        if !bookmark.matches_scope(&self.scope, &self.original_base, &self.domain) {
+            return err(Error::Scope);
+        }
+        ok(())
+    }
+
+    /// Read the identity of the active base in one exact lookup. A bookmark
+    /// retains no connection, credentials or contact attributes.
+    pub fn bookmark(&mut self) -> result<Bookmark, Error> {
+        let base = self.scope.base.clone();
+        let id = self.location_id(&base)?;
+        ok(self.saved_location(id))
+    }
+
+    /// Restore a bookmark under the same controller, domain, original base
+    /// and direct group restriction. Do not follow moved or renamed objects.
+    pub fn restore(&mut self, &Bookmark bookmark) -> result<(), Error> {
+        self.check_bookmark(bookmark)?;
+        self.select_container_id(bookmark.dn(), bookmark.id)
+    }
+
+    /// Select a previously configured DN only when its current GUID matches.
+    /// Failure leaves the original active selection unchanged.
+    pub fn select_container_id(&mut self, &str dn, Guid expected) -> result<(), Error> {
+        if self.location_id(dn)? != expected { return err(Error::Changed); }
+        self.scope.base = if dn.eq_ignore_ascii_case(&self.original_base) {
+            self.original_base.clone()
+        } else {
+            dn.to_owned()
+        };
+        ok(())
+    }
+
+    /// Return the path from the original verified base to the active selection.
+    /// This performs no search. Selecting a returned DN still requires the
+    /// usual live container verification.
+    pub fn breadcrumbs(&self) -> result<Vec<Breadcrumb>, Error> {
+        path(self.base(), self.original_base())
+    }
+
+    /// Form a DN from one or more literal OU names, starting at the current
+    /// selection and moving from parent to child. Escape each name separately.
+    pub fn ou_path_dn(&self, &[&str] names) -> result<text, Error> {
+        if names.is_empty() { return err(Error::Invalid); }
+        if names.len() > MAX_DEPTH { return err(Error::Limit); }
+        let mut dn = self.base().to_owned();
+        for &name in names {
+            if name.len() > 3 * 64 { return err(Error::Invalid); }
+            dn = logic::rv__directory_child_ou(dn, name.into()).ok_or(Error::Invalid)?;
+        }
+        ok(dn)
+    }
+
+    /// Verify the final OU in one exact read. Invalid paths and unsuccessful
+    /// lookups leave the active selection and the original boundary intact.
+    pub fn select_ou_path(&mut self, &[&str] names) -> result<(), Error> {
+        let dn = self.ou_path_dn(names)?;
+        self.select_container(&dn)
+    }
+}
+
+impl Profile {
+    /// Compare displayed paths for one previously read account. Validate
+    /// the controller, base, group, GUID and revision before comparing
+    /// names. This comparison does not affect navigation or edit scope.
+    pub fn path_changes(&self, &Self before) -> result<distinguished::Changes, Error> {
+        self.check_previous(before)?;
+        let current = self.user.distinguished_name()?;
+        ok(current.changes_since(&before.user.distinguished_name()?))
+    }
+
+    /// Display the path from the base of this read to the user's containing
+    /// directory. Exclude the user's own RDN. Never walk above the read scope.
+    pub fn breadcrumbs(&self) -> result<Vec<Breadcrumb>, Error> {
+        let (_, parent) = split(&self.user.dn)?;
+        path(parent.ok_or(Error::Scope)?, &self.scope.base)
+    }
+}

@@ -1,0 +1,213 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows Unicode normalization and linguistic matching for display text.
+//! Keep directory identities, file names and registry names out of this API.
+
+use super::{Error, clear_error, decoded, last_error, wide};
+use super::locale::Locale;
+use super::text_index::Selection;
+use std::cmp::Ordering;
+use std::ffi::c_void;
+use std::ops::Range;
+use std::ptr::null_mut;
+
+const MAX_UNITS: usize = 32767;
+
+/// Canonical and compatibility composition and decomposition.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form { Nfc = 1, Nfd = 2, Nfkc = 5, Nfkd = 6 }
+
+/// Linguistic equality is locale-specific, including in Standard mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Matching { Standard, IgnoreCase, IgnoreCaseAndDiacritics }
+
+/// Reuse one validated search phrase across the display fields of a list.
+#[derive(Clone)]
+pub struct Query {
+    locale: Locale,
+    pattern: Vec<u16>,
+    matching: Matching,
+}
+
+#[link(name = "normaliz")]
+unsafe extern "system" {
+    // Check the selected Unicode form on a terminated input.
+    fn IsNormalizedString(i32 form, *const u16 source, i32 length) -> i32;
+    // A zero-capacity call returns an estimate, not an exact allocation size.
+    fn NormalizeString(i32 form, *const u16 source, i32 length, *mut u16 output, i32 capacity) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Return the Windows linguistic ordering for the given pair of strings.
+    fn CompareStringEx(*const u16 locale, u32 flags, *const u16 left, i32 left_count,
+        *const u16 right, i32 right_count, *mut c_void version, *mut c_void reserved,
+        isize sort_handle) -> i32;
+    // Return the matching span in UTF-16 units, including its actual length.
+    fn FindNLSStringEx(*const u16 locale, u32 flags, *const u16 source, i32 source_count,
+        *const u16 pattern, i32 pattern_count, *mut i32 matched, *mut c_void version,
+        *mut c_void reserved, isize sort_handle) -> i32;
+}
+
+impl Form {
+    /// Check a NUL-free string without changing it. A negative result is
+    /// distinct from a Windows error.
+    pub fn is_normalized(self, &str input) -> result<bool, Error> {
+        if input.is_empty() { return ok(true); }
+        let source = wide(input, MAX_UNITS)?;
+        clear_error();
+        // SAFETY: the source is terminated and remains live through the call.
+        if unsafe { IsNormalizedString(self as i32, source.as_ptr(), -1) } != 0 {
+            return ok(true);
+        }
+        match last_error() {
+            Error::Win32(0) => ok(false),
+            other => err(other),
+        }
+    }
+
+    /// Return the requested normalization, limiting both strings to 32767
+    /// UTF-16 units. Retry an underestimated destination once at the limit.
+    pub fn normalize(self, &str input) -> result<text, Error> {
+        if input.is_empty() { return ok(String::new()); }
+        let source = wide(input, MAX_UNITS)?;
+        // SAFETY: the input is terminated and zero capacity performs no write.
+        let estimate = unsafe { NormalizeString(self as i32, source.as_ptr(), -1, null_mut(), 0) };
+        if estimate <= 0 { return err(last_error()); }
+        let mut capacity = (estimate as usize).min(MAX_UNITS + 1);
+        loop {
+            let mut output = vec![0u16; capacity];
+            // SAFETY: source and output are separate and capacity is bounded.
+            let length = unsafe { NormalizeString(self as i32, source.as_ptr(), -1,
+                output.as_mut_ptr(), capacity as i32) };
+            if length > 0 { return decoded(&output, length as usize - 1); }
+            match last_error() {
+                Error::Win32(122) if capacity <= MAX_UNITS => capacity = MAX_UNITS + 1,
+                Error::Win32(122) => return err(Error::Limit),
+                other => return err(other),
+            }
+        }
+    }
+}
+
+impl Matching {
+    // Use the linguistic flags so unrelated secondary and tertiary sort
+    // distinctions are retained on scripts where they carry meaning.
+    fn flags(self) -> u32 {
+        const IGNORE_CASE: u32 = 0x10;
+        const IGNORE_DIACRITICS: u32 = 0x20;
+        match self {
+            Self::Standard => 0,
+            Self::IgnoreCase => IGNORE_CASE,
+            Self::IgnoreCaseAndDiacritics => IGNORE_CASE | IGNORE_DIACRITICS,
+        }
+    }
+
+    /// Compare two complete display strings using the selected locale.
+    pub fn compare(self, &Locale locale, &str left, &str right) -> result<Ordering, Error> {
+        let left = wide(left, MAX_UNITS)?;
+        let right = wide(right, MAX_UNITS)?;
+        // SAFETY: the locale and both strings are live terminated buffers.
+        // All reserved parameters are null or zero.
+        let order = unsafe { CompareStringEx(locale.wide_name().as_ptr(), self.flags(),
+            left.as_ptr(), -1, right.as_ptr(), -1, null_mut(), null_mut(), 0) };
+        match order {
+            1 => ok(Ordering::Less),
+            2 => ok(Ordering::Equal),
+            3 => ok(Ordering::Greater),
+            0 => err(last_error()),
+            _ => err(Error::Malformed),
+        }
+    }
+}
+
+// Reject any result that cuts a UTF-16 surrogate pair. Return the equivalent
+// byte length of a prefix of the original, unnormalized UTF-8 string.
+fn byte_offset(&str source, usize words) -> result<usize, Error> {
+    let mut used = 0;
+    for (index, ch) in source.char_indices() {
+        if used == words { return ok(index); }
+        used += ch.len_utf16();
+        if used > words { return err(Error::Malformed); }
+    }
+    if used != words { return err(Error::Malformed); }
+    ok(source.len())
+}
+
+// Convert one relative UTF-16 result from a suffix into absolute byte
+// positions, decoding the prefix and the actual match only once each.
+fn byte_range(&str input, usize offset, &Range<usize> span) -> result<Range<usize>, Error> {
+    let start = offset + byte_offset(&input[offset..], span.start)?;
+    let end = start + byte_offset(&input[start..], span.len())?;
+    ok(start..end)
+}
+
+impl Query {
+    /// Reject empty and wholly ignorable search phrases before the first read.
+    pub fn new(&Locale locale, &str pattern, Matching matching) -> result<Self, Error> {
+        let units = wide(pattern, 4096)?;
+        if pattern.is_empty() || matching.compare(locale, pattern, "")?.is_eq() {
+            return err(Error::Invalid);
+        }
+        ok(Self { locale: locale.clone(), pattern: units, matching })
+    }
+
+    // The caller supplies a nonterminated view over the remaining source.
+    // Windows may match more or fewer units than the original pattern.
+    fn span(&self, &[u16] source) -> result<option<Range<usize>>, Error> {
+        const FIND_FROM_START: u32 = 0x00400000;
+        if source.is_empty() { return ok(none()); }
+        let flags = self.matching.flags() | FIND_FROM_START;
+        let mut length = 0;
+        clear_error();
+        // SAFETY: lengths exclude the terminators and fit i32. The match
+        // length has a distinct writable slot and all reserved inputs are zero.
+        let start = unsafe { FindNLSStringEx(self.locale.wide_name().as_ptr(), flags,
+            source.as_ptr(), source.len() as i32, self.pattern.as_ptr(),
+            (self.pattern.len() - 1) as i32, &mut length, null_mut(), null_mut(), 0) };
+        if start == -1 {
+            return match last_error() {
+                Error::Win32(0) => ok(none()),
+                other => err(other),
+            };
+        }
+        if start < 0 || length <= 0 { return err(Error::Malformed); }
+        let start = start as usize;
+        let end = start + length as usize;
+        if end > source.len() { return err(Error::Malformed); }
+        ok(some(start..end))
+    }
+
+    /// Return the first matching UTF-8 byte range, suitable for slicing input.
+    pub fn find(&self, &str input) -> result<option<Range<usize>>, Error> {
+        let units = wide(input, MAX_UNITS)?;
+        self.span(&units[..units.len() - 1])?.map(|span| byte_range(input, 0, &span)).transpose()
+    }
+
+    // Map successive actual matches once, without rescanning any prefix.
+    fn collect<T>(&self, &str input, impl Fn(Selection) -> T map) -> result<Vec<T>, Error> {
+        let units = wide(input, MAX_UNITS)?;
+        let mut results = Vec::new();
+        let mut words = 0;
+        let mut bytes = 0;
+        while let Some(span) = self.span(&units[words..units.len() - 1])? {
+            let range = byte_range(input, bytes, &span)?;
+            let selected = Selection { bytes: range, units: words + span.start..words + span.end };
+            bytes = selected.bytes.end;
+            words += span.end;
+            results.push(map(selected));
+        }
+        ok(results)
+    }
+
+    /// Return all nonoverlapping byte ranges in source order.
+    pub fn find_all(&self, &str input) -> result<Vec<Range<usize>>, Error> {
+        self.collect(input, |selection| selection.bytes)
+    }
+
+    /// Retain the actual UTF-16 ranges for use with Windows text controls.
+    pub fn selections(&self, &str input) -> result<Vec<Selection>, Error> {
+        self.collect(input, |selection| selection)
+    }
+}

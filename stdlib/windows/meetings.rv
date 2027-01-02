@@ -1,0 +1,151 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Local meeting suggestions over caller-supplied availability. Count a
+//! participant only when one opening covers the entire meeting.
+
+use super::Error;
+use super::intervals::{Availability, Interval, exact};
+use super::timezone::{DateTime, Zone};
+use std::time::{Duration, SystemTime};
+
+/// Keep application identities outside this calculation. Each position
+/// represents one person, resource or room in the caller's original order.
+#[derive(Clone, Copy)]
+pub struct Participant<'a> {
+    pub available: &'a Availability,
+    pub required: bool,
+}
+
+/// Minimum counts required and optional participants together. An optional
+/// positive step aligns starts to the beginning of the absolute search window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub window: Interval,
+    pub length: Duration,
+    pub minimum: usize,
+    pub step: option<Duration>,
+}
+
+/// Indices include no identities or calendar contents. An explicitly
+/// reviewed proposal can fail the minimum or lack a required participant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attendance {
+    pub meeting: Interval,
+    pub available: Vec<usize>,
+    pub missing_required: Vec<usize>,
+    pub meets_minimum: bool,
+}
+
+impl Attendance {
+    /// Check both attendance constraints for the complete proposal.
+    pub fn eligible(&self) -> bool { self.meets_minimum && self.missing_required.is_empty() }
+
+    /// Display each endpoint with its own UTC offset in the chosen zone.
+    pub fn local(&self, &Zone zone) -> result<(DateTime, DateTime), Error> {
+        ok((zone.at(self.meeting.start())?, zone.at(self.meeting.end())?))
+    }
+}
+
+/// Both suggestions meet every constraint. Ties favor the earliest instant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suggestions {
+    pub earliest: Attendance,
+    pub most_available: Attendance,
+}
+
+impl Request {
+    // A meeting and a selected grid must be representable in 100 ns units.
+    fn validate(self, &[Participant<'_>] people) -> result<(), Error> {
+        if people.len() > 256 { return err(Error::Limit); }
+        if self.minimum == 0 || self.minimum > people.len() || self.length.is_zero()
+            || !exact(self.length) || self.step.is_some_and(|step| step.is_zero() || !exact(step)) {
+            return err(Error::Invalid);
+        }
+        ok(())
+    }
+
+    // Round up on the absolute time scale. A transition in any local zone
+    // cannot move an appointment off this grid or change its duration.
+    fn aligned(self, SystemTime instant) -> option<SystemTime> {
+        let Some(step) = self.step else { return some(instant); };
+        let elapsed = instant.duration_since(self.window.start()).ok()?.as_nanos();
+        let remainder = elapsed % step.as_nanos();
+        if remainder == 0 { return some(instant); }
+        let delay = step.as_nanos() - remainder;
+        let seconds = u64::try_from(delay / 1_000_000_000).ok()?;
+        instant.checked_add(Duration::new(seconds, (delay % 1_000_000_000) as u32))
+    }
+
+    // A final independent pass turns a selected instant into stable indices.
+    fn attendance(self, &[Participant<'_>] people, SystemTime start) -> result<Attendance, Error> {
+        let end = start.checked_add(self.length).ok_or(Error::Invalid)?;
+        if start < self.window.start() || end > self.window.end() || self.aligned(start) != some(start) {
+            return err(Error::Invalid);
+        }
+        let meeting = Interval::new(start, end)?;
+        let mut available = Vec::new();
+        let mut missing_required = Vec::new();
+        for (index, person) in people.iter().enumerate() {
+            if person.available.covers(meeting) { available.push(index); }
+            else if person.required { missing_required.push(index); }
+        }
+        let meets_minimum = available.len() >= self.minimum;
+        ok(Attendance { meeting, available, missing_required, meets_minimum })
+    }
+
+    /// Explain attendance at one proposed start, including a failed quorum.
+    pub fn review(self, &[Participant<'_>] people, SystemTime start) -> result<Attendance, Error> {
+        self.validate(people)?;
+        self.attendance(people, start)
+    }
+
+    /// Sweep closed ranges of valid start times. Each opening contributes
+    /// at most two events, regardless of the number of grid positions.
+    /// An opening ending exactly when the meeting ends remains eligible.
+    pub fn suggest(self, &[Participant<'_>] people) -> result<option<Suggestions>, Error> {
+        self.validate(people)?;
+        if self.window.duration() < self.length { return ok(none()); }
+        let mut events = Vec::new();
+        let required = people.iter().filter(|person| person.required).count();
+        for person in people {
+            let intervals = person.available.intervals();
+            let first = intervals.partition_point(|slot| slot.end() <= self.window.start());
+            for &opening in &intervals[first..] {
+                if opening.start() >= self.window.end() { break; }
+                let Some(shared) = opening.intersection(self.window) else { continue; };
+                if shared.duration() < self.length { continue; }
+                let Some(start) = self.aligned(shared.start()) else { continue; };
+                let last = shared.end().checked_sub(self.length).ok_or(Error::Invalid)?;
+                if start > last { continue; }
+                if events.len() == 131072 { return err(Error::Limit); }
+                // Starts sort before ends at the same instant, so a single
+                // exactly fitting start counts for every applicable person.
+                events.push((start, false, person.required));
+                events.push((last, true, person.required));
+            }
+        }
+        events.sort_unstable();
+        let (mut present, mut mandatory) = (0usize, 0usize);
+        let mut earliest = None;
+        let mut best = None;
+        let mut maximum = 0;
+        for (instant, end, required_here) in events {
+            if end {
+                present -= 1;
+                mandatory -= usize::from(required_here);
+                continue;
+            }
+            present += 1;
+            mandatory += usize::from(required_here);
+            if mandatory == required && present >= self.minimum && present > maximum {
+                if earliest.is_none() { earliest = some(instant); }
+                maximum = present;
+                best = some(instant);
+            }
+        }
+        let (Some(first), Some(most)) = (earliest, best) else { return ok(none()); };
+        let earliest = self.attendance(people, first)?;
+        let most_available = if first == most { earliest.clone() } else { self.attendance(people, most)? };
+        ok(some(Suggestions { earliest, most_available }))
+    }
+}

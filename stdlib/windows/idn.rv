@@ -1,0 +1,148 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Convert internationalized DNS names locally using the Windows IDN tables.
+//! Conversion makes no DNS request and establishes no domain membership.
+
+use super::{Error, decoded, distinguished, last_error, wide};
+
+const MAX_INPUT: usize = 1024;
+const MAX_NAME: usize = 253;
+
+/// A multi-label DNS name with a stable ASCII spelling and a display form.
+/// Keep the ASCII form visible when asking a user to confirm a domain.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Name {
+    ascii: text,
+    unicode: text,
+}
+
+/// Whole-label relationships to a reference name. These are DNS spelling
+/// comparisons, with no implication about AD parentage or trust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation { Same, Subdomain, Ancestor, Other }
+
+#[link(name = "normaliz")]
+unsafe extern "system" {
+    // Convert Unicode labels to their DNS ASCII representation.
+    fn IdnToAscii(u32 flags, *const u16 input, i32 length, *mut u16 output, i32 capacity) -> i32;
+    // Decode ASCII labels using the same Windows IDN tables.
+    fn IdnToUnicode(u32 flags, *const u16 input, i32 length, *mut u16 output, i32 capacity) -> i32;
+}
+
+// Enforce the ASCII restrictions before conversion as well as on the final
+// A-labels. Some Windows-compatible implementations reject every non-ASCII
+// input to IdnToAscii when IDN_USE_STD3_ASCII_RULES is set. Check label
+// edges before Punycode can hide leading or trailing hyphens.
+fn convert(&str source, bool decode) -> result<text, Error> {
+    const STD3: u32 = 2;
+    let input = wide(source, MAX_INPUT)?;
+    if !decode {
+        for label in source.split(['.', '\u{3002}', '\u{ff0e}', '\u{ff61}']) {
+            if label.starts_with('-') || label.ends_with('-') || label.bytes()
+                .any(|b| b.is_ascii() && !b.is_ascii_alphanumeric() && b != b'-') {
+                return err(Error::Invalid);
+            }
+        }
+    }
+    let mut output = [0u16; MAX_INPUT + 1];
+    let capacity = output.len() as i32;
+    // SAFETY: the source is terminated, output has the stated capacity in
+    // UTF-16 units, and the buffers are disjoint in both directions.
+    let count = unsafe {
+        if decode { IdnToUnicode(STD3, input.as_ptr(), -1, output.as_mut_ptr(), capacity) }
+        else { IdnToAscii(0, input.as_ptr(), -1, output.as_mut_ptr(), capacity) }
+    };
+    if count == 0 {
+        return err(match last_error() {
+            Error::Win32(122) => Error::Limit,
+            Error::Win32(123 | 1113) => Error::Invalid,
+            other => other,
+        });
+    }
+    if count < 2 { return err(Error::Malformed); }
+    decoded(&output, count as usize - 1)
+}
+
+// Reject empty labels, numeric addresses and domains that cannot be used
+// as a multi-label ASCII name by the directory adapter.
+fn validate(&str name) -> result<(), Error> {
+    if name.len() > MAX_NAME { return err(Error::Limit); }
+    if !name.contains('.') || !name.bytes().any(|b| b.is_ascii_alphabetic()) {
+        return err(Error::Invalid);
+    }
+    for label in name.split('.') {
+        if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-')
+            || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return err(Error::Invalid);
+        }
+    }
+    ok(())
+}
+
+impl Name {
+    /// Normalize the trailing DC labels of an existing distinguished name.
+    /// Check the number of labels again after Windows IDN mapping. Missing
+    /// components yield none and invalid DNS spellings remain errors.
+    pub fn from_distinguished(&distinguished::Name<'_> name) -> result<option<Self>, Error> {
+        let labels = name.domain_labels()?;
+        if labels.is_empty() { return ok(none()); }
+        let result = Self::parse(&labels.join("."))?;
+        if result.ascii.split('.').count() != labels.len() { return err(Error::Invalid); }
+        ok(some(result))
+    }
+
+    /// Format the validated ASCII labels as an AD naming context. This
+    /// is a spelling conversion only and performs no controller lookup.
+    pub fn naming_context(&self) -> text {
+        format!("DC={}", self.ascii.replace('.', ",DC="))
+    }
+
+    /// Accept a DNS name in Unicode or ASCII, with an optional final root
+    /// dot. Reject invalid encoded labels and require a round trip through
+    /// both Windows conversions. URLs, ports and wildcards are invalid.
+    pub fn parse(&str input) -> result<Self, Error> {
+        if input.is_empty() { return err(Error::Invalid); }
+        let encoded = convert(input, false)?;
+        let ascii = encoded.strip_suffix('.').unwrap_or(&encoded).to_ascii_lowercase();
+        validate(&ascii)?;
+        let unicode = convert(&ascii, true)?;
+        if !convert(&unicode, false)?.eq_ignore_ascii_case(&ascii) {
+            return err(Error::Invalid);
+        }
+        let mut display = unicode.split('.');
+        for label in ascii.split('.') {
+            let decoded = display.next().ok_or(Error::Invalid)?;
+            if label.starts_with("xn--") {
+                if decoded.is_ascii() { return err(Error::Invalid); }
+            } else if !decoded.eq_ignore_ascii_case(label) {
+                return err(Error::Invalid);
+            }
+        }
+        if display.next().is_some() { return err(Error::Invalid); }
+        ok(Self { ascii, unicode })
+    }
+
+    /// Return the lowercase DNS spelling without a root dot. Suitable for
+    /// domain_dn and for comparison with other parsed DNS names.
+    pub fn ascii(&self) -> &str { &self.ascii }
+
+    /// Return the Windows display spelling. Different domains can look alike.
+    pub fn unicode(&self) -> &str { &self.unicode }
+
+    /// Compare a complete DNS suffix, including the domain itself. This
+    /// relationship describes spelling only, independent of AD trust.
+    pub fn within(&self, &Name domain) -> bool {
+        self.ascii.strip_suffix(domain.ascii()).is_some_and(|prefix| {
+            prefix.is_empty() || prefix.ends_with('.')
+        })
+    }
+
+    /// Compare normalized names in both directions. A shared suffix
+    /// alone does not make either name a subdomain of the other.
+    pub fn relation(&self, &Name reference) -> Relation {
+        if self.ascii == reference.ascii { Relation::Same }
+        else if self.within(reference) { Relation::Subdomain }
+        else if reference.within(self) { Relation::Ancestor }
+        else { Relation::Other }
+    }
+}

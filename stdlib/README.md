@@ -35,7 +35,7 @@ RustV runtime code, including code generated for applications. Keep the
 | [SDL adapters](modules/sdl/), [SDL sources](sdl/), [Lantern pin](lantern.lock) | Graphics and device integration. See the [engine notes](../PROJECT-CONTEXT/lantern.md) for the pinned repositories. |
 | [Platform HTTP](platform_http/) | Shared HTTP policy and source builder for native clients |
 | [Android client](android/) | Bounded HTTP requests through the device's Java runtime in RustV-SDL applications |
-| [Windows client](windows/) | Native GET and JSON POST requests in standalone Win64 source builds |
+| [Windows libraries](windows/) | Native desktop, environment and domain APIs, Active Directory contacts and WinHTTP for standalone Win64 source builds |
 | [Temporary files](temporary/) | Entry guards, named publication, anonymous files and platform identity checks |
 | [Embedded host URLs](host_url/) | The native `url::Url` interface backed by the shared RustV parser |
 | [SQLite driver](sqlite_driver/) | Shared connection, statement and row handling for the snapshot reader and transaction writer |

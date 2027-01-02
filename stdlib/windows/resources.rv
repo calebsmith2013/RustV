@@ -1,0 +1,237 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Localized strings, messages and embedded data in the current application.
+//! All resources are copied into owned values. No external module is loaded.
+
+use super::{Error, clear_error, decoded, last_error};
+use super::encoding::{Document, Encoding, LIMIT};
+use super::locale::Locale;
+use std::collections::BTreeSet;
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+
+type Handle = *mut c_void;
+const MESSAGE_NOT_FOUND: u32 = 317;
+
+/// Only the system and the current application's message tables are queried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Messages { System, Application }
+
+/// The original catalog index, matching Windows language ID and message.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Translation {
+    pub index: usize,
+    pub language_id: u16,
+    pub value: text,
+}
+
+/// An explicit fallback order reusable across message-table lookups.
+pub struct MessageLanguages {
+    entries: Vec<(usize, u16)>,
+}
+
+impl MessageLanguages {
+    /// Use the same catalog and indices returned by languages::ranked or
+    /// either library's LanguagePriority::ranked. Resolve only selected
+    /// Windows locales, skipping custom locales that have no unique LANGID.
+    /// When two names map to one language ID, prefer the first ranked name.
+    pub fn new(&[&str] supported, &[usize] order) -> result<Self, Error> {
+        if supported.len() > 1024 { return err(Error::Limit); }
+        if order.len() > supported.len() { return err(Error::Invalid); }
+        let mut seen = BTreeSet::new();
+        let mut languages = BTreeSet::new();
+        let mut entries = Vec::new();
+        for &index in order {
+            if !seen.insert(index) { return err(Error::Invalid); }
+            let tag = supported.get(index).ok_or(Error::Invalid)?;
+            let Some(id) = Locale::new(tag)?.language_id()? else { continue; };
+            if languages.insert(id) { entries.push((index, id)); }
+        }
+        ok(Self { entries })
+    }
+
+    /// Borrow the ordered pairs of catalog index and Windows language ID.
+    /// The same choices can be reused for embedded product translations.
+    pub fn entries(&self) -> &[(usize, u16)] { &self.entries }
+
+    /// Try selected languages in priority order, continuing only on a
+    /// missing message. Never fall through to an unselected system language.
+    pub fn message(&self, Messages source, u32 id) -> result<option<Translation>, Error> {
+        for &(index, language_id) in &self.entries {
+            if let Some(value) = source.get(id, some(language_id))? {
+                return ok(some(Translation { index, language_id, value }));
+            }
+        }
+        ok(none())
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // A null name borrows the executable module for the lifetime of the process.
+    fn GetModuleHandleW(*const u16 name) -> Handle;
+    // Find an application resource by integer name and type.
+    fn FindResourceW(Handle module, *const u16 name, *const u16 kind) -> Handle;
+    // Obtain the size in bytes before accessing any resource data.
+    fn SizeofResource(Handle module, Handle resource) -> u32;
+    // Obtain the application-owned resource data handle.
+    fn LoadResource(Handle module, Handle resource) -> Handle;
+    // Return the first byte of the loaded resource.
+    fn LockResource(Handle loaded) -> *const u8;
+    // Format without inserts, so no variable argument list is needed.
+    fn FormatMessageW(u32 flags, *const c_void source, u32 id, u32 language,
+        *mut u16 output, u32 capacity, *mut c_void arguments) -> u32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    // In zero-capacity mode the buffer is a slot for a counted UTF-16 pointer.
+    fn LoadStringW(Handle module, u32 id, *mut u16 buffer, i32 capacity) -> i32;
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    // Map an NT status to the corresponding Win32 message code when available.
+    fn RtlNtStatusToDosError(i32 status) -> u32;
+}
+
+// No FreeLibrary is required for this borrowed process module.
+fn application() -> result<Handle, Error> {
+    // SAFETY: a null name always selects the calling application's executable.
+    let module = unsafe { GetModuleHandleW(null()) };
+    if module.is_null() { return err(last_error()); }
+    ok(module)
+}
+
+/// Read an application STRINGTABLE entry in Windows resource fallback order.
+/// A missing or zero-length entry yields none. Embedded NULs are preserved.
+pub fn string(u16 id) -> result<option<text>, Error> {
+    let module = application()?;
+    let mut data: *const u16 = null();
+    // SAFETY: zero capacity requests a pointer, and data is an aligned writable
+    // pointer-sized slot. The result belongs to the live executable module.
+    let length = unsafe { LoadStringW(module, u32::from(id),
+        (&mut data as *mut *const u16).cast(), 0) };
+    if length == 0 { return ok(none()); }
+    if length < 0 || length > 65535 || data.is_null() { return err(Error::Malformed); }
+    // SAFETY: the resource supplies exactly length UTF-16 units, without a
+    // required final NUL. No reference into module storage leaves this call.
+    let words = unsafe { std::slice::from_raw_parts(data, length as usize) };
+    String::from_utf16(words).map(Some).map_err(|_| Error::Malformed)
+}
+
+// Missing table, language, name or data are distinct from other API failures.
+fn absent(Error error) -> bool {
+    matches!(error, Error::Win32(1812..=1815))
+}
+
+/// Copy a nonempty application RCDATA resource of up to eight MiB.
+pub fn data(u16 id) -> result<option<Vec<u8>>, Error> {
+    const RT_RCDATA: usize = 10;
+    resource(id, RT_RCDATA, LIMIT)
+}
+
+// VS_VERSION_INFO is the standard integer name for an RT_VERSION resource.
+// Its WORD length can be followed by padding up to a four-byte boundary.
+pub(super) fn version() -> result<option<Vec<u8>>, Error> {
+    const RT_VERSION: usize = 16;
+    resource(1, RT_VERSION, 65536)
+}
+
+// Restrict kind to the SDK identifiers above and check the requested limit
+// before copying any resource bytes into application-owned memory.
+fn resource(u16 id, usize kind, usize limit) -> result<option<Vec<u8>>, Error> {
+    if id == 0 { return err(Error::Invalid); }
+    let module = application()?;
+    // SAFETY: MAKEINTRESOURCE places a 16-bit identifier in the low word
+    // of a pointer argument. Windows interprets both values as integers.
+    let entry = unsafe { FindResourceW(module, usize::from(id) as *const u16,
+        kind as *const u16) };
+    if entry.is_null() {
+        let error = last_error();
+        if absent(error) { return ok(none()); }
+        return err(error);
+    }
+    clear_error();
+    // SAFETY: entry belongs to this process module and stays live throughout.
+    let size = unsafe { SizeofResource(module, entry) } as usize;
+    if size == 0 {
+        return err(match last_error() {
+            Error::Win32(0) => Error::Malformed,
+            other => other,
+        });
+    }
+    if size > limit { return err(Error::Limit); }
+    // SAFETY: the resource handle and size are from the same live module.
+    let loaded = unsafe { LoadResource(module, entry) };
+    if loaded.is_null() { return err(last_error()); }
+    // SAFETY: only a successful LoadResource result is passed to LockResource.
+    let bytes = unsafe { LockResource(loaded) };
+    if bytes.is_null() { return err(Error::Malformed); }
+    // SAFETY: the size is bounded and the resource remains mapped throughout
+    // the copy. The operating system owns both resource handles.
+    ok(some(unsafe { std::slice::from_raw_parts(bytes, size) }.to_vec()))
+}
+
+/// Decode an embedded document using its Unicode BOM or an explicit fallback.
+pub fn document(u16 id, Encoding fallback) -> result<option<Document>, Error> {
+    data(id)?.map(|bytes| Document::decode(&bytes, fallback)).transpose()
+}
+
+impl Messages {
+    /// Request a specific locale's message. Leave the fallback decision to
+    /// the caller when Windows has no LANGID or no corresponding translation.
+    pub fn for_locale(self, u32 id, &Locale locale) -> result<option<text>, Error> {
+        let Some(language) = locale.language_id()? else { return ok(none()); };
+        self.get(id, some(language))
+    }
+
+    /// Read a message template in the requested nonzero LANGID, or use Windows
+    /// fallback for none. Argument placeholders remain uninterpreted.
+    pub fn get(self, u32 id, option<u16> language) -> result<option<text>, Error> {
+        const IGNORE_INSERTS: u32 = 0x200;
+        const FROM_MODULE: u32 = 0x800;
+        const FROM_SYSTEM: u32 = 0x1000;
+        if language == some(0) { return err(Error::Invalid); }
+        let flags = IGNORE_INSERTS | match self {
+            Self::System => FROM_SYSTEM,
+            Self::Application => FROM_MODULE,
+        };
+        let mut output = vec![0u16; 32768];
+        // SAFETY: null selects the executable table for FROM_MODULE and is
+        // ignored for FROM_SYSTEM. Inserts are disabled and output is writable.
+        let count = unsafe { FormatMessageW(flags, null(), id, u32::from(language.unwrap_or(0)),
+            output.as_mut_ptr(), output.len() as u32, null_mut()) };
+        if count == 0 {
+            let error = last_error();
+            if absent(error) || error == Error::Win32(MESSAGE_NOT_FOUND) { return ok(none()); }
+            if matches!(error, Error::Win32(122 | 234)) { return err(Error::Limit); }
+            return err(error);
+        }
+        let mut message = decoded(&output, count as usize)?;
+        message.truncate(message.trim_end_matches(['\r', '\n']).len());
+        ok(some(message))
+    }
+}
+
+impl Error {
+    /// Look up optional localized text while preserving the original numeric
+    /// error for diagnostics. Library validation errors have no system message.
+    pub fn system_message(self) -> result<option<text>, Error> {
+        let id = match self {
+            Self::Win32(code) => code,
+            Self::HResult(code) => {
+                let bits = code as u32;
+                if bits & 0xffff0000 == 0x80070000 { bits & 0xffff } else { bits }
+            }
+            Self::NtStatus(status) => {
+                // SAFETY: the function accepts a scalar status and returns a code.
+                let code = unsafe { RtlNtStatusToDosError(status) };
+                if code == MESSAGE_NOT_FOUND { return ok(none()); }
+                code
+            }
+            Self::Invalid | Self::Limit | Self::Malformed | Self::Unavailable | Self::Icu(_) => return ok(none()),
+        };
+        Messages::System.get(id, none())
+    }
+}

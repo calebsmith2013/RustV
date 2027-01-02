@@ -1,0 +1,241 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Caller-selected weekly hours and date overrides in a Windows time zone.
+//! The calendar contains no assumed weekend, holidays or default office hours.
+
+use super::{Error, intervals};
+use super::calendar::Date;
+use super::intervals::{Availability, Interval};
+use super::locale::Weekday;
+use super::timezone::{LocalTime, Resolution, Zone};
+use std::collections::BTreeMap;
+use std::time::SystemTime;
+
+/// A local interval in minutes after midnight. Its end may be 1440,
+/// representing midnight of the next day. Split overnight hours by date
+/// so that each date's exceptions apply independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Hours {
+    start: u16,
+    end: u16,
+}
+
+/// Select an occurrence of a repeated local time explicitly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Occurrence { #[default] RequireUnique, Earlier, Later }
+
+/// A nonexistent start or end cannot be moved to another time implicitly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gap { #[default] Reject, OmitInterval }
+
+/// A caller may select different occurrences for opening and closing.
+/// The default rejects both ambiguous and missing endpoints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Policy {
+    pub start: Occurrence,
+    pub end: Occurrence,
+    pub gap: Gap,
+}
+
+/// Both endpoints retain all Windows matches before any choice is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub date: Date,
+    pub hours: Hours,
+    pub start: Resolution,
+    pub end: Resolution,
+}
+
+/// A weekly schedule plus independent replacements for individual dates.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Schedule {
+    week: [Vec<Hours>; 7],
+    exceptions: BTreeMap<Date, Vec<Hours>>,
+}
+
+// A special end at 24:00 carries into the following calendar date.
+fn local(Date date, u16 minutes) -> result<LocalTime, Error> {
+    if minutes == 1440 { date.add_days(1)?.at(0, 0, 0, 0) }
+    else { date.at(minutes / 60, minutes % 60, 0, 0) }
+}
+
+impl Hours {
+    /// Require a positive interval fully within a single civil day.
+    pub fn new(u16 start, u16 end) -> result<Self, Error> {
+        if start >= end || end > 1440 { return err(Error::Invalid); }
+        ok(Self { start, end })
+    }
+
+    /// Return inclusive opening and exclusive closing minutes.
+    pub fn minutes(self) -> (u16, u16) { (self.start, self.end) }
+
+    /// Resolve each endpoint independently using the applicable year and
+    /// day. A window may cross a transition even with two unique endpoints.
+    pub fn resolve(self, Date date, &Zone zone) -> result<Window, Error> {
+        let start = zone.resolve(local(date, self.start)?)?;
+        let end = zone.resolve(local(date, self.end)?)?;
+        ok(Window { date, hours: self, start, end })
+    }
+}
+
+impl Occurrence {
+    /// Return none for a gap. RequireUnique reports an ambiguous time
+    /// as Invalid until the caller explicitly chooses an occurrence.
+    pub fn select(self, Resolution value) -> result<option<SystemTime>, Error> {
+        match value {
+            Resolution::Skipped => ok(none()),
+            Resolution::Unique(instant) => ok(some(instant)),
+            Resolution::Repeated { earlier, later } => match self {
+                Self::RequireUnique => err(Error::Invalid),
+                Self::Earlier => ok(some(earlier)),
+                Self::Later => ok(some(later)),
+            },
+        }
+    }
+}
+
+impl Window {
+    /// Convert the selected boundaries to one continuous absolute interval.
+    /// A choice reversing the order of two overlapping readings is invalid.
+    pub fn interval(self, Policy policy) -> result<option<Interval>, Error> {
+        if self.start == Resolution::Skipped || self.end == Resolution::Skipped {
+            return match policy.gap {
+                Gap::Reject => err(Error::Invalid),
+                Gap::OmitInterval => ok(none()),
+            };
+        }
+        let start = policy.start.select(self.start)?.ok_or(Error::Invalid)?;
+        let end = policy.end.select(self.end)?.ok_or(Error::Invalid)?;
+        Interval::new(start, end).map(Some)
+    }
+}
+
+// Reject overlaps before replacing any existing hours. Adjacent intervals
+// remain distinct until their endpoints have been resolved in a zone.
+fn checked_hours(&[Hours] hours) -> result<Vec<Hours>, Error> {
+    if hours.len() > 32 { return err(Error::Limit); }
+    let mut sorted = hours.to_vec();
+    sorted.sort_unstable();
+    if sorted.windows(2).any(|pair| pair[0].end > pair[1].start) { return err(Error::Invalid); }
+    ok(sorted)
+}
+
+impl Schedule {
+    /// Start closed every day.
+    pub fn new() -> Self { Self::default() }
+
+    /// Assign up to 32 nonoverlapping intervals to one day of the week.
+    pub fn set_weekday(&mut self, Weekday day, &[Hours] hours) -> result<(), Error> {
+        self.week[day as usize] = checked_hours(hours)?;
+        ok(())
+    }
+
+    /// Replace one date's usual hours. An empty selection closes that date.
+    /// Up to 4096 exceptions can be stored, including exceptional workdays.
+    pub fn set_date(&mut self, Date date, &[Hours] hours) -> result<(), Error> {
+        if self.exceptions.len() == 4096 && !self.exceptions.contains_key(&date) {
+            return err(Error::Limit);
+        }
+        let _ = self.exceptions.insert(date, checked_hours(hours)?);
+        ok(())
+    }
+
+    /// Stage date overrides together, returning only the dates whose
+    /// effective hours changed. Keep explicit overrides that happen to
+    /// agree with the weekly schedule so later weekly edits respect them.
+    pub fn replace_dates(&mut self, &[Date] dates, &[Hours] hours) -> result<Vec<Date>, Error> {
+        if dates.len() > 4096 { return err(Error::Limit); }
+        let selected = checked_hours(hours)?;
+        let mut ordered = dates.to_vec();
+        ordered.sort_unstable();
+        if ordered.windows(2).any(|pair| pair[0] == pair[1]) { return err(Error::Invalid); }
+        let added = ordered.iter().filter(|date| !self.exceptions.contains_key(*date)).count();
+        if self.exceptions.len() + added > 4096 { return err(Error::Limit); }
+        let mut changed = Vec::new();
+        for date in ordered {
+            if self.hours(date) != selected.as_slice() { changed.push(date); }
+            let _ = self.exceptions.insert(date, selected.clone());
+        }
+        ok(changed)
+    }
+
+    /// Restore the normal weekly hours on one date.
+    pub fn reset_date(&mut self, Date date) -> bool { self.exceptions.remove(&date).is_some() }
+
+    /// Get the configured hours for this civil day, including overrides.
+    pub fn hours(&self, Date date) -> &[Hours] {
+        self.exceptions.get(&date).unwrap_or(&self.week[date.weekday() as usize]).as_slice()
+    }
+
+    /// Count civil dates with configured hours, including both endpoints.
+    /// Count whole weeks arithmetically and inspect only the exceptions.
+    /// Time-zone gaps do not affect the count of scheduled workdays.
+    pub fn workdays(&self, Date first, Date last) -> result<u32, Error> {
+        if first > last { return err(Error::Invalid); }
+        let days = last.days_since(first) as u32 + 1;
+        let weekly = self.week.iter().filter(|hours| !hours.is_empty()).count() as u32;
+        let mut count = days / 7 * weekly;
+        for offset in 0..days % 7 {
+            let index = (first.weekday() as usize + offset as usize) % 7;
+            if !self.week[index].is_empty() { count += 1; }
+        }
+        for (&date, hours) in self.exceptions.range(first..=last) {
+            let normally_closed = self.week[date.weekday() as usize].is_empty();
+            match (normally_closed, hours.is_empty()) {
+                (true, false) => count += 1,
+                (false, true) => count -= 1,
+                _ => {}
+            }
+        }
+        ok(count)
+    }
+
+    /// Move a signed number of workdays, excluding the starting date.
+    /// Zero returns the start even if closed. A schedule with insufficient
+    /// working dates in the supported range returns none.
+    pub fn shift(&self, Date date, i32 days) -> result<option<Date>, Error> {
+        if days == 0 { return ok(some(date)); }
+        let direction = days.signum();
+        let bound = if direction > 0 { Date::new(30827, 12, 31)? } else { Date::new(1601, 1, 1)? };
+        let mut high = bound.days_since(date).abs();
+        if high == 0 { return ok(none()); }
+        let first = date.add_days(direction)?;
+        let enough = |span: i32| -> result<bool, Error> {
+            let last = date.add_days(direction * span)?;
+            ok(self.workdays(first.min(last), first.max(last))? >= days.unsigned_abs())
+        };
+        if !enough(high)? { return ok(none()); }
+        let mut low = 1;
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if enough(middle)? { high = middle; } else { low = middle + 1; }
+        }
+        date.add_days(direction * low).map(Some)
+    }
+
+    /// Inspect local boundary ambiguities for one day before choosing a policy.
+    pub fn windows(&self, Date date, &Zone zone) -> result<Vec<Window>, Error> {
+        self.hours(date).iter().map(|hours| hours.resolve(date, zone)).collect()
+    }
+
+    /// Convert up to 366 inclusive civil dates to disjoint absolute openings.
+    /// Intersect the results for people in different time zones, then remove
+    /// any busy intervals supplied by the application.
+    pub fn availability(&self, Date first, Date last, &Zone zone, Policy policy)
+        -> result<Availability, Error> {
+        let days = last.days_since(first);
+        if days < 0 { return err(Error::Invalid); }
+        if days >= 366 { return err(Error::Limit); }
+        let mut open = Vec::new();
+        for offset in 0..=days {
+            let date = first.add_days(offset)?;
+            for hours in self.hours(date) {
+                if let Some(interval) = hours.resolve(date, zone)?.interval(policy)? {
+                    if open.len() == intervals::LIMIT { return err(Error::Limit); }
+                    open.push(interval);
+                }
+            }
+        }
+        Availability::new(&open)
+    }
+}

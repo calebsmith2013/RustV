@@ -10,6 +10,7 @@ Start with the [verification guide](../PROJECT-CONTEXT/verification.md) for prer
 | [stages](stages/) | Cross-stage programs and API examples. These share [module_examples.py](stages/module_examples.py) and accept compiler paths. |
 | [compiler](compiler/) | Parser, diagnostics, editor integration, projects, incremental builds and compiler performance. |
 | [library](library/) | Standalone checks with host services, fixtures or custom runtimes. |
+| [windows](windows/) | Native Win64 application checks with synthetic domain settings and linked resources. |
 | [sdk](sdk/) | Installation, packaging, native targets, Lantern, manual builds and target comparisons. |
 | [interop](interop/) | Native libraries and Rust imports. |
 | [gitbox](gitbox/) | Port integration, including the [MCP server](gitbox/mcp/). |

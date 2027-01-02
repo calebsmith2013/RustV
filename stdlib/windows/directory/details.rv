@@ -1,0 +1,493 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Opt-in details for one eligible contact or the selected container.
+
+use super::{ADDRESS, BusinessAddress, Contact, ContactNames, ContactOrganization, ContactSelection,
+    Container, Directory, Entry, Error, Field, LanguagePriority, NamePart, OrganizationPart, Profile,
+    User, UserKey, clean, filetime, list_limits, logic, mailbox, profile_attributes};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::SystemTime;
+
+const DATES: [&str; 3] = ["uSNChanged", "whenCreated", "whenChanged"];
+
+/// Read-only directory object dates. The last change is local to the
+/// selected controller and can describe an unrelated attribute. Keep using
+/// the profile and its update number when reviewing edits.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactDates {
+    pub user: User,
+    pub version: u64,
+    pub created: option<SystemTime>,
+    pub changed: option<SystemTime>,
+}
+
+impl Entry {
+    // A missing attribute may be hidden by directory permissions. Reject
+    // duplicate, empty, malformed or out-of-range timestamps as read errors.
+    pub(super) fn instant(&self, &str key) -> result<option<SystemTime>, Error> {
+        let Some(raw) = self.scalar(key)? else { return ok(none()); };
+        if raw.len() > 23 { return err(Error::Read); }
+        let value = std::str::from_utf8(raw).map_err(|_| Error::Read)?;
+        let ticks = logic::rv__directory_timestamp(value.into()).ok_or(Error::Read)?;
+        filetime::to_system_time(ticks).map(Some).ok_or(Error::Read)
+    }
+}
+
+impl ContactDates {
+    // Both timestamps and the update number belong to this one entry.
+    fn from_entry(User user, &Entry row) -> result<Self, Error> {
+        ok(Self { user, version: row.version()?,
+            created: row.instant("whenCreated")?, changed: row.instant("whenChanged")? })
+    }
+}
+
+/// A single exact lookup always includes the profile's name and job details.
+/// All extra sections are opt-in. Only fields explicitly listed in fields
+/// are available for profile edits, even when phone or email lists are read.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ContactOptions<'a> {
+    pub fields: &'a [Field],
+    pub address: bool,
+    pub phones: &'a [PhoneKind],
+    pub email_addresses: bool,
+    pub language: bool,
+}
+
+/// Extended opt-in sections. Use NamePart::CARD to request only the five
+/// structured name fields used by a full name export. Postal boxes are an
+/// independent list and do not implicitly request the street address.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ContactRequest<'a> {
+    pub options: ContactOptions<'a>,
+    pub names: &'a [NamePart],
+    pub organization: &'a [OrganizationPart],
+    pub post_office_boxes: bool,
+    pub dates: bool,
+}
+
+impl ContactRequest<'_> {
+    // Validate each section independently. Two sections requesting one
+    // attribute still share a single column in the directory response.
+    pub(super) fn attributes(&self) -> result<Vec<&'static str>, Error> {
+        let options = self.options;
+        let mut attributes = profile_attributes(options.fields)?;
+        if self.dates { include(&mut attributes, &DATES); }
+        if options.address { include(&mut attributes, &ADDRESS); }
+        ContactNames::include(&mut attributes, self.names)?;
+        ContactOrganization::include(&mut attributes, self.organization)?;
+        if self.post_office_boxes { include(&mut attributes, &["postOfficeBox"]); }
+        include_phones(&mut attributes, options.phones)?;
+        if options.email_addresses {
+            include(&mut attributes, &[Field::Mail.attribute(), "proxyAddresses"]);
+        }
+        if options.language { include(&mut attributes, &["preferredLanguage"]); }
+        ok(attributes)
+    }
+}
+
+/// One eligible user's selected sections, all decoded from the same LDAP
+/// entry. A missing section means it was not requested.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactDetails {
+    profile: Profile,
+    address: option<BusinessAddress>,
+    phones: option<Phones>,
+    email_addresses: option<EmailAddresses>,
+    language: option<LanguagePreference>,
+    dates: option<ContactDates>,
+    names: option<ContactNames>,
+    organization: option<ContactOrganization>,
+    post_office_boxes: option<Vec<text>>,
+}
+
+impl ContactDetails {
+    /// Borrow the profile for display, draft creation or a reviewed update.
+    pub fn profile(&self) -> &Profile { &self.profile }
+
+    /// Borrow the optional business address.
+    pub fn address(&self) -> option<&BusinessAddress> { self.address.as_ref() }
+
+    /// Borrow the selected primary and alternative numbers in request order.
+    pub fn phones(&self) -> option<&Phones> { self.phones.as_ref() }
+
+    /// Borrow the separate mail attribute and SMTP addresses.
+    pub fn email_addresses(&self) -> option<&EmailAddresses> { self.email_addresses.as_ref() }
+
+    /// Borrow the preferred language without imposing a language syntax.
+    pub fn language(&self) -> option<&LanguagePreference> { self.language.as_ref() }
+
+    /// Borrow dates requested through find_dated_details. Either displayed
+    /// date can be missing even when the section itself is present.
+    pub fn dates(&self) -> option<&ContactDates> { self.dates.as_ref() }
+
+    /// Borrow the selected name components, including missing readings.
+    pub fn names(&self) -> option<&ContactNames> { self.names.as_ref() }
+
+    /// Only the explicitly selected organization attributes are available.
+    pub fn organization(&self) -> option<&ContactOrganization> { self.organization.as_ref() }
+
+    /// An empty slice means boxes were requested but none were visible.
+    /// Select one by its current zero-based position for a postal export.
+    pub fn post_office_boxes(&self) -> option<&[text]> { self.post_office_boxes.as_deref() }
+
+    /// Derive a reusable selection without retaining the account or values.
+    pub fn selection(&self) -> ContactSelection {
+        ContactSelection::from_details(self)
+    }
+
+    /// Retain only requested sections and editable fields, in the selected
+    /// order, without acquiring new data. An address or primary number can
+    /// never be used to infer an unrequested name part or editable field.
+    pub fn project(&self, &ContactSelection selection) -> result<Self, Error> {
+        if !self.selection().covers(selection) { return err(Error::Invalid); }
+        let request = selection.request();
+        let options = request.options;
+        let mut profile = self.profile.clone();
+        profile.fields.retain(|key, _| options.fields.contains(key));
+        let phones = if options.phones.is_empty() { none() } else {
+            let original = self.phones().ok_or(Error::Invalid)?;
+            let mut lists = Vec::with_capacity(options.phones.len());
+            for &kind in options.phones {
+                let list = original.lists.iter().find(|list| list.kind == kind).ok_or(Error::Invalid)?;
+                lists.push(list.clone());
+            }
+            some(Phones { user: original.user.clone(), version: original.version, lists })
+        };
+        let names = if request.names.is_empty() { none() } else {
+            some(self.names().ok_or(Error::Invalid)?.project(request.names)?)
+        };
+        let organization = if request.organization.is_empty() { none() } else {
+            some(self.organization().ok_or(Error::Invalid)?.project(request.organization)?)
+        };
+        ok(Self { profile, phones, names, organization,
+            address: self.address.as_ref().filter(|_| options.address).cloned(),
+            email_addresses: self.email_addresses.as_ref().filter(|_| options.email_addresses).cloned(),
+            language: self.language.as_ref().filter(|_| options.language).cloned(),
+            dates: self.dates.as_ref().filter(|_| request.dates).cloned(),
+            post_office_boxes: self.post_office_boxes.as_ref().filter(|_| request.post_office_boxes).cloned(),
+        })
+    }
+
+    /// Retain the profile and address for contact export. An unrequested
+    /// business address cannot be treated as an empty address.
+    pub fn into_contact(self) -> result<Contact, Error> {
+        ok(Contact { profile: self.profile, address: self.address.ok_or(Error::Invalid)? })
+    }
+}
+
+// Request shared attributes just once, preserving the original field order.
+fn include(&mut Vec<&'static str> attributes, &[&'static str] additional) {
+    for &name in additional {
+        if !attributes.contains(&name) { attributes.push(name); }
+    }
+}
+
+// Reject duplicate phone kinds before querying, even for a combined lookup.
+fn include_phones(&mut Vec<&'static str> attributes, &[PhoneKind] kinds) -> result<(), Error> {
+    let mut seen = BTreeSet::new();
+    for &kind in kinds {
+        if !seen.insert(kind) { return err(Error::Invalid); }
+        let (field, other) = kind.attributes();
+        include(attributes, &[field.attribute(), other]);
+    }
+    ok(())
+}
+
+/// The stored mail attribute can differ from the primary SMTP proxy. These
+/// are display values. Neither the primary nor the aliases are editable.
+#[derive(Clone, PartialEq, Eq)]
+pub struct EmailAddresses {
+    pub user: User,
+    pub version: u64,
+    pub mail: option<text>,
+    pub primary_smtp: option<text>,
+    pub smtp_aliases: Vec<text>,
+}
+
+impl EmailAddresses {
+    // Parse only SMTP entries from the bounded list. A mixed-case qualifier
+    // or more than one primary makes the result ambiguous. Never substitute
+    // the user principal or a secondary address for a missing primary.
+    fn from_entry(User user, &Entry entry) -> result<Self, Error> {
+        let mut primary = None;
+        let mut aliases = BTreeMap::new();
+        for proxy in entry.multiple("proxyAddresses")? {
+            let Some((kind, address)) = proxy.split_once(':') else { continue; };
+            if !kind.eq_ignore_ascii_case("smtp") { continue; }
+            if !mailbox(address) { return err(Error::Read); }
+            match kind {
+                "SMTP" if primary.is_none() => primary = some(address.to_owned()),
+                "smtp" => {
+                    aliases.entry(address.to_ascii_lowercase()).or_insert_with(|| address.to_owned());
+                }
+                _ => return err(Error::Read),
+            }
+        }
+        if let Some(address) = &primary { aliases.remove(&address.to_ascii_lowercase()); }
+        ok(Self {
+            user, version: entry.version()?, mail: entry.selected(Field::Mail)?,
+            primary_smtp: primary, smtp_aliases: aliases.into_values().collect(),
+        })
+    }
+}
+
+/// The optional preferredLanguage value for one eligible user. Preserve its
+/// original spelling even if a deployment uses a nonstandard convention.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LanguagePreference {
+    pub user: User,
+    pub version: u64,
+    pub value: option<text>,
+}
+
+impl LanguagePreference {
+    // Keep the missing attribute distinct from an absent projection.
+    fn from_entry(User user, &Entry row) -> result<Self, Error> {
+        let value = row.string("preferredLanguage")?;
+        ok(Self { user, version: row.version()?, value: (!value.is_empty()).then_some(value) })
+    }
+
+    /// Interpret the optional value as a language priority list. An absent
+    /// preference is distinct from one that cannot be interpreted.
+    pub fn priority(&self) -> result<option<LanguagePriority>, Error> {
+        self.value.as_deref().map(LanguagePriority::parse).transpose()
+    }
+}
+
+/// Select primary and alternative phone attributes together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PhoneKind { Office, Mobile, Fax, Pager, IpPhone }
+
+impl PhoneKind {
+    // Each alternative attribute is multivalued and never used for writes.
+    pub(super) fn attributes(self) -> (Field, &'static str) {
+        match self {
+            Self::Office => (Field::Telephone, "otherTelephone"),
+            Self::Mobile => (Field::Mobile, "otherMobile"),
+            Self::Fax => (Field::Fax, "otherFacsimileTelephoneNumber"),
+            Self::Pager => (Field::Pager, "otherPager"),
+            Self::IpPhone => (Field::IpPhone, "otherIpPhone"),
+        }
+    }
+}
+
+/// Preserve the primary value separately even if an alternative repeats it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PhoneList {
+    pub kind: PhoneKind,
+    pub primary: option<text>,
+    pub alternatives: Vec<text>,
+}
+
+/// A single response with one list for each requested kind in caller order.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Phones {
+    pub user: User,
+    pub version: u64,
+    pub lists: Vec<PhoneList>,
+}
+
+impl Phones {
+    // Both phone-only and combined reads apply identical list and size limits.
+    fn from_entry(User user, &Entry row, &[PhoneKind] kinds) -> result<Self, Error> {
+        let version = row.version()?;
+        let mut lists = Vec::with_capacity(kinds.len());
+        for &kind in kinds {
+            let (field, other) = kind.attributes();
+            let primary = row.selected(field)?;
+            let alternatives = row.multiple(other)?;
+            lists.push(PhoneList { kind, primary, alternatives });
+        }
+        ok(Self { user, version, lists })
+    }
+}
+
+/// The directory class of the verified search base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContainerKind { Domain, OrganizationalUnit, Container }
+
+/// Location and contact details of the base itself. No descendants are read.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContainerInfo {
+    pub container: Container,
+    pub kind: ContainerKind,
+    pub version: u64,
+    pub descriptions: Vec<text>,
+    pub street: text,
+    pub city: text,
+    pub region: text,
+    pub postal_code: text,
+    pub country_code: text,
+    pub telephone: text,
+    pub fax: text,
+}
+
+// Street, postal and description fields allow line breaks. Keep the bound
+// on the original value before changing CRLF and lone CR to LF for display.
+fn multiline(&[u8] raw, usize limit) -> result<text, Error> {
+    if raw.len() > 3 * limit { return err(Error::Read); }
+    let value = std::str::from_utf8(raw).map_err(|_| Error::Read)?;
+    logic::rv__directory_multiline_limited(value.into(), limit as u64).ok_or(Error::Read)
+}
+
+impl Entry {
+    // User and OU addresses have different street attribute names.
+    pub(super) fn street(&self, &str key) -> result<text, Error> {
+        match self.scalar(key)? {
+            None => ok(String::new()),
+            Some(raw) => multiline(raw, 1024),
+        }
+    }
+
+    // Directory multivalues are unordered. Reject oversized replies instead
+    // of silently keeping a subset, then provide deterministic display order.
+    pub(super) fn multiple(&self, &str key) -> result<Vec<text>, Error> {
+        let (count, limit) = list_limits(key).ok_or(Error::Invalid)?;
+        let Some(raw) = self.0.get(key) else { return ok(Vec::new()); };
+        if raw.len() > count { return err(Error::Range); }
+        let mut values = Vec::with_capacity(raw.len());
+        for bytes in raw {
+            if matches!(key, "description" | "postalAddress") {
+                values.push(multiline(bytes, limit)?);
+            } else {
+                let value = std::str::from_utf8(bytes).map_err(|_| Error::Read)?;
+                if !clean(value, limit) { return err(Error::Read); }
+                values.push(value.to_owned());
+            }
+        }
+        values.sort_unstable();
+        values.dedup();
+        ok(values)
+    }
+}
+
+impl Directory {
+    /// Combine requested contact details in a single exact, scoped read.
+    /// No manager, group or policy queries are issued. Invalid selections
+    /// fail before the search, and incomplete replies never yield a subset.
+    pub fn find_details(&mut self, UserKey<'_> key, ContactOptions<'_> options)
+        -> result<option<ContactDetails>, Error> {
+        self.find_selected(key, ContactRequest { options, ..ContactRequest::default() })
+    }
+
+    /// Include creation and controller-local change dates in the same
+    /// exact read as the requested contact details.
+    pub fn find_dated_details(&mut self, UserKey<'_> key, ContactOptions<'_> options)
+        -> result<option<ContactDetails>, Error> {
+        self.find_selected(key, ContactRequest { options, dates: true, ..ContactRequest::default() })
+    }
+
+    /// Read additional name and organization components, postal boxes or
+    /// dates together. Shared attributes appear only once in the query.
+    pub fn find_selected(&mut self, UserKey<'_> key, ContactRequest<'_> request)
+        -> result<option<ContactDetails>, Error> {
+        let attributes = request.attributes()?;
+        let Some((user, row)) = self.find_row(key, &attributes)? else { return ok(none()); };
+        self.selected_contact(user, row, request).map(Some)
+    }
+
+    // Decode each projection only after scope, identity and account
+    // eligibility have been checked by the common directory lookup.
+    pub(super) fn selected_contact(&self, User user, Entry row, ContactRequest<'_> request)
+        -> result<ContactDetails, Error> {
+        let options = request.options;
+        let profile = row.profile(&self.scope, user.clone(), options.fields)?;
+        let address = options.address.then(|| row.address(user.clone())).transpose()?;
+        let phones = (!options.phones.is_empty())
+            .then(|| Phones::from_entry(user.clone(), &row, options.phones)).transpose()?;
+        let email_addresses = options.email_addresses
+            .then(|| EmailAddresses::from_entry(user.clone(), &row)).transpose()?;
+        let dates = request.dates.then(|| ContactDates::from_entry(user.clone(), &row)).transpose()?;
+        let names = (!request.names.is_empty())
+            .then(|| ContactNames::from_entry(user.clone(), &row, request.names)).transpose()?;
+        let organization = (!request.organization.is_empty())
+            .then(|| ContactOrganization::from_entry(user.clone(), &row, request.organization)).transpose()?;
+        let post_office_boxes = request.post_office_boxes
+            .then(|| row.multiple("postOfficeBox")).transpose()?;
+        let language = options.language.then(|| LanguagePreference::from_entry(user, &row)).transpose()?;
+        ok(ContactDetails { profile, address, phones, email_addresses, language, dates,
+            names, organization, post_office_boxes })
+    }
+
+    /// Re-read exactly the previously selected sections by GUID. Moving
+    /// to another base or controller invalidates the earlier selection.
+    pub fn refresh_details(&mut self, &ContactDetails before) -> result<ContactDetails, Error> {
+        self.refresh_selection(before, &before.selection())
+    }
+
+    /// Re-read one known user with an explicit new selection. All returned
+    /// sections belong to the new revision, even those present previously.
+    pub fn refresh_selection(&mut self, &ContactDetails before, &ContactSelection selection)
+        -> result<ContactDetails, Error> {
+        if before.profile.scope != self.scope { return err(Error::Scope); }
+        let key = UserKey::Id(before.profile.user.id);
+        let current = self.find_selected(key, selection.request())?.ok_or(Error::Changed)?;
+        if current.profile.version < before.profile.version { return err(Error::Changed); }
+        ok(current)
+    }
+
+    /// Read object dates without contact fields beyond any supplied lookup key.
+    pub fn find_dates(&mut self, UserKey<'_> key) -> result<option<ContactDates>, Error> {
+        self.find_row(key, &DATES)?.map(|(user, row)| ContactDates::from_entry(user, &row)).transpose()
+    }
+
+    /// Read mail and SMTP aliases for one exact eligible user. Other proxy
+    /// types are omitted. A ranged or oversized proxy list fails the read.
+    pub fn find_email_addresses(&mut self, UserKey<'_> key) -> result<option<EmailAddresses>, Error> {
+        let fields = ["uSNChanged", Field::Mail.attribute(), "proxyAddresses"];
+        self.find_row(key, &fields)?.map(|(user, entry)| EmailAddresses::from_entry(user, &entry))
+            .transpose()
+    }
+
+    /// Read only preferredLanguage and the update number beyond the normal
+    /// account checks. No directory preference changes local Windows settings.
+    pub fn find_language(&mut self, UserKey<'_> key) -> result<option<LanguagePreference>, Error> {
+        let fields = ["uSNChanged", "preferredLanguage"];
+        self.find_row(key, &fields)?.map(|(user, row)| LanguagePreference::from_entry(user, &row))
+            .transpose()
+    }
+
+    /// Request selected phone lists in one exact search. Missing values yield
+    /// an empty list for that kind. No memberships or address fields are read.
+    pub fn find_phones(&mut self, UserKey<'_> key, &[PhoneKind] kinds) -> result<option<Phones>, Error> {
+        if kinds.is_empty() { return err(Error::Invalid); }
+        let mut attributes = vec!["uSNChanged"];
+        include_phones(&mut attributes, kinds)?;
+        self.find_row(key, &attributes)?.map(|(user, row)| Phones::from_entry(user, &row, kinds))
+            .transpose()
+    }
+
+    /// Read the selected base only, with no user lookup or recursive search.
+    pub fn base_info(&mut self) -> result<ContainerInfo, Error> {
+        ContainerInfo::from_entry(&self.base_record(&[])?)
+    }
+
+    // Project identity and dates only when a caller requests a snapshot.
+    pub(super) fn base_record(&mut self, &[&'static str] extra) -> result<Entry, Error> {
+        let filter = "(|(objectClass=domainDNS)(objectClass=organizationalUnit)(objectClass=container))";
+        let mut fields = vec!["distinguishedName", "name", "objectClass", "uSNChanged", "description",
+            "street", "l", "st", "postalCode", "c", "telephoneNumber", "facsimileTelephoneNumber"];
+        include(&mut fields, extra);
+        Self::base_entry(self.session.as_mut(), &self.scope.base, filter, &fields)
+    }
+}
+
+impl ContainerInfo {
+    // Decode the directory's spelling after verifying the exact base DN.
+    pub(super) fn from_entry(&Entry row) -> result<Self, Error> {
+        let dn = row.string("distinguishedName")?;
+        let name = row.string("name")?;
+        if name.is_empty() { return err(Error::Read); }
+        let classes = row.multiple("objectClass")?;
+        let has = |class: &str| classes.iter().any(|value| value.eq_ignore_ascii_case(class));
+        let kind = if has("domainDNS") { ContainerKind::Domain }
+            else if has("organizationalUnit") { ContainerKind::OrganizationalUnit }
+            else if has("container") { ContainerKind::Container }
+            else { return err(Error::Scope); };
+        ok(ContainerInfo { container: Container { name, dn }, kind, version: row.version()?,
+            descriptions: row.multiple("description")?, street: row.street("street")?,
+            city: row.string("l")?, region: row.string("st")?, postal_code: row.string("postalCode")?,
+            country_code: row.string("c")?, telephone: row.string("telephoneNumber")?,
+            fax: row.string("facsimileTelephoneNumber")? })
+    }
+}

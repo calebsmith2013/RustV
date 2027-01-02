@@ -1,0 +1,270 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Measured line layout for Windows labels and text views. Ranges refer to
+//! the original logical paragraph. Whitespace remains part of the layout.
+
+use super::{Error, wide};
+use super::breaks::{Boundary, Direction, Paragraph};
+use super::dpi::Size;
+use super::text_index::{Index, Selection};
+use super::typography::Measurer;
+use std::ops::Range;
+
+/// Use only soft breaks, or allow caret stops within an overlong word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrap { Word, WordOrCharacter }
+
+/// How the chosen line ended. Overflow consumes one indivisible segment
+/// when the selected policy cannot make progress within the given width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending { Complete, Soft, Character, Overflow }
+
+/// One measured line at a vertical pixel offset from the layout origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub source: Selection,
+    pub top: u32,
+    pub size: Size,
+    pub ending: Ending,
+}
+
+/// Adjacent ranges cover the paragraph once, including breakable spaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub size: Size,
+    pub lines: Vec<Line>,
+}
+
+/// Wrapped display lines aligned to one original multiline document.
+/// Soft breaks consume no text. Physical LF and CRLF endings remain in
+/// the original index but do not count toward any measured width.
+pub struct Block<'a> {
+    index: Index<'a>,
+    layout: Layout,
+}
+
+/// The part of a field or search match on one display line, in both
+/// document coordinates and coordinates relative to that line's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fragment {
+    pub row: usize,
+    pub source: Selection,
+    pub local: Selection,
+}
+
+/// Consecutive complete display lines that fit within a page. Subtract
+/// the first line's top from each line's top to obtain page coordinates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub rows: Range<usize>,
+    pub size: Size,
+}
+
+impl<'a> Block<'a> {
+    /// Map between original byte offsets, UTF-16 positions and file lines.
+    pub fn index(&self) -> &Index<'a> { &self.index }
+
+    /// All measured lines and their combined extent, including overflow.
+    pub fn layout(&self) -> &Layout { &self.layout }
+
+    /// Borrow an exact line without adding or removing whitespace.
+    pub fn text(&self, usize row) -> option<&'a str> {
+        let source = &self.layout.lines.get(row)?.source;
+        some(&self.index.source()[source.bytes.clone()])
+    }
+
+    /// Locate a display line by vertical pixel position. External leading
+    /// and space below the final line do not belong to any row.
+    pub fn row_at(&self, u32 y) -> option<usize> {
+        let lines = &self.layout.lines;
+        let row = lines.partition_point(|line| line.top + line.size.height <= y);
+        lines.get(row).filter(|line| y >= line.top).map(|_| row)
+    }
+
+    /// Project a UTF-16 selection such as a contact label field into its
+    /// visible fragments. An empty selection or a line ending alone has
+    /// no fragment. A surrogate pair cannot be split at either boundary.
+    pub fn fragments(&self, Range<usize> units) -> result<Vec<Fragment>, Error> {
+        let selected = self.index.units(units)?;
+        let mut result = Vec::new();
+        let lines = &self.layout.lines;
+        let first = lines.partition_point(|line| line.source.units.end <= selected.units.start);
+        for (row, line) in lines.iter().enumerate().skip(first) {
+            let span = &line.source;
+            if span.units.start >= selected.units.end { break; }
+            let left = span.units.start.max(selected.units.start);
+            let right = span.units.end.min(selected.units.end);
+            if right <= left { continue; }
+            let start = span.bytes.start.max(selected.bytes.start);
+            let end = span.bytes.end.min(selected.bytes.end);
+            let source = Selection { bytes: start..end, units: left..right };
+            let local = Selection { bytes: start - span.bytes.start..end - span.bytes.start,
+                units: left - span.units.start..right - span.units.start };
+            result.push(Fragment { row, source, local });
+        }
+        ok(result)
+    }
+
+    /// Paginate without remeasuring the text or splitting a line. A page
+    /// must fit at least one full row at the chosen font size.
+    pub fn pages(&self, u32 height) -> result<Vec<Page>, Error> {
+        let mut pages = Vec::new();
+        let lines = &self.layout.lines;
+        let mut first = 0;
+        while first < lines.len() {
+            let top = lines[first].top;
+            let mut next = first;
+            let mut size = Size::default();
+            while let Some(line) = lines.get(next) {
+                let bottom = line.top - top + line.size.height;
+                if bottom > height { break; }
+                size.height = bottom;
+                size.width = size.width.max(line.size.width);
+                next += 1;
+            }
+            if first == next { return err(Error::Invalid); }
+            pages.push(Page { rows: first..next, size });
+            first = next;
+        }
+        ok(pages)
+    }
+}
+
+/// The retained source range excludes any added ellipsis.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Label {
+    pub value: text,
+    pub retained: Selection,
+    pub shortened: bool,
+    pub size: Size,
+}
+
+// Only a valid caret position may follow breakable whitespace or a soft
+// break. The terminal insertion point is always available.
+fn soft(&[Boundary] points, usize index) -> bool {
+    points[index].caret && (points[index].soft || (index > 0 && points[index - 1].whitespace))
+}
+
+// Try soft stops before resorting to a break inside a word. Keep the first
+// legal stop as a fallback even if it exceeds the available width.
+fn choose(&Measurer font, &Paragraph<'_> paragraph, usize first, usize limit, u32 width, Wrap wrap)
+    -> result<(usize, Size, Ending), Error> {
+    let points = paragraph.boundaries();
+    let last = points.len() - 1;
+    let upper = points.partition_point(|point| point.unit <= limit);
+    let start = points[first].byte;
+    for kind in [Ending::Soft, Ending::Character] {
+        if kind == Ending::Character && wrap == Wrap::Word { break; }
+        for index in (first + 1..upper).rev() {
+            if !points[index].caret || soft(points, index) != (kind == Ending::Soft) { continue; }
+            let size = font.line(&paragraph.source()[start..points[index].byte])?;
+            if size.width <= width {
+                return ok((index, size, if index == last { Ending::Complete } else { kind }));
+            }
+        }
+    }
+    let index = (first + 1..=last).find(|&index| points[index].caret
+        && (wrap == Wrap::WordOrCharacter || soft(points, index))).ok_or(Error::Malformed)?;
+    let size = font.line(&paragraph.source()[start..points[index].byte])?;
+    let ending = if size.width > width { Ending::Overflow }
+        else if index == last { Ending::Complete }
+        else if soft(points, index) { Ending::Soft }
+        else { Ending::Character };
+    ok((index, size, ending))
+}
+
+impl Measurer {
+    /// Analyze and wrap up to 256 physical lines and 4096 display lines.
+    /// Apply direction independently to each paragraph, preserve blank
+    /// lines, and retain the original offsets across LF and CRLF endings.
+    pub fn wrap_block<'a>(&self, &'a str value, Direction direction, u32 width, Wrap policy)
+        -> result<Block<'a>, Error> {
+        if width == 0 { return err(Error::Invalid); }
+        if value.len() > 256 * 1024 { return err(Error::Limit); }
+        let index = Index::new(value)?;
+        if index.end().line > 256 { return err(Error::Limit); }
+        let mut layout = Layout { size: Size::default(), lines: Vec::new() };
+        for number in 1..=index.end().line {
+            let range = index.line(number)?.content;
+            let paragraph = Paragraph::analyze(&value[range.bytes.clone()], direction)?;
+            let part = self.wrap(&paragraph, width, policy)?;
+            if layout.lines.len() + part.lines.len() > 4096 { return err(Error::Limit); }
+            let gap = if layout.lines.is_empty() { 0 } else { self.metrics().external_leading };
+            let top = layout.size.height.checked_add(gap).ok_or(Error::Limit)?;
+            layout.size.height = top.checked_add(part.size.height).ok_or(Error::Limit)?;
+            layout.size.width = layout.size.width.max(part.size.width);
+            for mut line in part.lines {
+                line.top += top;
+                line.source.bytes.start += range.bytes.start;
+                line.source.bytes.end += range.bytes.start;
+                line.source.units.start += range.units.start;
+                line.source.units.end += range.units.start;
+                layout.lines.push(line);
+            }
+        }
+        ok(Block { index, layout })
+    }
+
+    /// Reuse the same paragraph analysis across different widths or fonts.
+    /// Return up to 256 lines with external leading between adjacent lines.
+    pub fn wrap(&self, &Paragraph<'_> paragraph, u32 width, Wrap policy) -> result<Layout, Error> {
+        if width == 0 { return err(Error::Invalid); }
+        let source = wide(paragraph.source(), 8192)?;
+        let points = paragraph.boundaries();
+        let last = points.len() - 1;
+        let mut first = 0;
+        let mut lines = Vec::new();
+        let mut size = Size::default();
+        loop {
+            if lines.len() == 256 { return err(Error::Limit); }
+            let (next, extent, ending) = if first == last {
+                (last, self.line("")?, Ending::Complete)
+            } else {
+                let offset = points[first].unit;
+                let fit = self.fit_units(&source[offset..], width)?;
+                choose(self, paragraph, first, offset + fit, width, policy)?
+            };
+            let gap = if lines.is_empty() { 0 } else { self.metrics().external_leading };
+            let top = size.height.checked_add(gap).ok_or(Error::Limit)?;
+            size.height = top.checked_add(extent.height).ok_or(Error::Limit)?;
+            size.width = size.width.max(extent.width);
+            lines.push(Line { source: points[first].through(points[next]), top, size: extent, ending });
+            if next == last { break; }
+            first = next;
+        }
+        ok(Layout { size, lines })
+    }
+
+    /// Shorten at a caret stop, retaining a logical prefix and measuring
+    /// the actual label with its ellipsis. Return an empty label if even the
+    /// marker cannot fit. Keep the original text when it already fits.
+    pub fn ellipsize(&self, &Paragraph<'_> paragraph, u32 width) -> result<Label, Error> {
+        let value = paragraph.source();
+        let points = paragraph.boundaries();
+        let first = points[0];
+        let last = points[points.len() - 1];
+        let size = self.line(value)?;
+        if size.width <= width {
+            return ok(Label { value: value.to_owned(), retained: first.through(last), shortened: false, size });
+        }
+        let marker = self.line("…")?;
+        if marker.width > width {
+            return ok(Label { value: String::new(), retained: first.through(first),
+                shortened: true, size: self.line("")? });
+        }
+        let source = wide(value, 8192)?;
+        let limit = self.fit_units(&source, width - marker.width)?;
+        let mut label = String::with_capacity(value.len() + 3);
+        for &point in points[..points.len() - 1].iter().rev() {
+            if !point.caret || point.unit > limit { continue; }
+            label.clear();
+            label.push_str(&value[..point.byte]);
+            label.push('\u{2026}');
+            let size = self.line(&label)?;
+            if size.width <= width {
+                return ok(Label { value: label, retained: first.through(point), shortened: true, size });
+            }
+        }
+        err(Error::Malformed)
+    }
+}

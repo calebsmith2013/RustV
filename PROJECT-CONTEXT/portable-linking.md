@@ -200,6 +200,9 @@ graphical exports and the complete language fixtures after adding Lantern.
 
 ## Windows directory contacts
 
+See [Native Windows](windows.md) for scoped bookmarks, drafts, contact
+exchange, local domain profiles and the shared Windows source inventory.
+
 `mk/winldap.mk` builds a standalone Win64 source library. The RustV
 native translator accepts the sources in `stdlib/windows/directory`.
 Keep controller and profile policy in `lib.rv` and Wldap32 handles and

@@ -1,0 +1,353 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Read the components of a supplied distinguished name for display.
+//! This bounded RFC 4514 text subset keeps encoded values opaque and
+//! performs neither schema matching nor directory scope checks.
+
+use super::Error;
+
+const MAX_UNITS: usize = 4096;
+const MAX_LEVELS: usize = 256;
+const MAX_ATTRIBUTES: usize = 32;
+
+/// One decoded display value or the original hex digits following "#".
+/// Encoded data is never interpreted as a string or parsed as BER.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Value<'a> { Text(text), Encoded(&'a str) }
+
+/// One attribute of a simple or compound relative name. The original
+/// spelling is retained independently of any decoded display value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Attribute<'a> {
+    source: &'a str,
+    kind: &'a str,
+    value: Value<'a>,
+}
+
+/// Attributes appear in their original order, including repeated types.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Relative<'a> {
+    source: &'a str,
+    attributes: Vec<Attribute<'a>>,
+}
+
+/// The first component is the leaf. An empty string represents the root.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Name<'a> {
+    source: &'a str,
+    components: Vec<Relative<'a>>,
+}
+
+/// A display comparison. Spelling includes attribute-type casing, escaped
+/// octets, hex digit casing and the order of a compound label's attributes.
+/// The case and Unicode normalization of decoded values remain significant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Difference { Identical, Spelling, Values }
+
+/// Compare the leaf separately from its parents. Counts exclude the leaf
+/// and describe complete components outside or inside the shared suffix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Changes {
+    pub leaf: Difference,
+    pub parents: Difference,
+    pub previous_only: usize,
+    pub current_only: usize,
+    pub shared: usize,
+}
+
+// Bound all allocations before splitting and reject control characters
+// even when they occur in unsupported display properties.
+fn bounded(&str source) -> result<(), Error> {
+    if source.len() > 3 * MAX_UNITS || source.encode_utf16().count() > MAX_UNITS {
+        return err(Error::Limit);
+    }
+    if source.chars().any(char::is_control) { return err(Error::Invalid); }
+    ok(())
+}
+
+// A separator following an odd run of backslashes is part of the value.
+// The attribute parser subsequently validates complete escape sequences.
+fn parts(&str input, u8 separator, usize limit) -> result<Vec<&str>, Error> {
+    let mut result = Vec::new();
+    let mut escaped = false;
+    let mut start = 0;
+    for (index, byte) in input.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == separator {
+            if result.len() + 1 == limit { return err(Error::Limit); }
+            if start == index { return err(Error::Invalid); }
+            result.push(&input[start..index]);
+            start = index + 1;
+        }
+    }
+    if escaped || start == input.len() { return err(Error::Invalid); }
+    result.push(&input[start..]);
+    ok(result)
+}
+
+// Accept an LDAP descriptor or a dotted numeric OID without leading zeroes.
+fn valid_kind(&str value) -> bool {
+    if value.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+        return value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    }
+    value.contains('.') && value.split('.').all(|part| {
+        !part.is_empty() && (part.len() == 1 || !part.starts_with('0'))
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+/// Encode literal text attributes for a single display component. A
+/// leading hash is always escaped, so input cannot become a BER value.
+/// This operation has no relation to escaping a search filter.
+pub fn relative(&[(&str, &str)] attributes) -> result<text, Error> {
+    if attributes.is_empty() { return err(Error::Invalid); }
+    if attributes.len() > MAX_ATTRIBUTES { return err(Error::Limit); }
+    let mut output = String::new();
+    let mut remaining = MAX_UNITS;
+    for (i, &(kind, value)) in attributes.iter().enumerate() {
+        bounded(kind)?;
+        bounded(value)?;
+        if !valid_kind(kind) { return err(Error::Invalid); }
+        remaining = remaining.checked_sub(kind.len() + 1 + usize::from(i != 0)).ok_or(Error::Limit)?;
+        if i != 0 { output.push('+'); }
+        output.push_str(kind);
+        output.push('=');
+        for (index, ch) in value.char_indices() {
+            let escape = matches!(ch, '\x22' | '+' | ',' | ';' | '<' | '>' | '\\')
+                || (index == 0 && ch == '#')
+                || (ch == ' ' && (index == 0 || index + 1 == value.len()));
+            remaining = remaining.checked_sub(ch.len_utf16() + usize::from(escape)).ok_or(Error::Limit)?;
+            if escape { output.push('\\'); }
+            output.push(ch);
+        }
+    }
+    ok(output)
+}
+
+// Decode one half of an escaped UTF-8 octet.
+fn digit(u8 byte) -> result<u8, Error> {
+    match byte {
+        b'0'..=b'9' => ok(byte - b'0'),
+        b'a'..=b'f' => ok(byte - b'a' + 10),
+        b'A'..=b'F' => ok(byte - b'A' + 10),
+        _ => err(Error::Invalid),
+    }
+}
+
+// Decode escaped octets before checking UTF-8. Escaped spaces may occur
+// at either end. A leading unescaped sharp sign selects an encoded value.
+fn decode(&str raw) -> result<Value<'_>, Error> {
+    if let Some(hex) = raw.strip_prefix('#') {
+        if hex.is_empty() || hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return err(Error::Invalid);
+        }
+        return ok(Value::Encoded(hex));
+    }
+    if raw.starts_with(' ') { return err(Error::Invalid); }
+    let mut data = Vec::with_capacity(raw.len());
+    let mut input = raw.bytes();
+    while let Some(byte) = input.next() {
+        match byte {
+            b'\\' => {
+                let first = input.next().ok_or(Error::Invalid)?;
+                if matches!(first, b'\\' | b'\x22' | b'+' | b',' | b';' | b'<' | b'>' | b' ' | b'#' | b'=') {
+                    data.push(first);
+                } else {
+                    let second = input.next().ok_or(Error::Invalid)?;
+                    data.push(digit(first)? * 16 + digit(second)?);
+                }
+            }
+            b'+' | b',' | b';' | b'\x22' | b'<' | b'>' => return err(Error::Invalid),
+            b' ' if input.len() == 0 => return err(Error::Invalid),
+            _ => data.push(byte),
+        }
+    }
+    let value = String::from_utf8(data).map_err(|_| Error::Invalid)?;
+    if value.chars().any(char::is_control) { return err(Error::Invalid); }
+    ok(Value::Text(value))
+}
+
+impl<'a> Attribute<'a> {
+    // The first equals sign separates the type. Further equals signs are data.
+    fn parse(&'a str source) -> result<Self, Error> {
+        let (kind, raw) = source.split_once('=').ok_or(Error::Invalid)?;
+        if !valid_kind(kind) { return err(Error::Invalid); }
+        ok(Self { source, kind, value: decode(raw)? })
+    }
+
+    /// Return the full original attribute, including its type.
+    pub fn as_str(&self) -> &'a str { self.source }
+
+    /// The exact attribute descriptor or dotted numeric identifier.
+    pub fn kind(&self) -> &'a str { self.kind }
+
+    /// Inspect the decoded text or the uninterpreted hexadecimal spelling.
+    pub fn value(&self) -> &Value<'a> { &self.value }
+
+    /// Borrow text only. An empty text value remains distinguishable from BER.
+    pub fn display(&self) -> option<&str> {
+        match &self.value {
+            Value::Text(value) => some(value.as_str()),
+            Value::Encoded(_) => none(),
+        }
+    }
+
+    // Binary values remain opaque. Comparing their hex digits does not
+    // equate a BER encoding with any decoded text.
+    fn equivalent(&self, &Attribute<'_> other) -> bool {
+        self.kind.eq_ignore_ascii_case(other.kind) && match (&self.value, &other.value) {
+            (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Encoded(a), Value::Encoded(b)) => a.eq_ignore_ascii_case(b),
+            _ => false,
+        }
+    }
+}
+
+impl<'a> Relative<'a> {
+    /// Parse one component, retaining up to 32 attributes in input order.
+    pub fn parse(&'a str source) -> result<Self, Error> {
+        bounded(source)?;
+        let mut attributes = Vec::new();
+        for raw in parts(source, b'+', MAX_ATTRIBUTES)? {
+            attributes.push(Attribute::parse(raw)?);
+        }
+        ok(Self { source, attributes })
+    }
+
+    /// Preserve the complete original spelling for display fallback.
+    pub fn as_str(&self) -> &'a str { self.source }
+
+    /// Borrow all attributes, without treating the first as a primary label.
+    pub fn attributes(&self) -> &[Attribute<'a>] { &self.attributes }
+
+    /// Return an attribute only for a simple relative name.
+    pub fn single(&self) -> option<&Attribute<'a>> {
+        let [attribute] = self.attributes.as_slice() else { return none(); };
+        some(attribute)
+    }
+
+    /// Return every matching attribute position, preserving duplicate types.
+    pub fn positions(&self, &str kind) -> result<Vec<usize>, Error> {
+        bounded(kind)?;
+        if !valid_kind(kind) { return err(Error::Invalid); }
+        ok(self.attributes.iter().enumerate().filter_map(|(index, item)| {
+            item.kind.eq_ignore_ascii_case(kind).then_some(index)
+        }).collect())
+    }
+
+    /// Compare an unordered compound label, preserving repeated attribute
+    /// counts. This comparison never applies schema-specific matching rules.
+    pub fn difference(&self, &Relative<'_> before) -> Difference {
+        if self.source == before.source { return Difference::Identical; }
+        if self.attributes.len() != before.attributes.len() { return Difference::Values; }
+        let mut used = [false; MAX_ATTRIBUTES];
+        for attribute in &self.attributes {
+            let found = before.attributes.iter().enumerate()
+                .position(|(index, old)| !used[index] && attribute.equivalent(old));
+            let Some(index) = found else { return Difference::Values; };
+            used[index] = true;
+        }
+        Difference::Spelling
+    }
+}
+
+impl<'a> Name<'a> {
+    /// Parse up to 4096 UTF-16 units and 256 relative names. No trimming,
+    /// case normalization, server access or schema lookup is performed.
+    pub fn parse(&'a str source) -> result<Self, Error> {
+        bounded(source)?;
+        let mut components = Vec::new();
+        if !source.is_empty() {
+            for raw in parts(source, b',', MAX_LEVELS)? {
+                components.push(Relative::parse(raw)?);
+            }
+        }
+        ok(Self { source, components })
+    }
+
+    /// Borrow the original escaped string.
+    pub fn as_str(&self) -> &'a str { self.source }
+
+    /// Return the leaf first, followed by each successive parent.
+    pub fn components(&self) -> &[Relative<'a>] { &self.components }
+
+    /// Drop a number of complete components without re-encoding a value.
+    /// Dropping all components yields the empty root name.
+    pub fn suffix(&self, usize skip) -> option<&'a str> {
+        if skip > self.components.len() { return none(); }
+        let offset = self.components[..skip].iter().map(|part| part.source.len() + 1).sum::<usize>();
+        self.source.get(offset.min(self.source.len())..)
+    }
+
+    /// The original parent spelling. The root itself has no parent.
+    pub fn parent(&self) -> option<&'a str> { self.suffix(1) }
+
+    /// Add one literal child to a display path, retaining the original
+    /// spelling of every existing component, including compound labels.
+    pub fn child(&self, &[(&str, &str)] attributes) -> result<text, Error> {
+        if self.components.len() == MAX_LEVELS { return err(Error::Limit); }
+        let mut output = relative(attributes)?;
+        if !self.source.is_empty() {
+            output.push(',');
+            output.push_str(self.source);
+            bounded(&output)?;
+        }
+        ok(output)
+    }
+
+    /// Count identical complete parent components, using exact source
+    /// spelling. This display comparison is deliberately independent of AD
+    /// matching rules and cannot establish membership or access.
+    pub fn common_suffix(&self, &Name<'_> other) -> usize {
+        self.components.iter().rev().zip(other.components.iter().rev())
+            .take_while(|(a, b)| a.source == b.source).count()
+    }
+
+    /// Locate differences between displayed paths without classifying an
+    /// object move or asserting a directory identity. The shared suffix
+    /// accepts spelling changes and never includes either object's leaf.
+    pub fn changes_since(&self, &Name<'_> before) -> Changes {
+        let leaf = match (self.components.first(), before.components.first()) {
+            (Some(current), Some(previous)) => current.difference(previous),
+            (None, None) => Difference::Identical,
+            _ => Difference::Values,
+        };
+        let current = self.components.get(1..).unwrap_or_default();
+        let previous = before.components.get(1..).unwrap_or_default();
+        let mut parents = Difference::Identical;
+        let mut shared = 0;
+        for (a, b) in current.iter().rev().zip(previous.iter().rev()) {
+            match a.difference(b) {
+                Difference::Identical => (),
+                Difference::Spelling => parents = Difference::Spelling,
+                Difference::Values => break,
+            }
+            shared += 1;
+        }
+        let previous_only = previous.len() - shared;
+        let current_only = current.len() - shared;
+        if previous_only != 0 || current_only != 0 { parents = Difference::Values; }
+        Changes { leaf, parents, previous_only, current_only, shared }
+    }
+
+    /// Extract just the trailing simple DC labels for a separate DNS parser.
+    /// Refuse values containing a DNS separator, even when it was escaped.
+    /// An encoded or compound component is never interpreted as a DNS label.
+    pub fn domain_labels(&self) -> result<Vec<&str>, Error> {
+        let mut labels = Vec::new();
+        for component in self.components.iter().rev() {
+            let Some(attribute) = component.single() else { break; };
+            if !attribute.kind.eq_ignore_ascii_case("DC") { break; }
+            let value = attribute.display().ok_or(Error::Invalid)?;
+            if value.is_empty() || value.contains(['.', '\u{3002}', '\u{ff0e}', '\u{ff61}']) {
+                return err(Error::Invalid);
+            }
+            labels.push(value);
+        }
+        labels.reverse();
+        ok(labels)
+    }
+}

@@ -1,0 +1,137 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Selected business labels for an application-owned contact list. The
+//! output contains no row identifiers, account status or directory paths.
+
+use super::{ContactDetails, ContactOptions, ContactRequest, ContactSelection, Draft, Error, Field,
+    NamePart, OrganizationPart, PhoneKind};
+use std::collections::BTreeSet;
+
+/// Display uses the profile's display-name fallback. Name requests one
+/// exact written or phonetic part with no fallback. Mail, PrimarySmtp and
+/// PrimaryPhone stay read-only even when the corresponding Contact field
+/// is being edited. Only Contact fields reflect unsaved draft proposals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ContactColumn {
+    Display, Name(NamePart), JobTitle, Department, Office, Company, Division, Street, City, Region,
+    PostalCode, Country, CountryCode, Language, Mail, PrimarySmtp, PrimaryPhone(PhoneKind), Contact(Field),
+}
+
+/// A reusable schema for a display or a wider contact sheet. Keep the
+/// original records separate and use the returned row positions for selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactColumns {
+    columns: Vec<ContactColumn>,
+    selection: ContactSelection,
+}
+
+impl ContactColumns {
+    /// Select up to eight display columns for the Windows collation index.
+    pub fn new(&[ContactColumn] columns) -> result<Self, Error> {
+        if columns.len() > 8 { return err(Error::Limit); }
+        Self::project(columns)
+    }
+
+    // A worksheet may use all available headings, without changing the
+    // smaller limit on display sort keys.
+    pub(super) fn project(&[ContactColumn] columns) -> result<Self, Error> {
+        if columns.is_empty() { return err(Error::Invalid); }
+        if columns.len() > 64 { return err(Error::Limit); }
+        let mut seen = BTreeSet::new();
+        let mut fields = Vec::new();
+        let mut phones = Vec::new();
+        let mut names = Vec::new();
+        let mut organization = Vec::new();
+        let mut options = ContactOptions::default();
+        for &column in columns {
+            if !seen.insert(column) { return err(Error::Invalid); }
+            match column {
+                ContactColumn::Display | ContactColumn::JobTitle | ContactColumn::Department
+                    | ContactColumn::Office => {}
+                ContactColumn::Name(part) => names.push(part),
+                ContactColumn::Contact(field) => fields.push(field),
+                ContactColumn::Language => options.language = true,
+                ContactColumn::Mail | ContactColumn::PrimarySmtp => options.email_addresses = true,
+                ContactColumn::PrimaryPhone(kind) => phones.push(kind),
+                ContactColumn::Company => organization.push(OrganizationPart::Company),
+                ContactColumn::Division => organization.push(OrganizationPart::Division),
+                ContactColumn::Street | ContactColumn::City | ContactColumn::Region
+                    | ContactColumn::PostalCode | ContactColumn::Country
+                    | ContactColumn::CountryCode => options.address = true,
+            }
+        }
+        options.fields = &fields;
+        options.phones = &phones;
+        let selection = ContactSelection::new(ContactRequest { options, names: &names, organization: &organization,
+            ..ContactRequest::default() })?;
+        ok(Self { columns: columns.to_vec(), selection })
+    }
+
+    /// The original column order, including the exact label choices.
+    pub fn columns(&self) -> &[ContactColumn] { &self.columns }
+
+    /// Borrow the requirements for a new read or union with another view.
+    pub fn selection(&self) -> &ContactSelection { &self.selection }
+
+    /// Borrow one row of display values in schema order.
+    /// An unread column fails the entire row. A missing value yields none.
+    pub fn row<'a>(&self, &'a ContactDetails contact) -> result<Vec<option<&'a str>>, Error> {
+        self.values(contact, none())
+    }
+
+    /// Show explicitly selected contact edits from the exact same reading.
+    /// Pending fields outside this schema are never included in the output.
+    pub fn draft_row<'a>(&self, &'a ContactDetails contact, &'a Draft draft)
+        -> result<Vec<option<&'a str>>, Error> {
+        if draft.profile() != contact.profile() { return err(Error::Changed); }
+        self.values(contact, some(draft))
+    }
+
+    // A missing primary SMTP value never falls through to the mail field.
+    fn values<'a>(&self, &'a ContactDetails contact, option<&'a Draft> draft)
+        -> result<Vec<option<&'a str>>, Error> {
+        let profile = contact.profile();
+        let mut values = Vec::with_capacity(self.columns.len());
+        for &column in &self.columns {
+            let value = match column {
+                ContactColumn::Display => some(profile.name.as_str()),
+                ContactColumn::JobTitle => some(profile.job_title.as_str()),
+                ContactColumn::Department => some(profile.department.as_str()),
+                ContactColumn::Office => some(profile.office.as_str()),
+                ContactColumn::Name(part) => contact.names().ok_or(Error::Invalid)?.value(part)?,
+                ContactColumn::Company => contact.organization().ok_or(Error::Invalid)?
+                    .scalar(OrganizationPart::Company)?,
+                ContactColumn::Division => contact.organization().ok_or(Error::Invalid)?
+                    .scalar(OrganizationPart::Division)?,
+                ContactColumn::Language => contact.language().ok_or(Error::Invalid)?.value.as_deref(),
+                ContactColumn::Mail => contact.email_addresses().ok_or(Error::Invalid)?.mail.as_deref(),
+                ContactColumn::PrimarySmtp => contact.email_addresses().ok_or(Error::Invalid)?
+                    .primary_smtp.as_deref(),
+                ContactColumn::PrimaryPhone(kind) => contact.phones().ok_or(Error::Invalid)?
+                    .lists.iter().find(|list| list.kind == kind).ok_or(Error::Invalid)?.primary.as_deref(),
+                ContactColumn::Contact(field) => {
+                    if !profile.requested(field) { return err(Error::Invalid); }
+                    match draft {
+                        Some(edits) => edits.value(field),
+                        None => profile.value(field),
+                    }
+                }
+                _ => {
+                    let address = contact.address().ok_or(Error::Invalid)?;
+                    let label = match column {
+                        ContactColumn::Street => &address.street,
+                        ContactColumn::City => &address.city,
+                        ContactColumn::Region => &address.region,
+                        ContactColumn::PostalCode => &address.postal_code,
+                        ContactColumn::Country => &address.country,
+                        ContactColumn::CountryCode => &address.country_code,
+                        _ => return err(Error::Invalid),
+                    };
+                    some(label.as_str())
+                }
+            };
+            values.push(value.filter(|label| !label.is_empty()));
+        }
+        ok(values)
+    }
+}

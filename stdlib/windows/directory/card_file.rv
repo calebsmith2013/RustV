@@ -1,0 +1,282 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Bounded UTF-8 business card input and output. Imported records carry no
+//! directory identities, and a failed file import returns no partial cards.
+
+use super::{CardDetails, CardExport, CardVersion, Error, ImportedCard};
+use super::card::MAX_CARD;
+use std::io::{self, Read, Write};
+use std::ops::Range;
+
+const MAX_FILE: usize = 4 * 1024 * 1024;
+const MAX_RECORDS: usize = 128;
+const MAX_LINE: usize = 64 * 1024;
+
+/// Select whether to retain display-only details in addition to work methods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardProjection { Methods, WithDetails }
+
+/// The position of one failed record. Record and physical line numbers are
+/// one-based. Whole-file size errors have neither location.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardFileError {
+    pub record: option<usize>,
+    pub line: option<usize>,
+    pub error: Error,
+}
+
+impl std::fmt::Display for CardFileError {
+    // Report positions alone, never the input or a contact's name.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        match (self.record, self.line) {
+            (Some(record), Some(line)) => write!(out, "vCard {record} at line {line} ({:?})", self.error),
+            _ => write!(out, "vCard file ({:?})", self.error),
+        }
+    }
+}
+
+impl std::error::Error for CardFileError {}
+
+/// A complete UTF-8 file prepared in memory before any I/O. Each record
+/// ends in CRLF. No identifiers or extra separators are inserted between cards.
+pub struct CardFile {
+    content: text,
+    ranges: Vec<(Range<usize>, CardVersion)>,
+}
+
+impl CardFile {
+    /// Prepare one to 128 explicitly selected records, up to four MiB total.
+    /// Invalid selections discard the entire result, including earlier cards.
+    pub fn prepare(&[CardExport<'_>] records) -> result<Self, CardFileError> {
+        Self::prepare_as(records, CardVersion::V4)
+    }
+
+    /// Prepare each selected contact in the same explicit format.
+    pub fn prepare_as(&[CardExport<'_>] records, CardVersion version) -> result<Self, CardFileError> {
+        Self::assemble(records.iter().copied().map(|record| (record, version)))
+    }
+
+    /// Choose a separate version for each record, preserving caller order.
+    /// A failed selection or size check discards the complete preview.
+    pub fn prepare_mixed(&[(CardExport<'_>, CardVersion)] records) -> result<Self, CardFileError> {
+        Self::assemble(records.iter().copied())
+    }
+
+    // Uniform and mixed output share the same file and record limits.
+    fn assemble<'a>(impl ExactSizeIterator<Item = (CardExport<'a>, CardVersion)> records)
+        -> result<Self, CardFileError> {
+        let count = records.len();
+        if count == 0 || count > MAX_RECORDS {
+            let error = if count == 0 { Error::Invalid } else { Error::Limit };
+            return err(CardFileError { record: none(), line: none(), error });
+        }
+        let mut content = String::new();
+        let mut ranges = Vec::with_capacity(count);
+        let mut line = 1;
+        for (index, (record, version)) in records.enumerate() {
+            let card = record.render_as(version).map_err(|error| CardFileError {
+                record: some(index + 1), line: some(line), error,
+            })?;
+            if card.len() > MAX_FILE - content.len() {
+                return err(CardFileError { record: none(), line: none(), error: Error::Limit });
+            }
+            let start = content.len();
+            line += card.bytes().filter(|&byte| byte == b'\n').count();
+            content.push_str(&card);
+            ranges.push((start..content.len(), version));
+        }
+        ok(Self { content, ranges })
+    }
+
+    /// Return the number of cards in this nonempty file.
+    pub fn count(&self) -> usize { self.ranges.len() }
+
+    /// Borrow one record by zero-based position for a final preview.
+    pub fn record(&self, usize position) -> option<&str> {
+        self.ranges.get(position).map(|(range, _)| &self.content[range.clone()])
+    }
+
+    /// Inspect the version used to render one record in the preview.
+    pub fn version(&self, usize position) -> option<CardVersion> {
+        self.ranges.get(position).map(|(_, version)| *version)
+    }
+
+    /// Borrow the entire UTF-8 file without a byte-order mark.
+    pub fn as_str(&self) -> &str { &self.content }
+
+    /// Write exactly the previewed bytes to a caller-owned stream. A stream
+    /// error may leave partial output. The caller controls flushing and closing.
+    pub fn write_to(&self, &mut dyn Write writer) -> io::Result<usize> {
+        writer.write_all(self.content.as_bytes())?;
+        ok(self.content.len())
+    }
+}
+
+/// A parsed contact and its first physical line within the source file.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardRecord {
+    pub line: usize,
+    pub card: ImportedCard,
+    pub details: option<CardDetails>,
+}
+
+#[derive(Default)]
+pub(super) struct Lines {
+    physical: usize,
+    bytes: usize,
+    // Zero-based physical offset of each property, plus its unfolded text.
+    logical: Vec<(usize, text)>,
+}
+
+impl Lines {
+    // Split CRLF or LF without losing the original size. A lone CR is
+    // invalid even when it is the last byte of the entire file.
+    pub(super) fn push(&mut self, &str raw) -> result<(), Error> {
+        if self.physical >= 4096 || raw.len() > MAX_CARD - self.bytes { return err(Error::Limit); }
+        let line = match raw.strip_suffix('\n') {
+            Some(body) => body.strip_suffix('\r').unwrap_or(body),
+            None => raw,
+        };
+        if line.len() > MAX_LINE { return err(Error::Limit); }
+        if line.is_empty() || line.contains(['\0', '\r']) { return err(Error::Invalid); }
+        if let Some(tail) = line.strip_prefix([' ', '\t']) {
+            let (_, current) = self.logical.last_mut().ok_or(Error::Invalid)?;
+            if current.len() + tail.len() > MAX_LINE { return err(Error::Limit); }
+            current.push_str(tail);
+        } else {
+            if self.logical.len() >= 128 { return err(Error::Limit); }
+            self.logical.push((self.physical, line.to_owned()));
+        }
+        self.bytes += raw.len();
+        self.physical += 1;
+        ok(())
+    }
+
+    // A folded continuation belongs to the previous logical line even if
+    // that line happens to look like the end of a record before unfolding.
+    fn complete_before(&self, &str next) -> bool {
+        !next.starts_with([' ', '\t'])
+            && self.logical.last().is_some_and(|(_, line)| line.eq_ignore_ascii_case("END:VCARD"))
+    }
+
+    // Detect only literal markers after unfolding. Leave order, duplicate
+    // markers, grouped properties and required fields to the strict parser.
+    fn version(&self) -> result<CardVersion, (usize, Error)> {
+        let Some((_, first)) = self.logical.first() else { return err((0, Error::Invalid)); };
+        if !first.eq_ignore_ascii_case("BEGIN:VCARD") { return err((0, Error::Invalid)); }
+        for (offset, line) in self.logical.iter().skip(1) {
+            let Some((key, _)) = line.split_once(':') else { continue; };
+            if !key.eq_ignore_ascii_case("VERSION") { continue; }
+            for version in [CardVersion::V3, CardVersion::V4] {
+                if line.eq_ignore_ascii_case(version.marker()) { return ok(version); }
+            }
+            return err((*offset, Error::Invalid));
+        }
+        err((self.logical.last().map_or(0, |(offset, _)| *offset), Error::Invalid))
+    }
+
+    // Keep the unfolded fields borrowed during single-record decoding.
+    pub(super) fn as_slice(&self) -> &[(usize, text)] { &self.logical }
+}
+
+impl CardRecord {
+    // Translate an unfolded property's physical offset into its document line.
+    fn decode(&Lines lines, CardProjection projection, option<CardVersion> required, usize record, usize line)
+        -> result<Self, CardFileError> {
+        let include = projection == CardProjection::WithDetails;
+        let position = |(offset, error)| CardFileError {
+            record: some(record), line: some(line + offset), error,
+        };
+        let version = match required {
+            Some(version) => version,
+            None => lines.version().map_err(position)?,
+        };
+        let (card, details) = ImportedCard::unfolded(lines.as_slice(), include, version)
+            .map_err(position)?;
+        ok(Self { line, card, details: include.then_some(details) })
+    }
+
+    /// Parse one to 128 consecutive vCard 4.0 records, up to four MiB total.
+    /// Accept a single leading UTF-8 BOM. Preserve duplicate contacts and file
+    /// order. A blank line between cards fails the same way as in a single card.
+    pub fn parse_file(&str input, CardProjection projection) -> result<Vec<Self>, CardFileError> {
+        Self::parse_file_as(input, projection, CardVersion::V4)
+    }
+
+    /// Require the same selected version for every record. A version change
+    /// within the file fails the entire import at the offending property.
+    pub fn parse_file_as(&str input, CardProjection projection, CardVersion version)
+        -> result<Vec<Self>, CardFileError> {
+        Self::parse_records(input, projection, some(version))
+    }
+
+    /// Accept a mixture of business vCards 3.0 and 4.0. Each card must
+    /// declare its own version and pass that version's complete validation.
+    /// The detected version is available through record.card.version().
+    pub fn parse_mixed(&str input, CardProjection projection) -> result<Vec<Self>, CardFileError> {
+        Self::parse_records(input, projection, none())
+    }
+
+    // Framing and physical error positions stay identical for both modes.
+    fn parse_records(&str input, CardProjection projection, option<CardVersion> version)
+        -> result<Vec<Self>, CardFileError> {
+        if input.len() > MAX_FILE {
+            return err(CardFileError { record: none(), line: none(), error: Error::Limit });
+        }
+        let mut records = Vec::new();
+        let mut lines = Lines::default();
+        let mut start = 1;
+        let body = input.strip_prefix('\u{feff}').unwrap_or(input);
+        lines.bytes = input.len() - body.len();
+        for (index, raw) in body.split_inclusive('\n').enumerate() {
+            if lines.complete_before(raw) {
+                records.push(Self::decode(&lines, projection, version, records.len() + 1, start)?);
+                start = index + 1;
+                if records.len() == MAX_RECORDS {
+                    return err(CardFileError {
+                        record: some(records.len() + 1), line: some(start), error: Error::Limit,
+                    });
+                }
+                lines = Lines::default();
+            }
+            lines.push(raw).map_err(|error| CardFileError {
+                record: some(records.len() + 1), line: some(index + 1), error,
+            })?;
+        }
+        records.push(Self::decode(&lines, projection, version, records.len() + 1, start)?);
+        ok(records)
+    }
+
+    /// Read a caller-owned stream with a single overflow byte. Preserve I/O
+    /// errors. InvalidData carries the parser error or a UTF-8 decoding error.
+    pub fn read_from(&mut dyn Read reader, CardProjection projection) -> io::Result<Vec<Self>> {
+        Self::read_from_as(reader, projection, CardVersion::V4)
+    }
+
+    /// Read UTF-8 records in one explicit version within the same stream limit.
+    pub fn read_from_as(&mut dyn Read reader, CardProjection projection, CardVersion version)
+        -> io::Result<Vec<Self>> {
+        Self::read_records(reader, projection, some(version))
+    }
+
+    /// Read a mixed file from a caller-owned stream. Like read_from_as,
+    /// this returns no records if a later card is incomplete or invalid.
+    pub fn read_mixed(&mut dyn Read reader, CardProjection projection) -> io::Result<Vec<Self>> {
+        Self::read_records(reader, projection, none())
+    }
+
+    // Limit the source before validating UTF-8 and unfolding any properties.
+    fn read_records(&mut dyn Read reader, CardProjection projection, option<CardVersion> version)
+        -> io::Result<Vec<Self>> {
+        let mut bytes = Vec::new();
+        Read::take(reader, (MAX_FILE + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_FILE {
+            let error = CardFileError { record: none(), line: none(), error: Error::Limit };
+            return err(io::Error::new(io::ErrorKind::InvalidData, error));
+        }
+        let input = std::str::from_utf8(&bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        Self::parse_records(input, projection, version)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    }
+}

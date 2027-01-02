@@ -1,0 +1,226 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Localized ordering and highlighting of display columns supplied by an
+//! application. Linguistic equivalence cannot identify a directory object.
+
+use super::{Error, last_error};
+use super::guid::Guid;
+use super::locale::{Locale, Sort};
+use super::unicode::{Matching, Query};
+use std::cmp::Ordering;
+use std::mem::size_of;
+use std::ops::Range;
+
+const MAX_COLUMNS: usize = 8;
+const MAX_ROWS: usize = 8192;
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// A version of the Windows comparison tables for a particular locale.
+/// Keep the full version and custom sort identity when comparing readings.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Version {
+    size: u32,
+    pub table: u32,
+    pub defined: u32,
+    pub effective_locale: u32,
+    pub custom: Guid,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Obtain the NLSVERSIONINFOEX for COMPARE_STRING.
+    fn GetNLSVersionEx(u32 function, *const u16 locale, *mut Version version) -> i32;
+}
+
+impl Version {
+    /// Read the installed sort version for the supplied Windows locale.
+    pub fn read(&Locale locale) -> result<Self, Error> {
+        const COMPARE_STRING: u32 = 1;
+        let size = size_of::<Self>() as u32;
+        let mut value = Self { size, table: 0, defined: 0, effective_locale: 0, custom: Guid::NIL };
+        // SAFETY: version is the four DWORDs and GUID of NLSVERSIONINFOEX.
+        // Its size is initialized and the locale is a live terminated name.
+        if unsafe { GetNLSVersionEx(COMPARE_STRING, locale.wide_name().as_ptr(), &mut value) } == 0 {
+            return err(last_error());
+        }
+        if value.size != size { return err(Error::Malformed); }
+        ok(value)
+    }
+}
+
+/// Missing values stay on the chosen side even in descending order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing { First, Last }
+
+/// Each display column has its own ordering and absence policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Column {
+    pub sort: Sort,
+    pub descending: bool,
+    pub missing: Missing,
+}
+
+/// A match in the original, unnormalized UTF-8 text. Row identifies the
+/// input row independently of its current position in the display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub position: usize,
+    pub row: usize,
+    pub column: usize,
+    pub range: Range<usize>,
+}
+
+struct Cell<'a> {
+    value: &'a str,
+    key: Vec<u8>,
+}
+
+/// Stable multi-column ordering. The index borrows the original display
+/// strings and keeps opaque Windows sort keys private and in memory.
+pub struct Index<'a> {
+    locale: Locale,
+    version: Version,
+    columns: Vec<Column>,
+    rows: Vec<Vec<option<Cell<'a>>>>,
+    order: Vec<usize>,
+    positions: Vec<usize>,
+}
+
+// Charge both the input size and the complete binary keys to one budget.
+fn prepare<'a>(&Locale locale, &[Column] columns, &[option<&'a str>] row, &mut usize budget)
+    -> result<Vec<option<Cell<'a>>>, Error> {
+    let mut cells = Vec::with_capacity(row.len());
+    for (column, &value) in columns.iter().zip(row) {
+        let Some(value) = value else { cells.push(none()); continue; };
+        *budget = budget.checked_sub(value.len()).ok_or(Error::Limit)?;
+        let key = locale.sort_key(value, column.sort)?;
+        *budget = budget.checked_sub(key.len()).ok_or(Error::Limit)?;
+        cells.push(some(Cell { value, key }));
+    }
+    ok(cells)
+}
+
+// Compare only the supplied leading columns. Missing and empty are distinct.
+fn compare(&[Column] columns, &[option<Cell<'_>>] left, &[option<Cell<'_>>] right) -> Ordering {
+    for ((column, a), b) in columns.iter().zip(left).zip(right) {
+        let order = match (a, b) {
+            (Some(a), Some(b)) => {
+                let order = a.key.cmp(&b.key);
+                if column.descending { order.reverse() } else { order }
+            }
+            (None, None) => Ordering::Equal,
+            (None, Some(_)) if column.missing == Missing::First => Ordering::Less,
+            (Some(_), None) if column.missing == Missing::Last => Ordering::Less,
+            _ => Ordering::Greater,
+        };
+        if !order.is_eq() { return order; }
+    }
+    Ordering::Equal
+}
+
+impl<'a> Index<'a> {
+    /// Build one to eight columns for up to 8192 rows. The combined input
+    /// and key budget is 16 MiB. Exact ties retain the original row order.
+    /// A Windows table update during indexing invalidates the whole result.
+    pub fn new<R: AsRef<[Option<&'a str>]>>(&Locale locale, &[Column] columns, &[R] rows)
+        -> result<Self, Error> {
+        if columns.len() > MAX_COLUMNS || rows.len() > MAX_ROWS { return err(Error::Limit); }
+        if columns.is_empty() { return err(Error::Invalid); }
+        let version = Version::read(locale)?;
+        let mut budget = MAX_BYTES;
+        let mut prepared = Vec::with_capacity(rows.len());
+        for row in rows {
+            let values = row.as_ref();
+            if values.len() != columns.len() { return err(Error::Invalid); }
+            prepared.push(prepare(locale, columns, values, &mut budget)?);
+        }
+        if Version::read(locale)? != version { return err(Error::Unavailable); }
+        let mut order: Vec<_> = (0..prepared.len()).collect();
+        order.sort_by(|&a, &b| compare(columns, &prepared[a], &prepared[b]));
+        let mut positions = vec![0usize; order.len()];
+        for (position, &row) in order.iter().enumerate() { positions[row] = position; }
+        ok(Self { locale: locale.clone(), version, columns: columns.to_vec(), rows: prepared,
+            order, positions })
+    }
+
+    /// Original row indices in stable display order.
+    pub fn order(&self) -> &[usize] { &self.order }
+
+    /// Recover the display position of a selected original row.
+    pub fn position(&self, usize row) -> option<usize> { self.positions.get(row).copied() }
+
+    /// Get the original text by input row and column. An absent cell
+    /// yields none, out-of-bounds coordinates are invalid.
+    pub fn value(&self, usize row, usize column) -> result<option<&'a str>, Error> {
+        let cell = self.rows.get(row).and_then(|row| row.get(column)).ok_or(Error::Invalid)?;
+        ok(cell.as_ref().map(|value| value.value))
+    }
+
+    /// Identify the comparison tables used for this ordering.
+    pub fn version(&self) -> Version { self.version }
+
+    /// Check the installed sort version before reusing the index.
+    pub fn current(&self) -> result<bool, Error> {
+        ok(Version::read(&self.locale)? == self.version)
+    }
+
+    /// Rebuild from the original strings and original input order. A locale
+    /// change, modified sort policy or table update cannot leave mixed keys.
+    pub fn reorder(&mut self, &Locale locale, &[Column] columns) -> result<(), Error> {
+        if columns.len() != self.columns.len() { return err(Error::Invalid); }
+        let values: Vec<Vec<_>> = self.rows.iter().map(|row| row.iter()
+            .map(|cell| cell.as_ref().map(|item| item.value)).collect()).collect();
+        *self = Self::new(locale, columns, &values)?;
+        ok(())
+    }
+
+    /// Find the contiguous group equivalent in all supplied leading columns.
+    /// Each input is a complete cell. The returned slice contains original
+    /// row indices. A missing sort version match requires a rebuild.
+    pub fn equivalent(&self, &[option<&str>] leading) -> result<&[usize], Error> {
+        if leading.is_empty() || leading.len() > self.columns.len() { return err(Error::Invalid); }
+        if !self.current()? { return err(Error::Unavailable); }
+        let mut budget = MAX_BYTES;
+        let key = prepare(&self.locale, &self.columns, leading, &mut budget)?;
+        if !self.current()? { return err(Error::Unavailable); }
+        let compare_row = |&index: &usize| compare(&self.columns, &self.rows[index], &key);
+        let start = self.order.partition_point(|index| compare_row(index).is_lt());
+        let end = self.order.partition_point(|index| !compare_row(index).is_gt());
+        ok(&self.order[start..end])
+    }
+
+    /// Find one highlight per matching row in display order. Search only
+    /// the requested columns and prefer the first matching column supplied.
+    /// Matching policy is independent of the numeric or case sort options.
+    pub fn search(&self, &str pattern, Matching matching, &[usize] columns) -> result<Vec<Hit>, Error> {
+        if columns.is_empty() || columns.len() > self.columns.len() { return err(Error::Invalid); }
+        for (index, &column) in columns.iter().enumerate() {
+            if column >= self.columns.len() || columns[..index].contains(&column) {
+                return err(Error::Invalid);
+            }
+        }
+        if !self.current()? { return err(Error::Unavailable); }
+        let query = Query::new(&self.locale, pattern, matching)?;
+        let mut hits = Vec::new();
+        for (position, &row) in self.order.iter().enumerate() {
+            for &column in columns {
+                let Some(value) = self.value(row, column)? else { continue; };
+                if let Some(range) = query.find(value)? {
+                    hits.push(Hit { position, row, column, range });
+                    break;
+                }
+            }
+        }
+        if !self.current()? { return err(Error::Unavailable); }
+        ok(hits)
+    }
+
+    /// Translate a hit to the original cell's UTF-16 selection. A hit
+    /// referring to a different row position after reordering is rejected.
+    pub fn selection(&self, &Hit hit) -> result<super::text_index::Selection, Error> {
+        if self.position(hit.row) != some(hit.position) { return err(Error::Invalid); }
+        let value = self.value(hit.row, hit.column)?.ok_or(Error::Invalid)?;
+        super::text_index::Index::new(value)?.bytes(hit.range.clone())
+    }
+}

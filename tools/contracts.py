@@ -26,6 +26,7 @@ import contract_adapters
 import contract_winhttp
 import contract_compute
 import contract_winldap
+import contract_windows
 import contract_services
 import docs_api
 import lantern_package
@@ -543,6 +544,7 @@ def snapshot(destination, source=ROOT):
     support.extend(contract_services.inputs(source))
     support.extend(contract_compute.inputs(source))
     support.extend(contract_winldap.inputs(source))
+    support.extend(contract_windows.inputs(source))
     for path in (*snapshot_files(source), *support):
         copy = destination / path.relative_to(source)
         copy.parent.mkdir(parents=True, exist_ok=True)
@@ -786,6 +788,7 @@ def catalog(root=ROOT):
                 service_clients=contract_services.catalog(root),
                 compute=contract_compute.catalog(root),
                 winldap=contract_winldap.catalog(root),
+                windows_native=contract_windows.catalog(root),
                 android_http=contract_winhttp.catalog(root, android=True), **source_manifest(root),
                 boundary_inputs=list(trial_sequence(0, 0, None)),
                 missing=sorted((std | sdk | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
@@ -1910,7 +1913,7 @@ def source_coverage(root, suites, measurement):
         # opt-in host packages. New unassigned files still block a full check.
         if (file in contract_winhttp.SOURCES or file in contract_winhttp.ANDROID_SOURCES
                 or file in contract_services.SOURCES or file in contract_compute.SOURCES
-                or file in contract_winldap.SOURCES):
+                or file in contract_winldap.SOURCES or file in contract_windows.SOURCES):
             continue
         for name in contract_coverage.definitions(path, include_browser=True):
             body = f"{file}/{name}"
@@ -2182,6 +2185,8 @@ def main():
                              "kit (host simulation if necessary) and Android JNI on a Linux JVM")
     parser.add_argument("--winldap-report", type=Path, metavar="FILE",
                         help="include measured functions from the separate offline directory tests")
+    parser.add_argument("--windows-report", type=Path, metavar="FILE",
+                        help="include Win64 application library coverage from make check-windows-coverage")
     parser.add_argument("--compute-report", type=Path, metavar="FILE",
                         help="include the measured CPU and device functions from make check-compute-coverage")
     parser.add_argument("--service-report", type=Path, metavar="FILE",
@@ -2253,9 +2258,13 @@ def main():
 def run(args, parser, root):
     report = catalog(root)
     directory = report["winldap"]
+    native = report["windows_native"]
     if args.winldap_report:
         proof = json.loads(args.winldap_report.read_bytes())
         directory["proof"] = contract_winldap.validate(proof, directory)
+    if args.windows_report:
+        proof = json.loads(args.windows_report.read_bytes())
+        native["proof"] = contract_windows.validate(proof, native)
     compute = report["compute"]
     if args.compute_report:
         proof = json.loads(args.compute_report.read_bytes())
@@ -2292,7 +2301,9 @@ def run(args, parser, root):
               f'and {report["compiler"]} compiler functions, '
               f'{len(report["missing"])} without direct calls in the full inventory. '
               f'Optional host clients {len(services["bodies"])} bodies, {state}. '
-              f'Optional compute {measured}. Optional WinLDAP {contract_winldap.summary(directory)}', flush=True)
+              f'Optional compute {measured}. Optional WinLDAP {contract_winldap.summary(directory)}. '
+              f'Optional native Windows {len(native["modules"])} modules, {contract_windows.summary(native)}',
+              flush=True)
         if args.strict and report["missing"]:
             print("Missing:", ", ".join(report["missing"]))
     for label, kit, _ in platforms:

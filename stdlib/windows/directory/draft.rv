@@ -1,0 +1,288 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! In-memory business contact edits. Only the existing Directory::replace
+//! operation can submit a profile and its reviewed replacements.
+
+use super::{ContactDetails, Directory, EditState, Error, Field, ImportedCard, Profile, Replacement,
+    Review, SelectionChanges};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// A decision for one conflicting field from the reviewed read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictChoice { KeepCurrent, UseProposal }
+
+/// An original profile and the distinct proposed fields in first-edit order.
+/// A draft deliberately omits Debug to keep contact values out of diagnostics.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Draft {
+    base: Profile,
+    edits: Vec<(Field, text)>,
+}
+
+/// A view change can remove fields from the next profile even when their
+/// old values are still visible in a phone or mail list. Keep those pending
+/// edits separate so no choice can implicitly drop or re-enable them.
+pub struct SelectionReview {
+    original: Draft,
+    current: Profile,
+    changes: SelectionChanges,
+    compared: Vec<(Replacement, EditState)>,
+    omitted: Vec<Replacement>,
+}
+
+impl SelectionReview {
+    /// Identify the exact draft whose pending edits were compared.
+    pub fn original(&self) -> &Draft { &self.original }
+
+    /// The complete next profile, including newly requested fields.
+    pub fn current(&self) -> &Profile { &self.current }
+
+    /// Fields added, removed and compared, plus the shared value changes.
+    pub fn changes(&self) -> &SelectionChanges { &self.changes }
+
+    /// Pending edits to fields requested by both views, in draft order.
+    pub fn compared(&self) -> &[(Replacement, EditState)] { &self.compared }
+
+    /// Each omitted edit requires explicit acknowledgement to discard it.
+    pub fn omitted(&self) -> &[Replacement] { &self.omitted }
+
+    /// Preview the next draft. Each omitted key must be listed exactly once
+    /// and each conflict must have its own decision. No directory I/O occurs.
+    pub fn resolve(&self, &[Field] discard, &[(Field, ConflictChoice)] choices) -> result<Draft, Error> {
+        if discard.len() != self.omitted.len()
+            || self.omitted.iter().any(|change| !discard.contains(&change.key)) {
+            return err(Error::Invalid);
+        }
+        resolve(&self.current, &self.compared, choices)
+    }
+}
+
+// Both review paths use identical conflict handling. Revalidate every
+// retained value against the new profile before publishing a new draft.
+fn resolve(&Profile current, &[(Replacement, EditState)] edits, &[(Field, ConflictChoice)] choices)
+    -> result<Draft, Error> {
+    if choices.len() > edits.len() { return err(Error::Invalid); }
+    let mut decisions = BTreeMap::new();
+    for &(field, choice) in choices {
+        if decisions.insert(field, choice).is_some() { return err(Error::Invalid); }
+    }
+    let mut next = Draft::new(current.clone());
+    for (change, state) in edits {
+        let retain = match state {
+            EditState::Original => true,
+            EditState::AlreadyApplied => false,
+            EditState::Conflict => {
+                decisions.remove(&change.key).ok_or(Error::Invalid)? == ConflictChoice::UseProposal
+            }
+        };
+        if retain { next.stage(change.key, &change.after)?; }
+    }
+    if !decisions.is_empty() { return err(Error::Invalid); }
+    ok(next)
+}
+
+/// A local editor with up to 64 reversible changes. Each step stores only
+/// the pending fields. History never spans two different profile snapshots.
+pub struct DraftHistory {
+    draft: Draft,
+    past: VecDeque<Vec<(Field, text)>>,
+    future: Vec<Vec<(Field, text)>>,
+}
+
+impl DraftHistory {
+    /// Accept a new or previously prepared draft as the initial state.
+    pub fn new(Draft draft) -> Self {
+        Self { draft, past: VecDeque::new(), future: Vec::new() }
+    }
+
+    /// Borrow the current draft for review, preview or local card comparison.
+    pub fn draft(&self) -> &Draft { &self.draft }
+
+    /// Keep the current draft and release all saved history.
+    pub fn into_draft(self) -> Draft { self.draft }
+
+    /// Adopt a proposed draft for this exact profile as one reversible step.
+    /// A no-op retains the redo stack. A failed change preserves both stacks.
+    pub fn record(&mut self, Draft next) -> result<bool, Error> {
+        if next.base != self.draft.base { return err(Error::Changed); }
+        if next.edits == self.draft.edits { return ok(false); }
+        self.future.clear();
+        if self.past.len() == 64 { let _ = self.past.pop_front(); }
+        self.past.push_back(std::mem::replace(&mut self.draft.edits, next.edits));
+        ok(true)
+    }
+
+    /// Group one or more edits into one step. The callback receives a
+    /// temporary draft, so even a late validation failure leaves no edits.
+    pub fn edit(&mut self, impl FnOnce(&mut Draft) -> result<(), Error> change)
+        -> result<bool, Error> {
+        let mut next = self.draft.clone();
+        change(&mut next)?;
+        self.record(next)
+    }
+
+    /// Report available undo and redo counts, respectively.
+    pub fn available(&self) -> (usize, usize) { (self.past.len(), self.future.len()) }
+
+    /// Restore the complete previous proposal, including its field order.
+    pub fn undo(&mut self) -> bool {
+        let Some(previous) = self.past.pop_back() else { return false; };
+        self.future.push(std::mem::replace(&mut self.draft.edits, previous));
+        true
+    }
+
+    /// Reapply the most recently undone step, if still available.
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.future.pop() else { return false; };
+        self.past.push_back(std::mem::replace(&mut self.draft.edits, next));
+        true
+    }
+
+    /// Adopt a fresh review using the draft's normal conflict checks. Only
+    /// a successful change of the baseline invalidates earlier history.
+    pub fn accept_review(&mut self, &Review review, &[(Field, ConflictChoice)] choices)
+        -> result<(), Error> {
+        let changed = self.draft.base != review.current;
+        self.draft.accept_review(review, choices)?;
+        if changed {
+            self.past.clear();
+            self.future.clear();
+        }
+        ok(())
+    }
+
+    /// Switch views only after a complete review. A different profile
+    /// invalidates history, including an undeclared field becoming visible.
+    pub fn accept_selection(&mut self, &SelectionReview review, &[Field] discard,
+        &[(Field, ConflictChoice)] choices) -> result<(), Error> {
+        let changed = self.draft.base != review.current;
+        self.draft.accept_selection(review, discard, choices)?;
+        if changed {
+            self.past.clear();
+            self.future.clear();
+        }
+        ok(())
+    }
+}
+
+impl Draft {
+    /// Start with the exact field selection and identity of a previous read.
+    pub fn new(Profile base) -> Self {
+        Self { base, edits: Vec::new() }
+    }
+
+    /// Borrow the snapshot used to validate the pending edits.
+    pub fn profile(&self) -> &Profile { &self.base }
+
+    /// Borrow the replacements in review order for Directory::review or replace.
+    pub fn edits(&self) -> &[(Field, text)] { &self.edits }
+
+    /// Report whether any changes remain to be reviewed.
+    pub fn is_empty(&self) -> bool { self.edits.is_empty() }
+
+    /// Read through pending edits. Use profile().requested for field visibility.
+    pub fn value(&self, Field key) -> option<&str> {
+        self.edits.iter().find(|(field, _)| *field == key)
+            .map(|(_, value)| value.as_str()).or_else(|| self.base.value(key))
+    }
+
+    /// Discard a pending replacement. This never clears an attribute in AD.
+    pub fn revert(&mut self, Field key) -> bool {
+        let previous = self.edits.len();
+        self.edits.retain(|(field, _)| *field != key);
+        self.edits.len() != previous
+    }
+
+    /// Discard all pending edits while retaining the selected profile.
+    pub fn revert_all(&mut self) { self.edits.clear(); }
+
+    // Keep the position of an existing proposal when its value changes.
+    fn update(&mut self, Field key, &str value) {
+        if self.base.value(key) == some(value) {
+            self.revert(key);
+        } else if let Some((_, proposed)) = self.edits.iter_mut().find(|(field, _)| *field == key) {
+            value.clone_into(proposed);
+        } else {
+            self.edits.push((key, value.to_owned()));
+        }
+    }
+
+    /// Stage one field. Restoring its original value removes the proposal.
+    pub fn stage(&mut self, Field key, &str value) -> result<(), Error> {
+        self.base.validate(key, value)?;
+        self.update(key, value);
+        ok(())
+    }
+
+    /// Stage a group of distinct fields only if the whole selection is valid.
+    pub fn stage_all(&mut self, &[(Field, text)] values) -> result<(), Error> {
+        if values.len() > self.base.fields.len() { return err(Error::Invalid); }
+        let mut seen = BTreeSet::new();
+        for (field, value) in values {
+            if !seen.insert(*field) { return err(Error::Invalid); }
+            self.base.validate(*field, value)?;
+        }
+        for (field, value) in values { self.update(*field, value); }
+        ok(())
+    }
+
+    /// Stage explicitly selected card methods. Unselected fields are preserved.
+    pub fn stage_card(&mut self, &ImportedCard card, &[(usize, Field)] choices) -> result<(), Error> {
+        let selected = card.selected(&self.base, choices)?;
+        for (field, value) in selected { self.update(field, &value); }
+        ok(())
+    }
+
+    /// Get before and after values locally. An empty draft has no changes.
+    pub fn preview(&self) -> result<Vec<Replacement>, Error> {
+        if self.is_empty() { return ok(Vec::new()); }
+        self.base.preview(&self.edits)
+    }
+
+    /// Review a nonempty draft against a fresh scoped read without changing it.
+    pub fn review(&self, &mut Directory directory) -> result<Review, Error> {
+        directory.review(&self.base, &self.edits)
+    }
+
+    /// Compare an existing draft with another selection for this contact.
+    /// The complete previous profile must match. Selection comparison checks
+    /// controller, scope, identity and update order even for an empty draft.
+    pub fn review_selection(&self, &ContactDetails before, &ContactDetails current)
+        -> result<SelectionReview, Error> {
+        if before.profile() != &self.base { return err(Error::Changed); }
+        let changes = current.selection_changes(before)?;
+        let profile = current.profile();
+        let mut compared = Vec::new();
+        let mut omitted = Vec::new();
+        for change in self.preview()? {
+            if profile.requested(change.key) {
+                let state = EditState::classify(profile, &change);
+                compared.push((change, state));
+            } else {
+                omitted.push(change);
+            }
+        }
+        ok(SelectionReview { original: self.clone(), current: profile.clone(), changes, compared, omitted })
+    }
+
+    /// Adopt the newly selected profile only if the exact reviewed draft
+    /// is still current. A stale decision leaves every proposal unchanged.
+    pub fn accept_selection(&mut self, &SelectionReview review, &[Field] discard,
+        &[(Field, ConflictChoice)] choices) -> result<(), Error> {
+        if self != &review.original { return err(Error::Changed); }
+        *self = review.resolve(discard, choices)?;
+        ok(())
+    }
+
+    /// Adopt the explicitly reviewed snapshot. Retain unchanged proposals,
+    /// drop already applied ones and require exactly one choice per conflict.
+    /// A stale review or invalid selection leaves the complete draft intact.
+    pub fn accept_review(&mut self, &Review review, &[(Field, ConflictChoice)] choices)
+        -> result<(), Error> {
+        if self.is_empty() { return err(Error::Changed); }
+        let checked = Review::compare(&self.base, &review.current, &self.edits)?;
+        if &checked != review { return err(Error::Changed); }
+        *self = resolve(&checked.current, &checked.edits, choices)?;
+        ok(())
+    }
+}

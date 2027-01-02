@@ -22,6 +22,7 @@ import contract_sites
 import contract_winhttp
 import contract_compute
 import contract_winldap
+import contract_windows
 import contract_services
 import stdlib_progress
 
@@ -50,6 +51,25 @@ for bad in (None, dict(directory_report, source_id="older"),
     except ValueError:
         continue
     raise AssertionError("accepted invalid directory coverage")
+
+native = report["windows_native"]
+assert contract_windows.SOURCES <= report["file_ids"].keys()
+assert {body.rsplit("/", 1)[0] for body in native["bodies"]} == contract_windows.SOURCES
+assert set(native["shared_with_winldap"]) == contract_winldap.SOURCES & contract_windows.SOURCES
+assert "stdlib/windows/tables.rv" in native["shared_with_winldap"]
+assert "stdlib/windows/winhttp.rv" not in contract_windows.SOURCES
+required = sorted(contract_windows.REQUIRED)
+windows_report = dict(source_id=native["source_id"], target=contract_windows.TARGET, hits=required)
+assert contract_windows.validate(windows_report, native) == windows_report
+for bad in (None, dict(windows_report, source_id="old"), dict(windows_report, target="host"),
+            *(dict(windows_report, hits=hits) for hits in (
+                None, [], required[:-1], required[::-1], required + required[-1:], required + [None],
+                sorted(required + ["stdlib/windows/winhttp.rv/Handle.drop"])))):
+    try:
+        contract_windows.validate(bad, native)
+    except ValueError:
+        continue
+    raise AssertionError("accepted invalid native Windows coverage")
 
 compute = report["compute"]
 assert contract_compute.SOURCES <= report["file_ids"].keys()
@@ -189,12 +209,13 @@ def check_platform_run(require_all, supplied=None, supplied_jvm=None):
         return dict(jvm if options.mode == "jvm" else simulation)
 
     args = Namespace(require_all=require_all, strict=True, suites=[], winhttp_report=supplied,
-                     android_http_report=supplied_jvm, service_report=None, compute_report=None, winldap_report=None,
+                     android_http_report=supplied_jvm, service_report=None, compute_report=None,
+                     winldap_report=None, windows_report=None,
                      json=True, cases=2, stage=2, seed=contracts.MAX_INT, replay=None, from_draw=None,
                      from_input=contracts.MAX_INT - 1, report=None, list=False, measure_stdlib=True,
                      sdk_coverage=True)
     initial = dict(suites=report["suites"][:1], missing=[], winhttp=dict(kit), android_http=dict(android),
-                   winldap=dict(report["winldap"]),
+                   winldap=dict(report["winldap"]), windows_native=dict(report["windows_native"]),
                    service_clients=dict(report["service_clients"]), compute=dict(report["compute"]))
     with patch.object(contracts, "catalog", return_value=initial), \
             patch.object(contract_winhttp, "execute", side_effect=measured) as platform, \
@@ -2258,9 +2279,11 @@ fn main() {
     assert "check separately with make check-service-clients" in header
     assert "check separately with make check-compute-coverage" in header
     assert "check separately with make check-winldap-coverage" in header
+    assert "check separately with make check-windows-coverage" in header
     assert data["service_clients"]["bodies"] and "proof" not in data["service_clients"]
     assert data["compute"]["bodies"] and "proof" not in data["compute"]
     assert data["winldap"]["bodies"] and "proof" not in data["winldap"]
+    assert data["windows_native"]["bodies"] and "proof" not in data["windows_native"]
     assert "Separate Win64 kit" in platform and "verification pending" in platform
     assert data["winhttp"]["client"] and data["winhttp"]["support"] and not data["winhttp"].get("proof")
     assert [line.split() for line in lines] == [
@@ -2626,6 +2649,13 @@ impl<T: Writer> Writer for Buffer<T> {
     assert contract_services.catalog(extra_copy) == services
     assert contract_compute.catalog(extra_copy) == compute
     assert contract_winldap.catalog(extra_copy) == ldap_kit
+    assert contract_windows.catalog(extra_copy) == report["windows_native"]
+    for name in ("tests/windows/resources.rc", "tests/windows/env.rv", "mk/windows.mk"):
+        fixture = extra_copy / name
+        original = fixture.read_bytes()
+        fixture.write_bytes(original + b"\n")
+        assert contract_windows.catalog(extra_copy)["source_id"] != report["windows_native"]["source_id"]
+        fixture.write_bytes(original)
     check_source = extra_copy / "stdlib/windows/directory/checks.rv"
     calls = check_source.read_bytes()
     check_source.write_bytes(calls + b"\n")

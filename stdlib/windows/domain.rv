@@ -1,0 +1,452 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Local computer membership and the effective identity of the calling thread.
+//! A DNS suffix or user principal alone cannot establish machine membership.
+
+use super::{Error, copy_wide, decoded, distinguished, effective, idn, last_error, ordinal, wide};
+use super::guid::Guid;
+use std::mem::MaybeUninit;
+use std::ptr::{null, null_mut};
+
+/// Local Windows join status. Windows supplies the domain or workgroup name.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Membership {
+    Unknown,
+    Unjoined,
+    Workgroup(text),
+    Domain(text),
+}
+
+/// The role of this computer in its primary domain, if joined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    StandaloneWorkstation,
+    MemberWorkstation,
+    StandaloneServer,
+    MemberServer,
+    BackupDomainController,
+    PrimaryDomainController,
+}
+
+impl Role {
+    /// Both member computers and controllers have a primary domain.
+    pub fn joined(self) -> bool {
+        !matches!(self, Self::StandaloneWorkstation | Self::StandaloneServer)
+    }
+}
+
+/// The role and both names come from one local Windows query. Standalone
+/// computers have no joined names. Use membership for the workgroup name.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Primary {
+    pub role: Role,
+    pub flat_name: option<text>,
+    pub dns_name: option<text>,
+}
+
+/// The local role and names plus the primary domain's optional object GUID,
+/// all from one local reading. The domain and computer have different IDs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PrimaryIdentity {
+    pub primary: Primary,
+    pub domain_id: option<Guid>,
+}
+
+/// A domain supplied by an application or by a previously verified
+/// directory bookmark. At least one identifier must be present.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DomainReference {
+    name: option<idn::Name>,
+    id: option<Guid>,
+}
+
+/// Missing evidence on either side stays unknown. A name can be reused
+/// after a domain is replaced. Neither comparison establishes trust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DomainComparison {
+    pub dns_name: option<bool>,
+    pub object_id: option<bool>,
+}
+
+/// Distinguish incomplete evidence from a disagreement between names and
+/// GUIDs. Neither a rename nor a replacement can be inferred from DNS alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    Unknown, NameOnly(bool), GuidOnly(bool), BothMatch, BothDiffer,
+    SameNameDifferentGuid, SameGuidDifferentName,
+}
+
+impl DomainComparison {
+    /// Preserve both comparisons, including lack of either identifier.
+    pub fn evidence(self) -> Evidence {
+        match (self.dns_name, self.object_id) {
+            (None, None) => Evidence::Unknown,
+            (Some(equal), None) => Evidence::NameOnly(equal),
+            (None, Some(equal)) => Evidence::GuidOnly(equal),
+            (Some(true), Some(true)) => Evidence::BothMatch,
+            (Some(false), Some(false)) => Evidence::BothDiffer,
+            (Some(true), Some(false)) => Evidence::SameNameDifferentGuid,
+            (Some(false), Some(true)) => Evidence::SameGuidDifferentName,
+        }
+    }
+}
+
+/// Report exact spelling and availability changes independently of a
+/// canonical name comparison. Neither reading contains a workgroup name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DomainChanges {
+    pub role: bool,
+    pub flat_name: bool,
+    pub dns_name: bool,
+    pub domain_id: bool,
+}
+
+impl DomainReference {
+    /// Read a supplied naming context consisting entirely of DC attributes.
+    /// An OU or account cannot donate its object GUID to the domain.
+    pub fn from_root(&str dn, option<Guid> id) -> result<Self, Error> {
+        let root = distinguished::Name::parse(dn)?;
+        if root.components().is_empty() || root.domain_labels()?.len() != root.components().len() {
+            return err(Error::Invalid);
+        }
+        Self::new(idn::Name::from_distinguished(&root)?, id)
+    }
+
+    /// Accept a DNS name, a domain GUID, or both. Reject a null identifier.
+    pub fn new(option<idn::Name> name, option<Guid> id) -> result<Self, Error> {
+        if (name.is_none() && id.is_none()) || id == some(Guid::NIL) {
+            return err(Error::Invalid);
+        }
+        ok(Self { name, id })
+    }
+
+    /// Accept Bookmark::dns_domain and the Windows bytes of its optional
+    /// domain_id. Do not pass the identifier of an OU or a computer here.
+    pub fn from_directory(option<&str> dns, option<[u8; 16]> object_id) -> result<Self, Error> {
+        Self::new(dns.map(idn::Name::parse).transpose()?, object_id.map(Guid::from_windows_bytes))
+    }
+
+    /// Retain identifiers from one already captured machine domain for
+    /// future comparisons. The workgroup and flat name cannot substitute
+    /// for a missing DNS name or GUID.
+    pub fn from_primary(&PrimaryIdentity local) -> result<option<Self>, Error> {
+        if !local.primary.role.joined() { return ok(none()); }
+        let dns = local.primary.domain_name()?;
+        if dns.is_none() && local.domain_id.is_none() { return ok(none()); }
+        Self::new(dns, local.domain_id).map(Some)
+    }
+
+    /// Borrow the expected DNS spelling if available.
+    pub fn name(&self) -> option<&idn::Name> { self.name.as_ref() }
+
+    /// Return the expected object identifier if available.
+    pub fn id(&self) -> option<Guid> { self.id }
+
+    /// Compare two stored domain references without consulting Windows.
+    /// A domain GUID is never compared with an account or container GUID.
+    pub fn compare_reference(&self, &Self other) -> DomainComparison {
+        self.compare_parts(other.name(), other.id)
+    }
+
+    // Reuse a single normalized reading across UI and identity comparisons.
+    pub(super) fn compare_parts(&self, option<&idn::Name> name, option<Guid> id) -> DomainComparison {
+        let dns_name = self.name().zip(name).map(|(a, b)| a.ascii() == b.ascii());
+        let object_id = self.id.zip(id).map(|(a, b)| a == b);
+        DomainComparison { dns_name, object_id }
+    }
+
+    /// Compare a single local reading without contacting a controller.
+    /// GUID-only comparisons do not require a usable DNS mapping.
+    pub fn compare(&self, &PrimaryIdentity local) -> result<DomainComparison, Error> {
+        let joined = if self.name.is_some() { local.primary.domain_name()? } else { none() };
+        ok(self.compare_parts(joined.as_ref(), local.joined_id()?))
+    }
+}
+
+impl PrimaryIdentity {
+    /// Only a joined role can supply domain identity evidence. A caller
+    /// reconstructing a saved reading may have retained stale optional fields.
+    pub fn joined_id(&self) -> result<option<Guid>, Error> {
+        if !self.primary.role.joined() { return ok(none()); }
+        if self.domain_id == some(Guid::NIL) { return err(Error::Invalid); }
+        ok(self.domain_id)
+    }
+
+    /// Compare the local machine's two observations, including transitions
+    /// into and out of a joined role and loss of a previously visible GUID.
+    pub fn changes_since(&self, &Self before) -> DomainChanges {
+        DomainChanges {
+            role: self.primary.role != before.primary.role,
+            flat_name: self.primary.flat_name != before.primary.flat_name,
+            dns_name: self.primary.dns_name != before.primary.dns_name,
+            domain_id: self.domain_id != before.domain_id,
+        }
+    }
+
+    /// Obtain a fresh reading before changing the saved one.
+    pub fn refresh(&mut self) -> result<DomainChanges, Error> {
+        let current = primary_identity()?;
+        let changes = current.changes_since(self);
+        *self = current;
+        ok(changes)
+    }
+}
+
+impl Primary {
+    /// Parse the joined DNS name from this reading without consulting the
+    /// computer's suffix or deriving a DNS name from its flat domain.
+    pub fn domain_name(&self) -> result<option<idn::Name>, Error> {
+        if !self.role.joined() { return ok(none()); }
+        self.dns_name.as_deref().map(idn::Name::parse).transpose()
+    }
+
+    /// Compare a flat authority with the reported NetBIOS domain name,
+    /// preserving missing information and using Windows ordinal casing.
+    pub fn matches_flat(&self, &str authority) -> result<option<bool>, Error> {
+        if authority.is_empty() || authority.contains('\\') || authority.chars().any(char::is_control) {
+            return err(Error::Invalid);
+        }
+        let name = wide(authority, 256)?;
+        if !self.role.joined() { return ok(none()); }
+        let Some(flat) = &self.flat_name else { return ok(none()); };
+        ok(some(ordinal(&name, &wide(flat, 256)?)?.is_eq()))
+    }
+}
+
+/// One account with a DNS authority. No flat name or principal suffix is
+/// substituted when the account has no DNS mapping.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DnsAccount {
+    domain: idn::Name,
+    account: text,
+}
+
+impl DnsAccount {
+    /// Split a DNS-qualified account. Canonicalize only the authority and
+    /// keep the exact spelling of the account, including non-ASCII letters.
+    pub fn parse(&str value) -> result<Self, Error> {
+        if value.len() > 3 * (1024 + 256) + 1 { return err(Error::Limit); }
+        let (domain, account) = value.split_once('\\').ok_or(Error::Invalid)?;
+        if account.is_empty() || account.trim() != account || account.contains('\\')
+            || account.chars().any(char::is_control) {
+            return err(Error::Invalid);
+        }
+        if account.encode_utf16().count() > 256 { return err(Error::Limit); }
+        ok(Self { domain: idn::Name::parse(domain)?, account: account.to_owned() })
+    }
+
+    /// Read the effective user's DNS-qualified account if Windows can map it.
+    /// Resolving the account name can block on directory availability.
+    pub fn effective() -> result<option<Self>, Error> {
+        user_name(UserName::DnsAccount)?.as_deref().map(Self::parse).transpose()
+    }
+
+    /// Borrow the DNS authority for display or exact name comparison.
+    pub fn domain(&self) -> &idn::Name { &self.domain }
+
+    /// Borrow the account component alone.
+    pub fn account(&self) -> &str { &self.account }
+
+    /// Produce the DNS-qualified spelling accepted by UserKey::DnsAccount.
+    /// The directory still checks this authority against its own domain.
+    pub fn qualified(&self) -> text {
+        format!(r"{}\{}", self.domain.ascii(), self.account)
+    }
+}
+
+/// Select a physical computer name even when running on a cluster node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum ComputerName {
+    NetBios = 4,
+    DnsHost = 5,
+    DnsSuffix = 6,
+    FullyQualified = 7,
+}
+
+/// Sam and DnsAccount include the flat or DNS authority and a backslash.
+/// Principal, Dn and DnsAccount can be passed to the corresponding WinLDAP UserKey.
+/// UniqueId is the braced Windows GUID accepted by WinLDAP Guid::parse_windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum UserName {
+    Dn = 1,
+    Sam = 2,
+    Display = 3,
+    UniqueId = effective::UNIQUE_ID,
+    Canonical = 7,
+    Principal = 8,
+    CanonicalExtended = 9,
+    DnsAccount = 12,
+    GivenName = 13,
+    Surname = 14,
+}
+
+// DSROLE_PRIMARY_DOMAIN_INFO_BASIC owns the strings in the same allocation.
+#[repr(C)]
+struct PrimaryDomain {
+    role: i32,
+    flags: u32,
+    flat_name: *const u16,
+    dns_name: *const u16,
+    forest: *const u16,
+    guid: MaybeUninit<Guid>,
+}
+
+#[link(name = "netapi32")]
+unsafe extern "system" {
+    // A null server selects the local machine.
+    fn NetGetJoinInformation(*const u16 server, *mut *mut u16 name, *mut i32 status) -> u32;
+    // Release one name allocated by NetGetJoinInformation.
+    fn NetApiBufferFree(*mut std::ffi::c_void name) -> u32;
+    // Read local primary domain data at DsRolePrimaryDomainInfoBasic level.
+    fn DsRoleGetPrimaryDomainInformation(*const u16 server, i32 level,
+        *mut *mut PrimaryDomain data) -> u32;
+    // Free the complete record, including any names it owns.
+    fn DsRoleFreeMemory(*mut std::ffi::c_void data);
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Read a single physical computer name into the caller's UTF-16 buffer.
+    fn GetComputerNameExW(i32 format, *mut u16 buffer, *mut u32 size) -> i32;
+}
+
+struct JoinName(*mut u16);
+struct DomainInfo(*mut PrimaryDomain);
+
+impl Drop for JoinName {
+    // Return the original buffer even when validation of the name fails.
+    fn drop(&mut self) {
+        // SAFETY: a successful NetGetJoinInformation call transferred ownership.
+        if !self.0.is_null() { unsafe { NetApiBufferFree(self.0.cast()); } }
+    }
+}
+
+impl Drop for DomainInfo {
+    // This allocation uses a different release function from a join name.
+    fn drop(&mut self) {
+        // SAFETY: the owner holds the original non-null DsRole result.
+        unsafe { DsRoleFreeMemory(self.0.cast()); }
+    }
+}
+
+/// Read the local AD domain or workgroup membership using the Windows join API.
+/// The domain value is a flat name. It need not match the primary DNS suffix.
+pub fn membership() -> result<Membership, Error> {
+    let mut name = null_mut();
+    let mut status = 0;
+    // SAFETY: the server is local and the two distinct output slots remain live.
+    let code = unsafe { NetGetJoinInformation(null(), &mut name, &mut status) };
+    if code != 0 { return err(Error::Win32(code)); }
+    let owner = JoinName(name);
+    match status {
+        0 => ok(Membership::Unknown),
+        1 => ok(Membership::Unjoined),
+        2 | 3 => {
+            // SAFETY: Windows supplies a terminated string owned by the guard.
+            let units = unsafe { copy_wide(owner.0, 256) }?;
+            let value = String::from_utf16(&units).map_err(|_| Error::Malformed)?;
+            if value.is_empty() { return err(Error::Malformed); }
+            if status == 2 { ok(Membership::Workgroup(value)) }
+            else { ok(Membership::Domain(value)) }
+        }
+        _ => err(Error::Malformed),
+    }
+}
+
+// Copy one optional name while the caller holds the Windows allocation.
+unsafe fn domain_label(*const u16 name) -> result<option<text>, Error> {
+    if name.is_null() { return ok(none()); }
+    // SAFETY: the caller retains the DSROLE record and its terminated strings.
+    let units = unsafe { copy_wide(name, 255) }?;
+    if units.is_empty() { return ok(none()); }
+    String::from_utf16(&units).map(Some).map_err(|_| Error::Malformed)
+}
+
+/// Read the local machine role and the flat and DNS names of its primary domain.
+pub fn primary() -> result<Primary, Error> {
+    ok(read_primary(false)?.primary)
+}
+
+/// Request the domain object GUID only when Windows marks it present.
+/// Standalone machines and registrations without a GUID yield none for it.
+pub fn primary_identity() -> result<PrimaryIdentity, Error> {
+    read_primary(true)
+}
+
+// Preserve the name-only projection even on systems that omit the last field.
+fn read_primary(bool with_id) -> result<PrimaryIdentity, Error> {
+    const BASIC: i32 = 1;
+    const GUID_PRESENT: u32 = 0x01000000;
+    let mut data = null_mut();
+    // SAFETY: null selects this computer. BASIC requests the PrimaryDomain layout.
+    let code = unsafe { DsRoleGetPrimaryDomainInformation(null(), BASIC, &mut data) };
+    if code != 0 { return err(Error::Win32(code)); }
+    if data.is_null() { return err(Error::Malformed); }
+    let owner = DomainInfo(data);
+    // SAFETY: a successful call returned an aligned record held by owner.
+    let record = unsafe { &*owner.0 };
+    let role = match record.role {
+        0 => Role::StandaloneWorkstation,
+        1 => Role::MemberWorkstation,
+        2 => Role::StandaloneServer,
+        3 => Role::MemberServer,
+        4 => Role::BackupDomainController,
+        5 => Role::PrimaryDomainController,
+        _ => return err(Error::Malformed),
+    };
+    if !role.joined() {
+        let primary = Primary { role, flat_name: none(), dns_name: none() };
+        return ok(PrimaryIdentity { primary, domain_id: none() });
+    }
+    // SAFETY: both optional pointers belong to the guarded DSROLE record.
+    let (flat_name, dns_name) = unsafe {
+        (domain_label(record.flat_name)?, domain_label(record.dns_name)?)
+    };
+    let domain_id = if with_id && record.flags & GUID_PRESENT != 0 {
+        // SAFETY: DSROLE_PRIMARY_DOMAIN_GUID_PRESENT confirms initialization.
+        let id = unsafe { record.guid.assume_init() };
+        if id == Guid::NIL { return err(Error::Malformed); }
+        some(id)
+    } else { none() };
+    ok(PrimaryIdentity { primary: Primary { role, flat_name, dns_name }, domain_id })
+}
+
+/// Read the joined domain's DNS name independently of the computer's primary
+/// DNS suffix. Standalone computers and domains without a DNS name yield none.
+pub fn joined_dns_name() -> result<option<text>, Error> {
+    ok(primary()?.dns_name)
+}
+
+/// Read one physical computer name. The DNS suffix may be empty.
+pub fn computer_name(ComputerName format) -> result<text, Error> {
+    let mut buffer = [0u16; 256];
+    let mut size = buffer.len() as u32;
+    // SAFETY: size is the capacity in UTF-16 units, including room for NUL.
+    if unsafe { GetComputerNameExW(format as i32, buffer.as_mut_ptr(), &mut size) } == 0 {
+        return err(last_error());
+    }
+    if size == 0 && format != ComputerName::DnsSuffix { return err(Error::Malformed); }
+    decoded(&buffer, size as usize)
+}
+
+/// Ask Windows for one name of the effective user, including impersonation.
+/// An unmapped format gives none. Directory availability failures propagate.
+/// Domain formats can block while Windows resolves the name.
+pub fn user_name(UserName format) -> result<option<text>, Error> {
+    effective::read(format as i32).map_err(|code| match code {
+        13 => Error::Malformed,
+        234 => Error::Limit,
+        other => Error::Win32(other),
+    })
+}
+
+/// Read the effective user's object GUID. No mapping yields none, including
+/// when Windows has no directory identifier for a local account.
+pub fn effective_id() -> result<option<Guid>, Error> {
+    let Some(value) = user_name(UserName::UniqueId)? else { return ok(none()); };
+    let id = Guid::parse_windows(&value).map_err(|_| Error::Malformed)?;
+    if id == Guid::NIL { return err(Error::Malformed); }
+    ok(some(id))
+}

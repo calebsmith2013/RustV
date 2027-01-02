@@ -1,0 +1,125 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Convert time-zone identifiers through Windows' optional system ICU.
+//! A region can select a representative IANA zone. Multiple IANA zones
+//! can have the same Windows key and different historical rules.
+
+use super::{Error, icu_text, timezone, wide};
+use super::optional::Module;
+use super::regions::Code;
+use super::timezone::Zone;
+use std::ffi::c_void;
+use std::ptr::null;
+
+type Windows = unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i32) -> i32;
+type Iana = unsafe extern "C" fn(*const u16, i32, *const u8, *mut u16, i32, *mut i32) -> i32;
+
+/// A pair of converters that retain their system library for all calls.
+pub struct Converter {
+    _module: Module,
+    to_windows: Windows,
+    to_iana: Iana,
+}
+
+/// Keep both the entered identifier and the region's representative ID.
+/// Equality of keys alone does not imply equal offsets at every instant.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Mapping {
+    pub original: text,
+    pub windows: text,
+    pub representative: option<text>,
+}
+
+impl Mapping {
+    /// Compare exact ID spellings, including aliases and letter case.
+    pub fn round_trips(&self) -> option<bool> {
+        self.representative.as_deref().map(|value| value == self.original)
+    }
+
+    /// Resolve only the mapped key against the installed Windows catalog.
+    /// An unmapped or uninstalled ID never falls back to the machine zone.
+    pub fn installed(&self) -> result<option<Zone>, Error> { timezone::named(&self.windows) }
+}
+
+// A zero-length successful conversion denotes an unmappable name. Keep
+// that result separate from a missing ICU export and a failed conversion.
+fn mapped(&[u16] output, i32 length, i32 status) -> result<option<text>, Error> {
+    if length == 0 && status <= 0 && status != -124 { return ok(none()); }
+    let value = icu_text(output, length, status)?;
+    if value.trim() != value || value.chars().any(char::is_control) { return err(Error::Malformed); }
+    ok(some(value))
+}
+
+// Inputs are identifiers, never localized zone descriptions or paths.
+fn input(&str value, usize limit) -> result<Vec<u16>, Error> {
+    let words = wide(value, limit)?;
+    if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
+        return err(Error::Invalid);
+    }
+    ok(words)
+}
+
+impl Converter {
+    /// Require the combined system ICU and both mapping APIs. Older systems
+    /// can continue to use timezone::named with their own Windows keys.
+    pub fn open() -> result<Self, Error> {
+        let module = Module::icu()?;
+        let windows = module.address(b"ucal_getWindowsTimeZoneID\0")?;
+        let iana = module.address(b"ucal_getTimeZoneIDForWindowsID\0")?;
+        // SAFETY: both functions use the ICU C ABI. UChar is 16 bits,
+        // capacities and UErrorCode are 32 bits. The module is retained.
+        let (to_windows, to_iana) = unsafe {
+            (std::mem::transmute::<*const c_void, Windows>(windows),
+                std::mem::transmute::<*const c_void, Iana>(iana))
+        };
+        ok(Self { _module: module, to_windows, to_iana })
+    }
+
+    /// Translate an IANA identifier to a Windows time-zone key.
+    pub fn windows(&self, &str iana) -> result<option<text>, Error> {
+        let id = input(iana, 255)?;
+        let mut buffer = [u16::MAX; 128];
+        let mut status = 0;
+        // SAFETY: input is terminated and the output capacity is in UChars.
+        // The status slot is initialized to U_ZERO_ERROR for this call.
+        let length = unsafe { (self.to_windows)(id.as_ptr(), -1, buffer.as_mut_ptr(),
+            buffer.len() as i32, &mut status) };
+        mapped(&buffer, length, status)
+    }
+
+    /// Translate a Windows key. An omitted region selects ICU's default
+    /// representative independently of the user's current home region.
+    pub fn iana(&self, &str windows, option<&Code> region) -> result<option<text>, Error> {
+        let id = input(windows, 127)?;
+        let mut area = [0u8; 4];
+        let region = if let Some(code) = region {
+            let bytes = code.as_str().as_bytes();
+            area[..bytes.len()].copy_from_slice(bytes);
+            area.as_ptr()
+        } else { null() };
+        let mut buffer = [u16::MAX; 256];
+        let mut status = 0;
+        // SAFETY: Code contains two or three ASCII bytes. The region is
+        // null or a terminated string in live storage. Input and output
+        // are disjoint, and the retained library owns the function.
+        let length = unsafe { (self.to_iana)(id.as_ptr(), -1, region, buffer.as_mut_ptr(),
+            buffer.len() as i32, &mut status) };
+        mapped(&buffer, length, status)
+    }
+
+    /// Review the regional round trip without consulting the system clock.
+    pub fn compare(&self, &str original, option<&Code> region) -> result<option<Mapping>, Error> {
+        let Some(windows) = self.windows(original)? else { return ok(none()); };
+        let representative = self.iana(&windows, region)?;
+        ok(some(Mapping { original: original.to_owned(), windows, representative }))
+    }
+}
+
+impl Zone {
+    /// A custom or unnamed Windows zone need not have an IANA identifier.
+    pub fn iana(&self, &Converter converter, option<&Code> region) -> result<option<text>, Error> {
+        let key = &self.info().key;
+        if key.is_empty() { return ok(none()); }
+        converter.iana(key, region)
+    }
+}

@@ -1,0 +1,702 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Read individual process or persistent values and prepare an isolated
+//! environment for a child without changing the parent process.
+
+use super::{Error, MergeChoice, MergeState, NameIndex, clear_error, decoded, last_error, locate,
+    merge, ordinal, registry, wide};
+use super::changes::Watch;
+pub use super::environment_layer::{Binding, Composition, DependencyOrder, Expansion, Interpretation, Layer,
+    ReferenceSource, ReferenceUse};
+pub use super::template::{Missing, Reference, Template};
+#[path = "environment_edits.rs"]
+mod editing;
+pub use editing::{Action, Condition, Edit, EditReview, Outcome};
+use std::cmp::Ordering;
+use std::ffi::OsString;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
+use std::process::Command;
+
+pub(super) const MAX_UNITS: usize = 32767;
+const ERROR_ENVVAR_NOT_FOUND: u32 = 203;
+
+/// Select exactly one source. User and Machine read persistent settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope { Process, User, Machine }
+
+/// An unexpanded value. Only registry strings of type REG_EXPAND_SZ are expandable.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Variable {
+    pub value: text,
+    pub expandable: bool,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Return the value length or the required capacity when the buffer is short.
+    fn GetEnvironmentVariableW(*const u16 name, *mut u16 output, u32 capacity) -> u32;
+    // Expand references against the current process into a separate buffer.
+    fn ExpandEnvironmentStringsW(*const u16 input, *mut u16 output, u32 capacity) -> u32;
+}
+
+// Request the full supported value in one call, avoiding a size/read race.
+fn process(&[u16] name) -> result<option<Variable>, Error> {
+    let mut output = vec![0u16; MAX_UNITS + 1];
+    clear_error();
+    // SAFETY: name is terminated. The given capacity includes space for NUL.
+    let count = unsafe {
+        GetEnvironmentVariableW(name.as_ptr(), output.as_mut_ptr(), output.len() as u32)
+    };
+    if count == 0 {
+        match last_error() {
+            Error::Win32(0) => (),
+            Error::Win32(ERROR_ENVVAR_NOT_FOUND) => return ok(none()),
+            other => return err(other),
+        }
+    }
+    if count as usize >= output.len() { return err(Error::Limit); }
+    ok(some(Variable { value: decoded(&output, count as usize)?, expandable: false }))
+}
+
+/// Read one name, preserving empty strings and returning none for missing values.
+/// The user scope uses the profile Windows maps to the calling thread.
+pub fn read(Scope scope, &str name) -> result<option<Variable>, Error> {
+    if name.is_empty() || name.contains('=') { return err(Error::Invalid); }
+    let hive = match scope {
+        Scope::Process => return process(&wide(name, MAX_UNITS)?),
+        Scope::User => registry::Hive::User,
+        Scope::Machine => registry::Hive::Machine,
+    };
+    ok(registry::environment(hive, name)?.map(|(value, expandable)| Variable { value, expandable }))
+}
+
+/// Watch the user or machine environment key on Windows 8 or later. Missing
+/// keys yield none. Process variables have no persistent key and are rejected.
+pub fn watch(Scope scope) -> result<option<Watch>, Error> {
+    let hive = match scope {
+        Scope::Process => return err(Error::Invalid),
+        Scope::User => registry::Hive::User,
+        Scope::Machine => registry::Hive::Machine,
+    };
+    Watch::open(hive, hive.environment_path())
+}
+
+/// Expand a trusted %NAME% template against the current process once.
+/// Unknown references remain literal. Keep the result private.
+pub fn expand(&str template) -> result<text, Error> {
+    let source = wide(template, MAX_UNITS)?;
+    let mut output = vec![0u16; MAX_UNITS + 1];
+    // SAFETY: source is terminated and disjoint from the writable buffer.
+    let count = unsafe { ExpandEnvironmentStringsW(source.as_ptr(), output.as_mut_ptr(),
+        output.len() as u32) };
+    if count == 0 { return err(last_error()); }
+    if count as usize > output.len() { return err(Error::Limit); }
+    // This API includes the terminal NUL in the successful count.
+    decoded(&output, count as usize - 1)
+}
+
+/// Split a process path variable in Windows search order. Quoted semicolons
+/// stay within a component and empty components remain visible to the caller.
+pub fn paths(&str name) -> result<option<Vec<PathBuf>>, Error> {
+    let variable = read(Scope::Process, name)?;
+    ok(variable.map(|v| std::env::split_paths(&v.value).collect()))
+}
+
+// Library limits on the number of entries and the complete Unicode block.
+pub(super) const MAX_ENTRIES: usize = 1024;
+pub(super) const MAX_BLOCK_UNITS: usize = 1 << 20;
+
+#[derive(Clone, PartialEq, Eq)]
+struct Entry {
+    key: Vec<u16>,
+    value: text,
+    units: usize,
+}
+
+impl Entry {
+    // Keys come from validated UTF-8 names with a single final NUL.
+    fn name(&self) -> result<text, Error> {
+        decoded(&self.key, self.key.len() - 1)
+    }
+}
+
+/// A changed name in the effective environment. An absent side identifies
+/// an addition or removal. Case-only changes retain both original spellings.
+/// Values remain in their respective blocks and are never copied here.
+#[derive(Clone, PartialEq, Eq)]
+pub struct VariableChange {
+    pub before_name: option<text>,
+    pub after_name: option<text>,
+    pub value_changed: bool,
+}
+
+/// Name spellings for a three-way change. An absent name means that the
+/// corresponding block has no such variable. Values remain in the inputs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct VariableProposal {
+    pub common_name: option<text>,
+    pub current_name: option<text>,
+    pub incoming_name: option<text>,
+    pub state: MergeState,
+    /// False when the three sides differ only in name spelling.
+    pub value_changed: bool,
+}
+
+struct Row<'a> {
+    entries: [option<&'a Entry>; 3],
+    change: option<usize>,
+}
+
+/// An ordered local merge between three complete isolated environments.
+/// Conflicts include deleting a value which the other branch modified.
+pub struct BlockMerge<'a> {
+    rows: Vec<Row<'a>>,
+    changes: Vec<VariableProposal>,
+}
+
+// Extract one ordinal name across sorted snapshots. Borrow only the
+// corresponding entries, retaining case-only edits and present empty values.
+fn next_entries<'a>(&mut [&'a [Entry]; 3] sources)
+    -> result<option<[option<&'a Entry>; 3]>, Error> {
+    let mut lowest: option<&'a Entry> = none();
+    for &slice in sources.iter() {
+        let Some(next) = slice.first() else { continue; };
+        if let Some(entry) = lowest {
+            if ordinal(&next.key, &entry.key)? != Ordering::Less { continue; }
+        }
+        lowest = some(next);
+    }
+    let Some(first) = lowest else { return ok(none()); };
+    let mut row = [None; 3];
+    for (slot, source) in row.iter_mut().zip(sources.iter_mut()) {
+        let slice = *source;
+        if let Some((entry, rest)) = slice.split_first() {
+            if ordinal(&first.key, &entry.key)? == Ordering::Equal {
+                *slot = some(entry);
+                *source = rest;
+            }
+        }
+    }
+    ok(some(row))
+}
+
+impl BlockMerge<'_> {
+    /// Inspect only the rows changed since the common block. Their
+    /// zero-based positions identify conflicts in resolve().
+    pub fn changes(&self) -> &[VariableProposal] { &self.changes }
+
+    /// Produce a separate block. Each decision selects both the spelling
+    /// and the value, or absence. Validate all choices and the final size
+    /// before exposing a result. No parent process variable is consulted.
+    pub fn resolve(&self, &[(usize, MergeChoice)] choices) -> result<Block, Error> {
+        let plan = self.changes.iter().enumerate().map(|(i, item)| (i, item.state));
+        let decisions = merge::plan(plan, choices)?;
+        let mut output = Block::new();
+        for row in &self.rows {
+            let [common, current, incoming] = row.entries;
+            let choice = row.change.map_or(MergeChoice::Current, |index| decisions[index]);
+            let Some(entry) = choice.select(common, current, incoming) else { continue; };
+            if output.entries.len() == MAX_ENTRIES || output.units + entry.units + 1 > MAX_BLOCK_UNITS {
+                return err(Error::Limit);
+            }
+            output.entries.push(entry.clone());
+            output.units += entry.units;
+        }
+        ok(output)
+    }
+}
+
+/// A private collection of selected variables. An empty block inherits
+/// nothing. Include SystemRoot and any other variables needed by the child.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Block {
+    entries: Vec<Entry>,
+    // Sum of NAME=value\0 lengths, excluding the final block terminator.
+    units: usize,
+}
+
+// Return a terminated name suitable for ordinal comparison.
+pub(super) fn key(&str name) -> result<Vec<u16>, Error> {
+    if name.is_empty() || name.contains('=') { return err(Error::Invalid); }
+    wide(name, MAX_UNITS)
+}
+
+// Apply identical limits to a stored value, a proposed one and a guard.
+fn value_units(&str value) -> result<usize, Error> {
+    if value.len() > MAX_UNITS * 3 { return err(Error::Limit); }
+    if value.contains('\0') { return err(Error::Invalid); }
+    let length = value.encode_utf16().count();
+    if length > MAX_UNITS { return err(Error::Limit); }
+    ok(length)
+}
+
+// Check duplicates before a read, including absent names. Count the equals
+// sign, the per-entry NULs and the final block terminator as well.
+fn selection(&[&str] names, bool registry) -> result<usize, Error> {
+    if names.len() > MAX_ENTRIES { return err(Error::Limit); }
+    let mut index = NameIndex::default();
+    let mut units = 1;
+    for (position, name) in names.iter().enumerate() {
+        let identifier = key(name)?;
+        if registry && identifier.len() > 16384 { return err(Error::Limit); }
+        units += identifier.len() + 1;
+        if units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+        if index.insert(identifier, position)?.is_some() { return err(Error::Invalid); }
+    }
+    ok(units)
+}
+
+/// A selected name, including names that were absent at capture time.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Sample {
+    pub name: text,
+    pub variable: option<Variable>,
+}
+
+/// A missing side denotes an addition or removal. An empty string is a value.
+/// Changing just the persistent expansion flag also produces a difference.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub name: text,
+    pub before: option<Variable>,
+    pub after: option<Variable>,
+}
+
+/// A bounded selection from one scope in caller order. Each read observes
+/// that variable independently. This type deliberately omits Debug.
+#[derive(Clone)]
+pub struct Snapshot {
+    scope: Scope,
+    samples: Vec<Sample>,
+    simulated: bool,
+}
+
+/// Choose how a present user PATH overlays the machine or supplied base PATH.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserPath { Replace, Append }
+
+/// The same requested names captured independently from both persistent
+/// environment keys. No process variables are implicitly inherited.
+#[derive(Clone)]
+pub struct Persistent {
+    machine: Snapshot,
+    user: Snapshot,
+}
+
+/// A change can occur in both layers even if their effective value is equal.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PersistentChanges {
+    pub machine: Vec<Difference>,
+    pub user: Vec<Difference>,
+}
+
+/// Raw changes use positions in the original selection. Effective changes
+/// also include dependent variables whose stored text did not change.
+/// No before or after values are retained here.
+pub struct Impact {
+    pub machine: Vec<usize>,
+    pub user: Vec<usize>,
+    pub effective: Vec<VariableChange>,
+}
+
+impl Snapshot {
+    /// Read only the requested names. Reject duplicates using the same
+    /// Windows comparison as Block. Start a persistent watch before capture
+    /// to avoid losing notifications between capture and registration.
+    pub fn capture(Scope scope, &[&str] names) -> result<Self, Error> {
+        Self::collect(scope, names, false, read)
+    }
+
+    /// Inspect supplied readings without consulting Windows for values.
+    /// A simulated snapshot cannot switch to local data during refresh.
+    pub fn simulate(Scope scope, &[&str] names,
+        impl FnMut(Scope, &str) -> result<option<Variable>, Error> read) -> result<Self, Error> {
+        Self::collect(scope, names, true, read)
+    }
+
+    // Validate the full selection before calling a source, then apply the
+    // same UTF-16 and block budgets to supplied and captured values.
+    fn collect(Scope scope, &[&str] names, bool simulated,
+        mut impl FnMut(Scope, &str) -> result<option<Variable>, Error> read) -> result<Self, Error> {
+        let mut units = selection(names, scope != Scope::Process)?;
+        let mut samples = Vec::with_capacity(names.len());
+        for name in names {
+            let variable = read(scope, name)?;
+            if let Some(value) = &variable {
+                if scope == Scope::Process && value.expandable { return err(Error::Invalid); }
+                units += value_units(&value.value)?;
+                if units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+            }
+            samples.push(Sample { name: (*name).to_owned(), variable });
+        }
+        ok(Self { scope, samples, simulated })
+    }
+
+    /// Identify readings made from a caller's proposal.
+    pub fn simulated(&self) -> bool { self.simulated }
+
+    /// Return the source used for this capture and subsequent refreshes.
+    pub fn scope(&self) -> Scope { self.scope }
+
+    /// Borrow the unexpanded readings, including missing values.
+    pub fn samples(&self) -> &[Sample] { &self.samples }
+
+    /// Compare the same ordered selection and scope. Absence, empty text
+    /// and the expandable flag remain distinct. No values are copied.
+    pub fn changed_positions(&self, &Self before) -> result<Vec<usize>, Error> {
+        if self.scope != before.scope || self.samples.len() != before.samples.len() {
+            return err(Error::Invalid);
+        }
+        let mut changed = Vec::new();
+        for (index, (new, old)) in self.samples.iter().zip(&before.samples).enumerate() {
+            if new.name != old.name { return err(Error::Invalid); }
+            if new.variable != old.variable { changed.push(index); }
+        }
+        ok(changed)
+    }
+
+    /// Re-read the selection after a notification. A failure preserves the
+    /// entire previous capture. An unrelated change yields an empty list.
+    pub fn refresh(&mut self) -> result<Vec<Difference>, Error> {
+        let next = self.reread()?;
+        ok(self.install(next))
+    }
+
+    // Stage readings separately so a second scope can fail without changing
+    // any of the previous values or having to copy them for rollback.
+    fn reread(&self) -> result<Self, Error> {
+        if self.simulated { return err(Error::Invalid); }
+        let names: Vec<_> = self.samples.iter().map(|sample| sample.name.as_str()).collect();
+        Self::capture(self.scope, &names)
+    }
+
+    // The staged capture is always made from the same selection and order.
+    fn install(&mut self, Self next) -> Vec<Difference> {
+        let previous = std::mem::replace(self, next);
+        let mut changes = Vec::new();
+        for (old, new) in previous.samples.into_iter().zip(&self.samples) {
+            if old.variable != new.variable {
+                changes.push(Difference {
+                    name: old.name,
+                    before: old.variable,
+                    after: new.variable.clone(),
+                });
+            }
+        }
+        changes
+    }
+}
+
+impl Persistent {
+    /// Capture both layers without expanding or merging the raw values.
+    pub fn capture(&[&str] names) -> result<Self, Error> {
+        let machine = Snapshot::capture(Scope::Machine, names)?;
+        let user = Snapshot::capture(Scope::User, names)?;
+        ok(Self { machine, user })
+    }
+
+    /// Prepare a complete proposal in machine then user order. Missing
+    /// inputs are explicit. No registry or process values fill them in.
+    pub fn simulate(&[&str] names, mut impl FnMut(Scope, &str) -> result<option<Variable>, Error> read)
+        -> result<Self, Error> {
+        let machine = Snapshot::simulate(Scope::Machine, names, &mut read)?;
+        let user = Snapshot::simulate(Scope::User, names, read)?;
+        ok(Self { machine, user })
+    }
+
+    /// Compare two captures or proposals over the same private base. A
+    /// user override can conceal a machine change or alter a dependent value.
+    pub fn impact(&self, &Self before, &Block base, Composition options) -> result<Impact, Error> {
+        let machine = self.machine.changed_positions(&before.machine)?;
+        let user = self.user.changed_positions(&before.user)?;
+        let old = before.compose_with(base, options)?;
+        let effective = self.compose_with(base, options)?.changes_since(&old)?;
+        ok(Impact { machine, user, effective })
+    }
+
+    /// Borrow the machine readings in selection order.
+    pub fn machine(&self) -> &Snapshot { &self.machine }
+
+    /// Borrow the user readings in selection order.
+    pub fn user(&self) -> &Snapshot { &self.user }
+
+    /// Re-read both persistent layers. If either read fails, retain both
+    /// previous snapshots. Windows can change individual values between calls.
+    pub fn refresh(&mut self) -> result<PersistentChanges, Error> {
+        let next = self.reread()?;
+        ok(self.install(next))
+    }
+
+    // A combined configuration refresh must resolve preferences against the
+    // candidate block before publishing either persistent layer.
+    pub(super) fn reread(&self) -> result<Self, Error> {
+        ok(Self { machine: self.machine.reread()?, user: self.user.reread()? })
+    }
+
+    // Only install a complete reread of this selection.
+    pub(super) fn install(&mut self, Self next) -> PersistentChanges {
+        PersistentChanges {
+            machine: self.machine.install(next.machine),
+            user: self.user.install(next.user),
+        }
+    }
+
+    /// Overlay the machine layer and then the user layer on a copy of base.
+    /// Missing variables leave earlier values in place. Append preserves the
+    /// prior PATH for an empty user path and respects an explicit %PATH%
+    /// reference in an expandable user value without adding the prefix twice.
+    pub fn compose(&self, &Block base, UserPath user_path, Missing missing) -> result<Block, Error> {
+        self.compose_with(base, Composition { user_path, missing, expansion: Expansion::Once })
+    }
+
+    /// Resolve each layer independently. A machine template never sees a
+    /// user value. An explicit self-reference reads the preceding layer.
+    pub fn compose_with(&self, &Block base, Composition options) -> result<Block, Error> {
+        let machine = Layer::from_snapshot(&self.machine)?.compose(base,
+            Composition { user_path: UserPath::Replace, ..options })?;
+        Layer::from_snapshot(&self.user)?.compose(&machine, options)
+    }
+}
+
+impl Block {
+    /// Start with no inherited variables.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Decode a caller-provided, double-NUL-terminated Unicode environment.
+    /// Require one ordinary NAME=value entry per name. Reject drive pseudo-
+    /// variables, duplicate names, interior empty records and invalid UTF-16.
+    /// The returned block uses the same ordinal ordering as to_utf16.
+    pub fn from_utf16(&[u16] input) -> result<Self, Error> {
+        if input.len() > MAX_BLOCK_UNITS { return err(Error::Limit); }
+        let body = input.strip_suffix(&[0, 0]).ok_or(Error::Invalid)?;
+        let mut block = Self::new();
+        if body.is_empty() { return ok(block); }
+        for (index, units) in body.split(|word| *word == 0).enumerate() {
+            if index >= MAX_ENTRIES || units.len() > 2 * MAX_UNITS + 1 {
+                return err(Error::Limit);
+            }
+            let entry = String::from_utf16(units).map_err(|_| Error::Invalid)?;
+            let (name, value) = entry.split_once('=').ok_or(Error::Invalid)?;
+            block.set(name, value)?;
+            if block.entries.len() != index + 1 { return err(Error::Invalid); }
+        }
+        ok(block)
+    }
+
+    /// Count configured variables, including those with empty values.
+    pub fn len(&self) -> usize { self.entries.len() }
+
+    /// Report whether this block would supply no variables.
+    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
+
+    /// Compare two isolated environments in Windows ordinal order. Adding
+    /// or removing a value, even an empty one, counts as a value change.
+    pub fn changes_since(&self, &Block before) -> result<Vec<VariableChange>, Error> {
+        let mut changes = Vec::new();
+        let mut sources = [before.entries.as_slice(), self.entries.as_slice(), &[]];
+        while let Some([a, b, _]) = next_entries(&mut sources)? {
+            if a == b { continue; }
+            changes.push(VariableChange {
+                before_name: a.map(Entry::name).transpose()?,
+                after_name: b.map(Entry::name).transpose()?,
+                value_changed: a.map(|e| &e.value) != b.map(|e| &e.value),
+            });
+        }
+        ok(changes)
+    }
+
+    /// Compare two independently edited blocks against a common starting
+    /// block. Use a complete block for each side. A missing variable on one
+    /// branch represents a deletion if it was present in the common block.
+    pub fn merge<'a>(&'a self, &'a Block common, &'a Block incoming) -> result<BlockMerge<'a>, Error> {
+        let mut sources = [common.entries.as_slice(), self.entries.as_slice(), incoming.entries.as_slice()];
+        let mut rows = Vec::new();
+        let mut changes = Vec::new();
+        while let Some(entries) = next_entries(&mut sources)? {
+            let [a, b, c] = entries;
+            let change = if let Some(state) = MergeState::compare(&a, &b, &c) {
+                let index = changes.len();
+                changes.push(VariableProposal {
+                    common_name: a.map(Entry::name).transpose()?,
+                    current_name: b.map(Entry::name).transpose()?,
+                    incoming_name: c.map(Entry::name).transpose()?,
+                    state,
+                    value_changed: a.map(|e| &e.value) != b.map(|e| &e.value)
+                        || a.map(|e| &e.value) != c.map(|e| &e.value),
+                });
+                some(index)
+            } else { none() };
+            rows.push(Row { entries, change });
+        }
+        ok(BlockMerge { rows, changes })
+    }
+
+    /// Copy only selected names from this block. Reject duplicates before
+    /// selection, including repeated absent names. No process lookup occurs.
+    pub fn select(&self, &[&str] names) -> result<Self, Error> {
+        selection(names, false)?;
+        let mut selected = Self::new();
+        for &name in names {
+            if let Some(value) = self.get(name)? { selected.set(name, value)?; }
+        }
+        ok(selected)
+    }
+
+    /// Copy only these process values. Skip missing names and preserve empty
+    /// values. Reject duplicate names before the first read. Each read
+    /// observes the process at the time of that call.
+    pub fn from_process(&[&str] names) -> result<Self, Error> {
+        selection(names, false)?;
+        let mut block = Self::new();
+        for name in names { block.import(Scope::Process, name)?; }
+        ok(block)
+    }
+
+    /// Copy a single variable. Expand REG_EXPAND_SZ once against the existing
+    /// block, including any previous value of the imported name. A missing
+    /// variable returns false and leaves the block unchanged.
+    pub fn import(&mut self, Scope scope, &str name) -> result<bool, Error> {
+        let Some(variable) = read(scope, name)? else { return ok(false); };
+        let value = if variable.expandable { self.expand(&variable.value)? }
+            else { variable.value };
+        self.set(name, &value)?;
+        ok(true)
+    }
+
+    /// Overlay only present values, without reading the source again. Apply
+    /// all literals first. Expand every REG_EXPAND_SZ exactly once against
+    /// that same base, so the order of the selected names cannot change the
+    /// substitutions. Commit only after all values fit in the child block.
+    pub fn import_snapshot(&mut self, &Snapshot snapshot) -> result<(), Error> {
+        *self = Layer::from_snapshot(snapshot)?.compose(self, Composition::default())?;
+        ok(())
+    }
+
+    // Complete a private staging block with the unshadowed base values.
+    // Charge only final entries, regardless of the order of replacements.
+    pub(super) fn inherit(&mut self, &Self base) -> result<(), Error> {
+        for entry in &base.entries {
+            let (index, found) = self.locate(&entry.key)?;
+            if found { continue; }
+            if self.entries.len() == MAX_ENTRIES || self.units + entry.units + 1 > MAX_BLOCK_UNITS {
+                return err(Error::Limit);
+            }
+            self.entries.insert(index, entry.clone());
+            self.units += entry.units;
+        }
+        ok(())
+    }
+
+    // Append separately parsed lists to avoid joining quoted semicolons or
+    // adding a current-directory component when an entire layer is empty.
+    pub(super) fn append_path(&mut self, &Self base, &str name, &str value) -> result<(), Error> {
+        let (index, found) = base.locate(&key(name)?)?;
+        if !found { return self.set(name, value); }
+        let previous = &base.entries[index];
+        if previous.value.is_empty() { return self.set(name, value); }
+        if value.is_empty() { return self.set(&previous.name()?, &previous.value); }
+        let mut paths: Vec<_> = std::env::split_paths(&previous.value).collect();
+        paths.extend(std::env::split_paths(value));
+        self.set_paths(name, &paths)
+    }
+
+    // Locate a name among sorted literal entries.
+    fn locate(&self, &[u16] name) -> result<(usize, bool), Error> {
+        locate(&self.entries, name, |entry| &entry.key)
+    }
+
+    // Reuse the already encoded template name and avoid fetching the value.
+    pub(super) fn contains_key(&self, &[u16] name) -> result<bool, Error> {
+        ok(self.locate(name)?.1)
+    }
+
+    /// Read from the block alone, ignoring differences in name casing.
+    pub fn get(&self, &str name) -> result<option<&str>, Error> {
+        let (index, found) = self.locate(&key(name)?)?;
+        if found { ok(some(self.entries[index].value.as_str())) } else { ok(none()) }
+    }
+
+    /// Insert or replace one literal value. On failure the block is unchanged.
+    pub fn set(&mut self, &str name, &str value) -> result<(), Error> {
+        let key = key(name)?;
+        let length = value_units(value)?;
+        let (index, found) = self.locate(&key)?;
+        if !found && self.entries.len() == MAX_ENTRIES { return err(Error::Limit); }
+        // The stored key terminator takes the place of the equals sign.
+        let units = key.len() + length + 1;
+        let previous = if found { self.entries[index].units } else { 0 };
+        let total = self.units - previous + units;
+        if total + 1 > MAX_BLOCK_UNITS { return err(Error::Limit); }
+        let entry = Entry { key, value: value.to_owned(), units };
+        if found {
+            self.entries[index] = entry;
+        } else {
+            self.entries.insert(index, entry);
+        }
+        self.units = total;
+        ok(())
+    }
+
+    /// Remove a variable and report whether it existed.
+    pub fn remove(&mut self, &str name) -> result<bool, Error> {
+        let (index, found) = self.locate(&key(name)?)?;
+        if found { self.units -= self.entries.remove(index).units; }
+        ok(found)
+    }
+
+    /// Split a path list in this block without reading the parent environment.
+    pub fn paths(&self, &str name) -> result<option<Vec<PathBuf>>, Error> {
+        ok(self.get(name)?.map(|value| std::env::split_paths(value).collect()))
+    }
+
+    /// Quote paths containing semicolons using Windows rules. An empty list
+    /// removes the variable. A single empty path remains an explicit component.
+    pub fn set_paths(&mut self, &str name, &[PathBuf] paths) -> result<(), Error> {
+        if paths.is_empty() {
+            self.remove(name)?;
+            return ok(());
+        }
+        if paths.len() > MAX_UNITS + 1 { return err(Error::Limit); }
+        let mut units = paths.len() - 1;
+        for path in paths {
+            units += path.as_os_str().encode_wide().take(MAX_UNITS + 1).count();
+            if units > MAX_UNITS { return err(Error::Limit); }
+        }
+        let joined = std::env::join_paths(paths).map_err(|_| Error::Invalid)?;
+        let value = joined.into_string().map_err(|_| Error::Invalid)?;
+        self.set(name, &value)
+    }
+
+    /// Substitute %NAME% pairs once using only this block. Preserve unknown,
+    /// empty and unmatched references. Never expand a replacement recursively.
+    pub fn expand(&self, &str template) -> result<text, Error> {
+        Template::parse(template)?.expand(self, Missing::Preserve)
+    }
+
+    /// Replace a command's inherited and explicitly configured environment.
+    /// This only configures the builder and never starts the process.
+    pub fn apply(&self, &mut Command command) {
+        command.env_clear();
+        for entry in &self.entries {
+            let name = OsString::from_wide(&entry.key[..entry.key.len() - 1]);
+            command.env(name, &entry.value);
+        }
+    }
+
+    /// Encode a sorted, double-NUL-terminated block for CREATE_UNICODE_ENVIRONMENT.
+    pub fn to_utf16(&self) -> Vec<u16> {
+        let mut output = Vec::with_capacity((self.units + 1).max(2));
+        for entry in &self.entries {
+            output.extend_from_slice(&entry.key[..entry.key.len() - 1]);
+            output.push(b'=' as u16);
+            output.extend(entry.value.encode_utf16());
+            output.push(0);
+        }
+        if self.entries.is_empty() { output.push(0); }
+        output.push(0);
+        output
+    }
+}

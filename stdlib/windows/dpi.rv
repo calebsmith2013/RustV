@@ -1,0 +1,161 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! DPI-aware layout, system metrics and restoration of saved window positions.
+//! The caller's thread and process awareness settings are left unchanged.
+
+use super::{Error, clear_error, last_error};
+use super::desktop::{Monitor, Rect, fit_axis};
+use super::optional::{Library, Module};
+use std::ffi::c_void;
+
+/// One positive DPI representable in WM_DPICHANGED.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Dpi(u16);
+
+/// The current thread's awareness as Windows reports it. Both versions of
+/// per-monitor awareness are represented by PerMonitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Awareness { Unaware, System, PerMonitor }
+
+/// Pixel dimensions of a layout element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Only metrics for which a successful reading is a positive dimension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Metric {
+    VerticalScrollWidth = 2,
+    HorizontalScrollHeight = 3,
+    CaptionHeight = 4,
+    IconWidth = 11,
+    IconHeight = 12,
+    MenuHeight = 15,
+    FrameWidth = 32,
+    FrameHeight = 33,
+    MinimumWindowWidth = 34,
+    MinimumWindowHeight = 35,
+    EdgeWidth = 45,
+    EdgeHeight = 46,
+    SmallIconWidth = 49,
+    SmallIconHeight = 50,
+    SmallCaptionHeight = 51,
+}
+
+type Context = unsafe extern "system" fn() -> *mut c_void;
+type GetAwareness = unsafe extern "system" fn(*mut c_void) -> i32;
+type GetDpi = unsafe extern "system" fn() -> u32;
+type GetMetric = unsafe extern "system" fn(i32, u32) -> i32;
+
+/// Read the current thread's awareness on Windows 10 version 1607 and later.
+/// Reacquire after entering a window with a different awareness context.
+pub fn awareness() -> result<Awareness, Error> {
+    let module = Module::open(Library::User)?;
+    let context = module.address(b"GetThreadDpiAwarenessContext\0")?;
+    let read = module.address(b"GetAwarenessFromDpiAwarenessContext\0")?;
+    // SAFETY: these are the two User32 signatures for DPI_AWARENESS_CONTEXT.
+    // The opaque handle is borrowed from, and passed directly back to, User32.
+    let value = unsafe {
+        let context = std::mem::transmute::<*const c_void, Context>(context);
+        let read = std::mem::transmute::<*const c_void, GetAwareness>(read);
+        read(context())
+    };
+    match value {
+        0 => ok(Awareness::Unaware),
+        1 => ok(Awareness::System),
+        2 => ok(Awareness::PerMonitor),
+        -1 => err(Error::Unavailable),
+        _ => err(Error::Malformed),
+    }
+}
+
+impl Dpi {
+    /// Windows logical pixels are defined at 96 DPI.
+    pub const LOGICAL: Self = Self(96);
+
+    /// Accept a DPI from a windowing toolkit or a persisted layout.
+    pub fn new(u32 value) -> result<Self, Error> {
+        if value == 0 { return err(Error::Invalid); }
+        ok(Self(u16::try_from(value).map_err(|_| Error::Limit)?))
+    }
+
+    /// Return the value accepted by Windows layout functions.
+    pub fn get(self) -> u32 { u32::from(self.0) }
+
+    /// Read the system DPI as seen by the calling thread. This can be 96 in
+    /// an unaware context, even when the monitor has a higher scale factor.
+    pub fn system() -> result<Self, Error> {
+        let module = Module::open(Library::User)?;
+        let read = module.address(b"GetDpiForSystem\0")?;
+        // SAFETY: GetDpiForSystem has no arguments and returns a UINT.
+        let value = unsafe { std::mem::transmute::<*const c_void, GetDpi>(read)() };
+        Self::new(value).map_err(|_| Error::Malformed)
+    }
+
+    /// Extract the two identical axis values from WM_DPICHANGED's wParam.
+    /// The caller retains the suggested window rectangle in lParam.
+    pub fn from_message(usize wparam) -> result<Self, Error> {
+        let x = wparam as u16;
+        let y = (wparam >> 16) as u16;
+        if x == 0 || x != y { return err(Error::Invalid); }
+        ok(Self(x))
+    }
+
+    // Round nearest, with exact halves away from zero. Every input is an
+    // i32 coordinate or the difference of two such coordinates. Its product
+    // with a 16-bit DPI and the rounding adjustment both fit in i64.
+    fn rescale(self, i64 distance, Dpi from) -> i64 {
+        let denominator = i64::from(from.0);
+        let product = distance * i64::from(self.0);
+        (product + product.signum() * (denominator / 2)) / denominator
+    }
+
+    /// Convert a signed distance from another scale without intermediate
+    /// rounding at 96 DPI. Overflow of the result is an error.
+    pub fn convert(self, i32 distance, Dpi from) -> result<i32, Error> {
+        i32::try_from(self.rescale(i64::from(distance), from)).map_err(|_| Error::Limit)
+    }
+
+    /// Convert a logical distance at 96 DPI to this display's pixels.
+    pub fn pixels(self, i32 logical) -> result<i32, Error> { self.convert(logical, Self::LOGICAL) }
+
+    /// Express a distance measured at this DPI in whole logical pixels.
+    pub fn logical(self, i32 pixels) -> result<i32, Error> { Self::LOGICAL.convert(pixels, self) }
+
+    /// Read a system dimension at this DPI, allowing Windows to apply the
+    /// user's configured metrics. Missing optional exports yield Unavailable.
+    pub fn metric(self, Metric metric) -> result<u32, Error> {
+        let module = Module::open(Library::User)?;
+        let read = module.address(b"GetSystemMetricsForDpi\0")?;
+        clear_error();
+        // SAFETY: the SDK export takes an integer selector and a UINT DPI.
+        let value = unsafe { std::mem::transmute::<*const c_void, GetMetric>(read)(
+            metric as i32, self.get()) };
+        if value == 0 {
+            return err(match last_error() {
+                Error::Win32(0) => Error::Unavailable,
+                other => other,
+            });
+        }
+        u32::try_from(value).map_err(|_| Error::Malformed)
+    }
+
+    /// Scale a saved window's size and its offsets from the original work
+    /// area, then fit it on the destination. Screen origins are never scaled.
+    /// A small positive size rounds up to at least one destination pixel.
+    pub fn restore(self, Rect window, Rect original_work, Dpi from, &Monitor destination)
+        -> result<Rect, Error> {
+        let work = destination.work;
+        if !window.valid() || !original_work.valid() || !work.valid() { return err(Error::Invalid); }
+        let x = self.rescale(i64::from(window.left) - i64::from(original_work.left), from);
+        let y = self.rescale(i64::from(window.top) - i64::from(original_work.top), from);
+        let width = self.rescale(i64::from(window.right) - i64::from(window.left), from).max(1);
+        let height = self.rescale(i64::from(window.bottom) - i64::from(window.top), from).max(1);
+        let (left, right) = fit_axis(work.left, work.right, i64::from(work.left) + x, width);
+        let (top, bottom) = fit_axis(work.top, work.bottom, i64::from(work.top) + y, height);
+        ok(Rect { left, top, right, bottom })
+    }
+}

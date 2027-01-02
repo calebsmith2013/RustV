@@ -1,0 +1,122 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Conditional changes to one isolated Windows environment. Check every
+//! guard and copy source against the same immutable starting block.
+
+use super::{Block, Error, MAX_BLOCK_UNITS, MAX_ENTRIES, VariableChange, key, selection, value_units};
+
+/// Exact compares the value literally. An explicitly empty value is present.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Condition<'a> { Any, Absent, Present, Exact(&'a str) }
+
+/// Copy always reads the original block. A pair of opposite copies swaps
+/// values. A copy and a removal implement a rename without intermediate loss.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Action<'a> { Set(&'a str), Copy(&'a str), Remove }
+
+/// One destination and the condition that must hold for the batch to apply.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Edit<'a> {
+    pub name: &'a str,
+    pub condition: Condition<'a>,
+    pub action: Action<'a>,
+}
+
+/// A value-free assessment of a single destination. A copy source can be
+/// missing at the same time that the destination's precondition fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub condition_met: bool,
+    pub missing_source: bool,
+    pub destination_present: bool,
+}
+
+/// The proposed block and its differences are available only as a whole.
+/// A rejected edit set still reports every failed condition in input order.
+pub struct EditReview {
+    outcomes: Vec<Outcome>,
+    proposed: option<(Block, Vec<VariableChange>)>,
+}
+
+impl EditReview {
+    /// One result per edit. Neither the original nor proposed values appear.
+    pub fn outcomes(&self) -> &[Outcome] { &self.outcomes }
+
+    /// None indicates rejection. An empty list indicates an accepted no-op.
+    pub fn changes(&self) -> option<&[VariableChange]> {
+        self.proposed.as_ref().map(|(_, changes)| changes.as_slice())
+    }
+
+    /// Borrow an accepted block for configuration or policy review.
+    pub fn proposed(&self) -> option<&Block> {
+        self.proposed.as_ref().map(|(block, _)| block)
+    }
+
+    /// Take the evaluated block without changing the original or the process.
+    pub fn into_block(self) -> option<Block> {
+        self.proposed.map(|(block, _)| block)
+    }
+}
+
+impl Block {
+    /// Prepare up to 1024 distinct destination names. Compare names with
+    /// Windows ordinal casing, retaining the destination's requested spelling.
+    /// Invalid inputs return an error independently of failed conditions.
+    pub fn review(&self, &[Edit<'_>] edits) -> result<EditReview, Error> {
+        if edits.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let names: Vec<_> = edits.iter().map(|edit| edit.name).collect();
+        let mut inputs = selection(&names, false)?;
+        let mut outputs = inputs;
+        let mut values = Vec::with_capacity(edits.len());
+        let mut outcomes = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let current = self.get(edit.name)?;
+            let condition_met = match edit.condition {
+                Condition::Any => true,
+                Condition::Absent => current.is_none(),
+                Condition::Present => current.is_some(),
+                Condition::Exact(expected) => {
+                    inputs += value_units(expected)?;
+                    current == some(expected)
+                }
+            };
+            let value = match edit.action {
+                Action::Remove => none(),
+                Action::Set(value) => {
+                    outputs += value_units(value)?;
+                    some(value)
+                }
+                Action::Copy(source) => {
+                    inputs += key(source)?.len();
+                    self.get(source)?
+                }
+            };
+            if inputs > 2 * MAX_BLOCK_UNITS || outputs > 2 * MAX_BLOCK_UNITS {
+                return err(Error::Limit);
+            }
+            let missing_source = matches!(edit.action, Action::Copy(_)) && value.is_none();
+            outcomes.push(Outcome { condition_met, missing_source, destination_present: current.is_some() });
+            values.push(value);
+        }
+        if outcomes.iter().any(|item| !item.condition_met || item.missing_source) {
+            return ok(EditReview { outcomes, proposed: none() });
+        }
+        // Remove every touched destination first. Capacity depends on the
+        // final block even when a later removal makes room for an insertion.
+        let mut next = self.clone();
+        for &name in &names { next.remove(name)?; }
+        for (name, value) in names.into_iter().zip(values) {
+            if let Some(value) = value { next.set(name, value)?; }
+        }
+        let changes = next.changes_since(self)?;
+        ok(EditReview { outcomes, proposed: some((next, changes)) })
+    }
+
+    /// Replace the private block after every check succeeds. Use review()
+    /// first if the individual reasons for a rejected batch are needed.
+    pub fn apply_edits(&mut self, &[Edit<'_>] edits) -> result<Vec<VariableChange>, Error> {
+        let (next, changes) = self.review(edits)?.proposed.ok_or(Error::Unavailable)?;
+        *self = next;
+        ok(changes)
+    }
+}

@@ -1,0 +1,147 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows memory headroom and system-wide low and high memory signals.
+//! These observations are advisory and cannot reserve memory for a caller.
+
+use super::{Error, last_error};
+use super::changes::Watch;
+use super::system::Memory;
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+/// Windows controls the thresholds. They do not cover every possible state.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition { Low = 0, High = 1 }
+
+/// Between means neither Windows memory notification was signaled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level { Low, Between, High }
+
+/// One GlobalMemoryStatusEx reading. Commit limits reflect the smaller
+/// applicable system or process limit. Virtual space is for this process
+/// and can be fragmented. All sizes are bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capacity {
+    pub physical: Memory,
+    pub commit_limit: u64,
+    pub available_commit: u64,
+    pub virtual_space: u64,
+    pub available_virtual: u64,
+}
+
+/// Both notification objects are independent of the capacity counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sample {
+    pub before: Level,
+    pub capacity: Capacity,
+    pub after: Level,
+}
+
+/// An owned Windows notification for one condition. The same condition
+/// stays signaled as long as it holds, including across repeated queries.
+pub struct Indicator {
+    condition: Condition,
+    pub(super) handle: OwnedHandle,
+}
+
+/// Reuse two notification objects across samples.
+pub struct Monitor {
+    low: Indicator,
+    high: Indicator,
+}
+
+// MEMORYSTATUSEX has seven 64-bit counters after its two DWORD fields.
+#[repr(C)]
+#[derive(Default)]
+struct MemoryStatus {
+    size: u32,
+    load: u32,
+    total: u64,
+    available: u64,
+    total_page_file: u64,
+    available_page_file: u64,
+    total_virtual: u64,
+    available_virtual: u64,
+    extended_virtual: u64,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Fill a size-tagged snapshot of memory use.
+    fn GlobalMemoryStatusEx(*mut MemoryStatus status) -> i32;
+    // Acquire a waitable, process-owned memory notification object.
+    fn CreateMemoryResourceNotification(i32 condition) -> *mut c_void;
+    // Query a condition without clearing its signaled state.
+    fn QueryMemoryResourceNotification(*mut c_void handle, *mut i32 state) -> i32;
+}
+
+/// Obtain physical, commit and virtual capacity together without inferring
+/// a low-memory threshold from the percentage in use.
+pub fn capacity() -> result<Capacity, Error> {
+    let mut status = MemoryStatus { size: size_of::<MemoryStatus>() as u32, ..Default::default() };
+    // SAFETY: the caller provides writable storage with its byte size initialized.
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 { return err(last_error()); }
+    if status.load > 100 || status.available > status.total { return err(Error::Malformed); }
+    let physical = Memory { total_bytes: status.total, available_bytes: status.available,
+        load_percent: status.load };
+    ok(Capacity { physical, commit_limit: status.total_page_file,
+        available_commit: status.available_page_file, virtual_space: status.total_virtual,
+        available_virtual: status.available_virtual })
+}
+
+impl Indicator {
+    /// Observe one of the two documented system resource conditions.
+    pub fn open(Condition condition) -> result<Self, Error> {
+        // SAFETY: the discriminant is a valid MEMORY_RESOURCE_NOTIFICATION_TYPE.
+        let handle = unsafe { CreateMemoryResourceNotification(condition as i32) };
+        if handle.is_null() { return err(last_error()); }
+        // SAFETY: a successful call transfers a handle released by CloseHandle.
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        ok(Self { condition, handle })
+    }
+
+    /// The condition selected when acquiring the handle.
+    pub fn condition(&self) -> Condition { self.condition }
+
+    /// Check the current level without waiting or consuming an event.
+    pub fn active(&self) -> result<bool, Error> {
+        let mut active = 0;
+        // SAFETY: the owned handle is live and the output is a writable BOOL.
+        if unsafe { QueryMemoryResourceNotification(self.handle.as_raw_handle(), &mut active) } == 0 {
+            return err(last_error());
+        }
+        ok(active != 0)
+    }
+
+    /// Transfer this same handle into a one-shot watch. The watch completes
+    /// immediately if the selected level already holds when waiting begins.
+    pub fn into_watch(self) -> Watch { Watch::memory(self) }
+}
+
+impl Monitor {
+    /// A failure opening the second condition also releases the first.
+    pub fn open() -> result<Self, Error> {
+        ok(Self { low: Indicator::open(Condition::Low)?, high: Indicator::open(Condition::High)? })
+    }
+
+    /// Sample both conditions. Contradictory readings from a transition
+    /// return Unavailable and can be retried by the caller.
+    pub fn level(&self) -> result<Level, Error> {
+        match (self.low.active()?, self.high.active()?) {
+            (true, false) => ok(Level::Low),
+            (false, true) => ok(Level::High),
+            (false, false) => ok(Level::Between),
+            (true, true) => err(Error::Unavailable),
+        }
+    }
+
+    /// Keep readings from both sides of the capacity call visible.
+    pub fn sample(&self) -> result<Sample, Error> {
+        let before = self.level()?;
+        let capacity = capacity()?;
+        let after = self.level()?;
+        ok(Sample { before, capacity, after })
+    }
+}

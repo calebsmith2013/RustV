@@ -1,0 +1,376 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Reload a bounded text document through a caller-owned, seekable Windows
+//! file. The bytes, encoding and file identity travel together. No path is
+//! opened, no content is written and a failed reload keeps the last reading.
+
+use super::{Error, domain_profiles, env_file, env_schema, files, icalendar, ini, tables};
+use super::encoding::{Document, Encoding, LIMIT};
+use super::environment::{Block, Composition, VariableChange};
+use super::files::{Attribute, Identity};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::time::SystemTime;
+
+/// A new handle may refer to a replacement after an editor saves by rename.
+/// RequireSame rejects a differing file identity before reading its contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replacement { RequireSame, Allow }
+
+/// A series of metadata observations on one handle. Ignore last access time
+/// since reading the document can itself change that timestamp.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Revision {
+    pub identity: Identity,
+    pub length: u64,
+    pub created: option<SystemTime>,
+    pub modified: option<SystemTime>,
+    pub changed: option<SystemTime>,
+}
+
+/// Comparisons are between two successful readings. A byte change can yield
+/// identical decoded text, for example after adding a byte-order mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub replaced: bool,
+    pub timestamps: bool,
+    pub bytes: bool,
+    pub content: bool,
+    pub encoding: bool,
+    pub bom: bool,
+}
+
+/// Preserve a cursor restoration failure even when the read failed as well.
+#[derive(Debug)]
+pub enum ReadError {
+    Windows(Error),
+    Io(io::Error),
+    Restore { read: option<io::Error>, restore: io::Error },
+    Replaced,
+    Changed,
+    PendingDeletion,
+    Ini(ini::ParseError),
+    Environment(env_file::Problem),
+    Variable(env_schema::Failure),
+    Table(tables::Problem),
+    Profile(domain_profiles::Problem),
+    DomainMismatch,
+    ReportMismatch,
+    MissingColumn(usize),
+    MissingMapping(usize),
+}
+
+impl std::fmt::Display for ReadError {
+    // The error never records the document or a file name.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        match self {
+            Self::Windows(error) => write!(out, "{error}"),
+            Self::Io(error) => write!(out, "document read failed ({error})"),
+            Self::Restore { restore, .. } => write!(out, "file cursor restoration failed ({restore})"),
+            Self::Replaced => out.write_str("document file identity changed"),
+            Self::Changed => out.write_str("document changed during the read"),
+            Self::PendingDeletion => out.write_str("document is pending deletion"),
+            Self::Ini(error) => write!(out, "{error}"),
+            Self::Environment(error) => write!(out, "{error}"),
+            Self::Variable(failure) => write!(out, "environment field {} ({:?})", failure.index, failure.issue),
+            Self::Table(error) => write!(out, "{error}"),
+            Self::Profile(error) => write!(out, "{error}"),
+            Self::DomainMismatch => out.write_str("no domain profile matches the selected identifiers"),
+            Self::ReportMismatch => out.write_str("availability report identity changed or revision went backward"),
+            Self::MissingColumn(index) => write!(out, "missing required scenario value at index {index}"),
+            Self::MissingMapping(index) => write!(out, "missing required INI mapping at index {index}"),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {
+    // Preserve the underlying status for application error handling.
+    fn source(&self) -> option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Windows(error) => some(error),
+            Self::Io(error) | Self::Restore { restore: error, .. } => some(error),
+            Self::Ini(error) => some(error),
+            Self::Environment(error) => some(error),
+            Self::Table(error) => some(error),
+            Self::Profile(error) => some(error),
+            _ => none(),
+        }
+    }
+}
+
+impl From<Error> for ReadError {
+    // Keep Windows and decoding failures distinct from file I/O failures.
+    fn from(Error value) -> Self { Self::Windows(value) }
+}
+
+// Keep only the field index and reason on a failed typed projection.
+pub(super) fn validate<'a>(&'a env_schema::Schema<'_> schema, &Block input)
+    -> result<env_schema::Values<'a>, ReadError> {
+    schema.evaluate(input)?.into_values().map_err(ReadError::Variable)
+}
+
+impl Revision {
+    /// Inspect a data file without reading contents or changing its position.
+    /// Metadata is advisory. Equal revisions alone cannot prove equal bytes.
+    pub fn read(&File file) -> result<Self, ReadError> {
+        let identity = files::identity(file)?;
+        let allocation = files::allocation(file)?;
+        if allocation.delete_pending { return err(ReadError::PendingDeletion); }
+        let size = allocation.sizes.ok_or(Error::Invalid)?;
+        let basic = files::basic(file)?;
+        if basic.has(Attribute::Directory) { return err(ReadError::Changed); }
+        ok(Self { identity, length: size.length_bytes, created: basic.created,
+            modified: basic.modified, changed: basic.changed })
+    }
+}
+
+/// Exact file contents and the result of decoding them with BOM detection.
+/// File identities can be reused. Keep the original file open if comparing
+/// a newly supplied handle against the identity of the original object.
+pub struct Snapshot {
+    revision: Revision,
+    fallback: Encoding,
+    bytes: Vec<u8>,
+    document: Document,
+}
+
+/// One successfully decoded, parsed and resolved settings document. The
+/// base block is supplied at each evaluation so removed assignments cannot
+/// inherit their own old expansions by accident.
+pub struct IniEnvironment<'a> {
+    snapshot: Snapshot,
+    schema: &'a ini::Schema<'a>,
+    options: Composition,
+    origins: Vec<ini::Origin>,
+    variables: Block,
+}
+
+/// Position changes include a key moving to another line, a newly empty
+/// value or a missing optional section. Variable changes refer to the final
+/// isolated block, including effects of a change in the supplied base.
+#[derive(Clone, PartialEq, Eq)]
+pub struct IniChanges {
+    pub document: Changes,
+    pub origins: Vec<usize>,
+    pub variables: Vec<VariableChange>,
+}
+
+// Keep parsing, required-key validation and evaluation in the same order
+// for a new file, a replacement and an unsaved editor preview.
+fn resolve(&Document document, &ini::Schema<'_> schema, &Block base, Composition options)
+    -> result<(Vec<ini::Origin>, Block), ReadError> {
+    let parsed = ini::Ini::parse(document).map_err(ReadError::Ini)?;
+    let bindings = schema.inspect(&parsed)?;
+    if let Some(&index) = bindings.missing().first() { return err(ReadError::MissingMapping(index)); }
+    let variables = bindings.layer()?.compose(base, options)?;
+    ok((bindings.origins().to_vec(), variables))
+}
+
+impl<'a> IniEnvironment<'a> {
+    /// Start from an existing reading. Arm a directory watch before the
+    /// original capture when using Windows file change notifications.
+    pub fn new(Snapshot snapshot, &'a ini::Schema<'a> schema, &Block base, Composition options)
+        -> result<Self, ReadError> {
+        let (origins, variables) = resolve(snapshot.document(), schema, base, options)?;
+        ok(Self { snapshot, schema, options, origins, variables })
+    }
+
+    /// Borrow the original bytes, revision and parsed text for editing.
+    pub fn snapshot(&self) -> &Snapshot { &self.snapshot }
+
+    /// The mapping declarations corresponding to origins().
+    pub fn schema(&self) -> &ini::Schema<'a> { self.schema }
+
+    /// The line or absence for every selected mapping.
+    pub fn origins(&self) -> &[ini::Origin] { &self.origins }
+
+    /// The last complete evaluated environment, including the supplied base.
+    pub fn variables(&self) -> &Block { &self.variables }
+
+    /// Try a proposed INI document against exactly the same rules. No
+    /// change is made to the loaded file or published environment.
+    pub fn preview(&self, &Document proposal, &Block base) -> result<Block, ReadError> {
+        let (_, variables) = resolve(proposal, self.schema, base, self.options)?;
+        ok(variables)
+    }
+
+    /// Prepare a full replacement for further review, for example by an
+    /// application's policy rules. The caller supplies a new handle after
+    /// an editor replaces a file by rename. No path is opened implicitly.
+    pub fn reread(&self, &mut File file, Replacement policy, &Block base)
+        -> result<(Self, IniChanges), ReadError> {
+        let snapshot = self.snapshot.reread(file, policy)?;
+        let next = Self::new(snapshot, self.schema, base, self.options)?;
+        let document = next.snapshot.changes_since(&self.snapshot);
+        let origins = self.origins.iter().zip(&next.origins).enumerate()
+            .filter_map(|(index, (old, current))| (old != current).then_some(index)).collect();
+        let variables = next.variables.changes_since(&self.variables)?;
+        ok((next, IniChanges { document, origins, variables }))
+    }
+
+    /// Publish the document and block together, only after every required
+    /// key, reference, size bound and revision check succeeds.
+    pub fn refresh(&mut self, &mut File file, Replacement policy, &Block base)
+        -> result<IniChanges, ReadError> {
+        let (next, changes) = self.reread(file, policy, base)?;
+        *self = next;
+        ok(changes)
+    }
+
+    /// Check the fully expanded settings before publishing the new INI.
+    /// Typed defaults apply only to the returned projection. The original
+    /// evaluation stays available for dependency diagnostics and editing.
+    pub fn refresh_typed<'b>(&mut self, &mut File file, Replacement policy, &Block base,
+        &'b env_schema::Schema<'_> schema) -> result<(IniChanges, env_schema::Values<'b>), ReadError> {
+        let (next, changes) = self.reread(file, policy, base)?;
+        let values = validate(schema, next.variables())?;
+        *self = next;
+        ok((changes, values))
+    }
+}
+
+// Read through one byte past the observed length. Restore the caller's
+// original cursor on both success and ordinary read or rewind failure.
+fn contents(&mut File file, usize length) -> result<Vec<u8>, ReadError> {
+    let position = file.stream_position().map_err(ReadError::Io)?;
+    let mut bytes = Vec::with_capacity(length + 1);
+    let read = file.rewind().and_then(|()| {
+        Read::take(&mut *file, (length + 1) as u64).read_to_end(&mut bytes)
+    });
+    if let Err(restore) = file.seek(SeekFrom::Start(position)) {
+        return err(ReadError::Restore { read: read.err(), restore });
+    }
+    if read.map_err(ReadError::Io)? != length { return err(ReadError::Changed); }
+    ok(bytes)
+}
+
+impl Snapshot {
+    /// Read the whole file from the beginning. Use a synchronous handle
+    /// with an unshared cursor. Stable metadata on both sides of a read
+    /// reduces races but cannot provide a lock against concurrent writers.
+    pub fn capture(&mut File file, Encoding fallback) -> result<Self, ReadError> {
+        Self::read(file, fallback, none())
+    }
+
+    // Fail before decoding if either the observed size or revision changed.
+    fn read(&mut File file, Encoding fallback, option<Identity> expected) -> result<Self, ReadError> {
+        let revision = Revision::read(file)?;
+        if expected.is_some_and(|id| id != revision.identity) { return err(ReadError::Replaced); }
+        if revision.length > LIMIT as u64 { return err(ReadError::Windows(Error::Limit)); }
+        let bytes = contents(file, revision.length as usize)?;
+        if Revision::read(file)? != revision { return err(ReadError::Changed); }
+        let document = Document::decode(&bytes, fallback)?;
+        ok(Self { revision, fallback, bytes, document })
+    }
+
+    /// Borrow the decoded contents and the actual encoding used.
+    pub fn document(&self) -> &Document { &self.document }
+
+    /// Borrow the original bytes, including any mark, without re-encoding.
+    pub fn bytes(&self) -> &[u8] { &self.bytes }
+
+    /// Borrow the file and timestamp observations for this read.
+    pub fn revision(&self) -> &Revision { &self.revision }
+
+    /// Parse a named-section configuration without opening another file.
+    pub fn ini(&self) -> result<ini::Ini<'_>, ini::ParseError> { ini::Ini::parse(&self.document) }
+
+    /// Parse this exact decoded reading as literal environment assignments.
+    pub fn environment(&self) -> result<env_file::File<'_>, env_file::Problem> {
+        env_file::File::parse(&self.document)
+    }
+
+    /// Decode a complete UTC free/busy exchange without opening another file.
+    pub fn free_busy(&self) -> result<icalendar::FreeBusy, Error> {
+        icalendar::FreeBusy::parse(&self.document.value)
+    }
+
+    /// Compare both bytes and decoded contents independently of timestamps.
+    pub fn changes_since(&self, &Self before) -> Changes {
+        let old = before.revision;
+        let new = self.revision;
+        Changes {
+            replaced: new.identity != old.identity,
+            timestamps: (new.created, new.modified, new.changed) != (old.created, old.modified, old.changed),
+            bytes: self.bytes != before.bytes,
+            content: self.document.value != before.document.value,
+            encoding: self.document.encoding != before.document.encoding,
+            bom: self.document.bom != before.document.bom,
+        }
+    }
+
+    /// Keep both versions available for review. Reuse the original fallback
+    /// for unmarked input even if the original document had a Unicode BOM.
+    pub fn reread(&self, &mut File file, Replacement policy) -> result<Self, ReadError> {
+        let expected = (policy == Replacement::RequireSame).then_some(self.revision.identity);
+        Self::read(file, self.fallback, expected)
+    }
+
+    /// Publish a new reading only after the entire file decodes successfully.
+    pub fn refresh(&mut self, &mut File file, Replacement policy) -> result<Changes, ReadError> {
+        self.refresh_with(file, policy, |_| ok(())).map(|(changes, ())| changes)
+    }
+
+    /// Publish a replacement only after a caller-selected parser or
+    /// configuration review succeeds. Its owned result and the new bytes
+    /// come from one reading. The original remains intact on failure.
+    pub fn refresh_with<T>(&mut self, &mut File file, Replacement policy,
+        impl FnOnce(&Snapshot) -> result<T, ReadError> prepare) -> result<(Changes, T), ReadError> {
+        let next = self.reread(file, policy)?;
+        let prepared = prepare(&next)?;
+        let changes = next.changes_since(self);
+        *self = next;
+        ok((changes, prepared))
+    }
+
+    /// Also require a complete INI parse before replacing the previous text.
+    pub fn refresh_ini(&mut self, &mut File file, Replacement policy) -> result<Changes, ReadError> {
+        self.refresh_with(file, policy, |next| {
+            next.ini().map_err(ReadError::Ini)?;
+            ok(())
+        }).map(|(changes, ())| changes)
+    }
+
+    /// Publish literal assignments only after the file has parsed in full.
+    pub fn refresh_environment(&mut self, &mut File file, Replacement policy)
+        -> result<(Changes, Block), ReadError> {
+        self.refresh_with(file, policy, |next| {
+            let parsed = next.environment().map_err(ReadError::Environment)?;
+            ok(parsed.into_block())
+        })
+    }
+
+    /// Accept a replacement .env document only if every declared field
+    /// validates. The returned projection excludes undeclared assignments.
+    pub fn refresh_variables<'a>(&mut self, &mut File file, Replacement policy,
+        &'a env_schema::Schema<'_> schema) -> result<(Changes, env_schema::Values<'a>), ReadError> {
+        self.refresh_with(file, policy, |next| {
+            let parsed = next.environment().map_err(ReadError::Environment)?;
+            validate(schema, parsed.block())
+        })
+    }
+
+    /// Retain the original text on a malformed row, header or cell.
+    pub fn refresh_table(&mut self, &mut File file, Replacement policy,
+        tables::Separator separator, tables::Mode mode) -> result<(Changes, tables::Table), ReadError> {
+        self.refresh_with(file, policy, |next| {
+            next.document().table(separator, mode).map_err(ReadError::Table)
+        })
+    }
+
+    /// Keep the previous report when the new one has an earlier timestamp,
+    /// a different UID or a malformed period. File identity is independent
+    /// of the report identity, even when replacement by rename is allowed.
+    pub fn refresh_free_busy(&mut self, &mut File file, Replacement policy)
+        -> result<(Changes, icalendar::FreeBusy), ReadError> {
+        let previous = self.free_busy()?.revision();
+        self.refresh_with(file, policy, |next| {
+            let report = next.free_busy()?;
+            let current = report.revision();
+            if current.id != previous.id || current.modified < previous.modified {
+                return err(ReadError::ReportMismatch);
+            }
+            ok(report)
+        })
+    }
+}

@@ -1,0 +1,207 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Local power information for applications scheduling expensive background work.
+
+use super::{Error, energy, last_error};
+use super::desktop::{Notification, PowerChange};
+use super::power_events::Event;
+use std::time::Duration;
+
+/// Windows can report battery status independently of AC availability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ac { Offline, Online, Unknown }
+
+/// Charge category reported by the power subsystem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level { Critical, Low, Normal, High }
+
+/// The unknown flag value has all bits set, including the no-battery bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Battery {
+    Unknown,
+    Absent,
+    Present { level: Level, charging: bool },
+}
+
+/// The charge percentage and lifetime estimates can be unavailable separately.
+/// On versions before Windows 10 the battery saver field is always false.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub ac: Ac,
+    pub battery: Battery,
+    pub battery_saver: bool,
+    pub percent: option<u8>,
+    pub remaining: option<Duration>,
+    pub full_lifetime: option<Duration>,
+}
+
+/// Compare actual readings independently of the broadcast that prompted
+/// the refresh. A notification can arrive without changing these fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field { Ac, Battery, Saver, Percent, Remaining, FullLifetime }
+
+/// Current power status together with selected active-plan settings.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    status: Status,
+    plan: energy::Plan,
+}
+
+/// A changed power source can change the applicable timeout even if both
+/// values in the plan are unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changes {
+    pub status: Vec<Field>,
+    pub plan: energy::Changes,
+    pub applicable: Vec<energy::Timer>,
+}
+
+impl Status {
+    /// Compare battery readings, including transitions to an unknown or
+    /// unavailable value. No power plan information is required.
+    pub fn changes_since(self, Self before) -> Vec<Field> {
+        let fields = [
+            (Field::Ac, self.ac != before.ac),
+            (Field::Battery, self.battery != before.battery),
+            (Field::Saver, self.battery_saver != before.battery_saver),
+            (Field::Percent, self.percent != before.percent),
+            (Field::Remaining, self.remaining != before.remaining),
+            (Field::FullLifetime, self.full_lifetime != before.full_lifetime),
+        ];
+        fields.into_iter().filter_map(|(field, changed)| changed.then_some(field)).collect()
+    }
+}
+
+impl Snapshot {
+    /// Pair an application-supplied plan with a corresponding power
+    /// reading. Keep absent batteries and unavailable estimates distinct.
+    pub fn simulate(Status status, energy::Plan plan) -> result<Self, Error> {
+        let has_estimate = status.remaining.is_some() || status.full_lifetime.is_some();
+        if !plan.simulated() || status.percent.is_some_and(|n| n > 100)
+            || (status.battery == Battery::Absent && (status.percent.is_some() || has_estimate))
+            || (status.ac == Ac::Online && has_estimate) {
+            return err(Error::Invalid);
+        }
+        for value in [status.remaining, status.full_lifetime].into_iter().flatten() {
+            if value.subsec_nanos() != 0 || value.as_secs() >= u64::from(u32::MAX) {
+                return err(Error::Invalid);
+            }
+        }
+        ok(Self { status, plan })
+    }
+
+    /// Capture the requested plan and status without modifying either.
+    pub fn capture(&[energy::Timer] timers) -> result<Self, Error> {
+        let plan = energy::Plan::capture(timers)?;
+        ok(Self { plan, status: status()? })
+    }
+
+    /// Return the observed AC and battery information.
+    pub fn status(&self) -> Status { self.status }
+
+    /// Return the active plan used in this reading.
+    pub fn plan(&self) -> &energy::Plan { &self.plan }
+
+    /// Return none for an unknown source. Unrequested timers are errors.
+    pub fn applicable(&self, energy::Timer timer) -> result<option<energy::Timeout>, Error> {
+        ok(self.plan.get(timer).ok_or(Error::Invalid)?.for_source(self.status.ac))
+    }
+
+    /// Compare matching timer selections by identity. Report changes to
+    /// the effective timeout separately from changes to either setting.
+    pub fn changes_since(&self, &Self before) -> result<Changes, Error> {
+        let plan = self.plan.changes_since(&before.plan)?;
+        let mut applicable = Vec::new();
+        for old in before.plan.settings() {
+            if old.for_source(before.status.ac) != self.applicable(old.timer)? {
+                applicable.push(old.timer);
+            }
+        }
+        ok(Changes { status: self.status.changes_since(before.status), plan, applicable })
+    }
+
+    /// Prepare all readings before replacing the previous ones.
+    pub fn refresh(&mut self) -> result<Changes, Error> {
+        let next = Self { plan: self.plan.reread()?, status: status()? };
+        let changes = next.changes_since(self)?;
+        *self = next;
+        ok(changes)
+    }
+
+    /// Re-read on a status or resume message. Never block a suspend
+    /// broadcast by querying the plan from this helper.
+    pub fn notified(&mut self, Notification notification) -> result<option<Changes>, Error> {
+        match notification {
+            Notification::Power(PowerChange::Status | PowerChange::InteractiveResume
+                | PowerChange::AutomaticResume) => self.refresh().map(Some),
+            _ => ok(none()),
+        }
+    }
+
+    /// Treat setting notifications as hints. Display-only messages do not
+    /// trigger a plan read. Values are always obtained from the system APIs.
+    pub fn setting_changed(&mut self, Event event) -> result<option<Changes>, Error> {
+        match event {
+            Event::SessionDisplay(_) | Event::ConsoleDisplay(_) => ok(none()),
+            _ => self.refresh().map(Some),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct PowerStatus {
+    line: u8,
+    flags: u8,
+    percent: u8,
+    saver: u8,
+    remaining: u32,
+    full: u32,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Fill one fixed-size SYSTEM_POWER_STATUS snapshot.
+    fn GetSystemPowerStatus(*mut PowerStatus status) -> i32;
+}
+
+// Windows uses an unsigned all-ones value for an unavailable time estimate.
+fn estimate(u32 seconds) -> option<Duration> {
+    if seconds == u32::MAX { none() } else { some(Duration::from_secs(u64::from(seconds))) }
+}
+
+/// Read AC status, battery flags, charge percentage and lifetime estimates together.
+pub fn status() -> result<Status, Error> {
+    let mut raw = PowerStatus::default();
+    // SAFETY: raw is the complete writable Windows structure.
+    if unsafe { GetSystemPowerStatus(&mut raw) } == 0 { return err(last_error()); }
+    let ac = match raw.line {
+        0 => Ac::Offline,
+        1 => Ac::Online,
+        255 => Ac::Unknown,
+        _ => return err(Error::Malformed),
+    };
+    let battery = match raw.flags {
+        255 => Battery::Unknown,
+        flags if flags & 128 != 0 => Battery::Absent,
+        flags => {
+            let level = if flags & 4 != 0 { Level::Critical }
+                else if flags & 2 != 0 { Level::Low }
+                else if flags & 1 != 0 { Level::High }
+                else { Level::Normal };
+            Battery::Present { level, charging: flags & 8 != 0 }
+        }
+    };
+    let percent = match raw.percent {
+        _ if battery == Battery::Absent => None,
+        0..=100 => some(raw.percent),
+        255 => none(),
+        _ => return err(Error::Malformed),
+    };
+    let (remaining, full_lifetime) = if battery == Battery::Absent || ac == Ac::Online {
+        (None, None)
+    } else {
+        (estimate(raw.remaining), estimate(raw.full))
+    };
+    ok(Status { ac, battery, battery_saver: raw.saver == 1, percent, remaining, full_lifetime })
+}

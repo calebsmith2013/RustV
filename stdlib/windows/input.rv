@@ -1,0 +1,108 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows interaction preferences and conversion of caller-supplied wheel
+//! messages. This module installs no hooks and receives no input itself.
+
+use super::Error;
+use super::desktop::{Parameter, parameter};
+use std::time::Duration;
+
+/// The configured distance for one full wheel increment. Units are lines
+/// for vertical scrolling and characters for horizontal scrolling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scroll { Disabled, Units(u32), Page }
+
+/// Scroll in the direction indicated by the Windows message's signed delta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Movement { Units(i64), Pages(i32) }
+
+/// Pixel dimensions follow the system metrics available to the calling UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preferences {
+    pub buttons_swapped: bool,
+    pub double_click_time: Duration,
+    pub double_click_width: u32,
+    pub double_click_height: u32,
+    pub hover_time: Duration,
+    pub hover_width: u32,
+    pub hover_height: u32,
+    pub vertical: Scroll,
+    pub horizontal: Scroll,
+}
+
+/// Keep an independent accumulator for each scroll axis and target control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wheel {
+    distance: Scroll,
+    remainder: i32,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    // Query the maximum interval between clicks, in milliseconds.
+    fn GetDoubleClickTime() -> u32;
+    // Read a scalar Windows metric. The meaning of zero depends on the index.
+    fn GetSystemMetrics(i32 index) -> i32;
+}
+
+// WHEEL_PAGESCROLL is a sentinel and must never be multiplied by a delta.
+fn scroll(u32 value) -> Scroll {
+    match value {
+        0 => Scroll::Disabled,
+        u32::MAX => Scroll::Page,
+        units => Scroll::Units(units),
+    }
+}
+
+/// Read pointer settings, including separate wheel preferences. Reacquire
+/// after WM_SETTINGCHANGE. Hover dimensions describe the entire rectangle.
+pub fn preferences() -> result<Preferences, Error> {
+    const SWAP_BUTTONS: i32 = 23;
+    const DOUBLE_CLICK_WIDTH: i32 = 36;
+    const DOUBLE_CLICK_HEIGHT: i32 = 37;
+    // SAFETY: all calls use fixed scalar selectors with no borrowed data.
+    let (swapped, millis, width, height) = unsafe {
+        (GetSystemMetrics(SWAP_BUTTONS), GetDoubleClickTime(),
+            GetSystemMetrics(DOUBLE_CLICK_WIDTH), GetSystemMetrics(DOUBLE_CLICK_HEIGHT))
+    };
+    if millis == 0 || width <= 0 || height <= 0 { return err(Error::Unavailable); }
+    ok(Preferences {
+        buttons_swapped: swapped != 0,
+        double_click_time: Duration::from_millis(u64::from(millis)),
+        double_click_width: width as u32,
+        double_click_height: height as u32,
+        hover_time: Duration::from_millis(u64::from(parameter(Parameter::HoverTime)?)),
+        hover_width: parameter(Parameter::HoverWidth)?,
+        hover_height: parameter(Parameter::HoverHeight)?,
+        vertical: scroll(parameter(Parameter::WheelLines)?),
+        horizontal: scroll(parameter(Parameter::WheelChars)?),
+    })
+}
+
+impl Wheel {
+    /// Begin with no accumulated partial motion.
+    pub fn new(Scroll distance) -> Self { Self { distance, remainder: 0 } }
+
+    /// Discard partial motion on a change of target or direction convention.
+    pub fn reset(&mut self) { self.remainder = 0; }
+
+    /// Consume a signed wheel delta. Preserve sub-notch movement, including
+    /// direction reversals, and return none until a full increment is available.
+    pub fn feed(&mut self, i16 delta) -> option<Movement> {
+        const WHEEL_DELTA: i32 = 120;
+        let total = self.remainder + i32::from(delta);
+        let steps = total / WHEEL_DELTA;
+        self.remainder = total % WHEEL_DELTA;
+        if steps == 0 { return none(); }
+        match self.distance {
+            Scroll::Disabled | Scroll::Units(0) => none(),
+            Scroll::Page => some(Movement::Pages(steps)),
+            Scroll::Units(units) => some(Movement::Units(i64::from(steps) * i64::from(units))),
+        }
+    }
+
+    /// Extract only the signed high word of WM_MOUSEWHEEL or WM_MOUSEHWHEEL.
+    pub fn message(&mut self, usize wparam) -> option<Movement> {
+        self.feed((wparam >> 16) as i16)
+    }
+}

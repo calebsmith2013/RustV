@@ -1,0 +1,129 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Bounded language priorities shared by the Windows UI and directory
+//! libraries. Matching is local and never changes a thread's UI language.
+
+use super::Error;
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+
+/// One lower-case basic language range or "*". Quality is expressed in
+/// thousandths, with 1000 as the default and 0 excluding a match.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LanguageRange {
+    pub range: text,
+    pub quality: u16,
+}
+
+/// An ordered list such as "fr, en-GB;q=0.8, en;q=0.7" from preferredLanguage.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LanguagePriority {
+    ranges: Vec<LanguageRange>,
+}
+
+// Validate an RFC 4647 basic range without the standalone wildcard. This is
+// structural validation and does not require the language to be installed.
+fn basic(&str tag) -> bool {
+    tag.len() <= 84 && tag.split('-').enumerate().all(|(index, part)| {
+        !part.is_empty() && part.len() <= 8 && part.bytes().all(|b| {
+            b.is_ascii_alphabetic() || (index > 0 && b.is_ascii_digit())
+        })
+    })
+}
+
+// Parse quality as an exact fixed-point number, avoiding float rounding or
+// acceptance of signs, exponents and more than three fractional digits.
+fn quality(&str parameter) -> result<u16, Error> {
+    let (name, value) = parameter.split_once('=').ok_or(Error::Invalid)?;
+    if !name.eq_ignore_ascii_case("q") { return err(Error::Invalid); }
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if !matches!(whole, "0" | "1") || fraction.len() > 3 { return err(Error::Invalid); }
+    let mut units = if whole == "1" { 1000 } else { 0 };
+    let mut place = 100;
+    for digit in fraction.bytes() {
+        if !digit.is_ascii_digit() { return err(Error::Invalid); }
+        units += u16::from(digit - b'0') * place;
+        place /= 10;
+    }
+    if units > 1000 { return err(Error::Invalid); }
+    ok(units)
+}
+
+impl LanguageRange {
+    // Locale-independent comparison on normalized ASCII tags. Prefixes
+    // must end on a subtag boundary, so "en" cannot match "eng".
+    fn accepts(&self, &str tag) -> bool {
+        self.range == "*" || tag.strip_prefix(self.range.as_str())
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('-'))
+    }
+}
+
+impl LanguagePriority {
+    /// Parse a bare priority list with up to 64 distinct ranges. A header
+    /// label, an empty item or a repeated range makes the list invalid.
+    pub fn parse(&str input) -> result<Self, Error> {
+        if input.len() > 4096 { return err(Error::Limit); }
+        let mut ranges = Vec::new();
+        let mut seen = BTreeSet::new();
+        for item in input.split(',') {
+            if ranges.len() >= 64 { return err(Error::Limit); }
+            let item = item.trim_matches([' ', '\t']);
+            let (tag, weight) = match item.split_once(';') {
+                Some((tag, params)) => (tag.trim_end_matches([' ', '\t']),
+                    quality(params.trim_start_matches([' ', '\t']))?),
+                None => (item, 1000),
+            };
+            if tag != "*" && !basic(tag) { return err(Error::Invalid); }
+            let range = tag.to_ascii_lowercase();
+            if !seen.insert(range.clone()) { return err(Error::Invalid); }
+            ranges.push(LanguageRange { range, quality: weight });
+        }
+        ok(Self { ranges })
+    }
+
+    /// Borrow the normalized ranges in their original priority-list order.
+    pub fn ranges(&self) -> &[LanguageRange] { &self.ranges }
+
+    /// Rank indices in the application's catalog. The most specific range
+    /// supplies the weight, including exclusions. Prefer higher weights,
+    /// earlier ranges, exact tags, then catalog order. Unmatched and excluded
+    /// languages never appear, including when another range is a wildcard.
+    pub fn ranked(&self, &[&str] supported) -> result<Vec<usize>, Error> {
+        self.ranked_with(supported, &[])
+    }
+
+    /// Apply a secondary ordering only among equally preferred choices.
+    /// This can be the ordered indices from Windows language preferences.
+    /// Unlisted indices come last in a tie, in their original catalog order.
+    /// The secondary order can never reinstate an excluded language.
+    pub fn ranked_with(&self, &[&str] supported, &[usize] secondary) -> result<Vec<usize>, Error> {
+        if supported.len() > 1024 { return err(Error::Limit); }
+        if secondary.len() > supported.len() { return err(Error::Invalid); }
+        let mut positions = vec![usize::MAX; supported.len()];
+        for (position, &index) in secondary.iter().enumerate() {
+            let slot = positions.get_mut(index).ok_or(Error::Invalid)?;
+            if *slot != usize::MAX { return err(Error::Invalid); }
+            *slot = position;
+        }
+        let mut seen = BTreeSet::new();
+        let mut matches = Vec::new();
+        for (index, tag) in supported.iter().enumerate() {
+            if !basic(tag) { return err(Error::Invalid); }
+            let tag = tag.to_ascii_lowercase();
+            if !seen.insert(tag.clone()) { return err(Error::Invalid); }
+            let matched = self.ranges.iter().enumerate()
+                .filter(|(_, item)| item.accepts(&tag))
+                .max_by_key(|(_, item)| if item.range == "*" { 0 } else { item.range.len() });
+            let Some((order, item)) = matched else { continue; };
+            if item.quality == 0 { continue; }
+            matches.push((Reverse(item.quality), order, item.range != tag, positions[index], index));
+        }
+        matches.sort_unstable();
+        ok(matches.into_iter().map(|(_, _, _, _, index)| index).collect())
+    }
+
+    /// Return the first qualifying index, or none for an empty ranking.
+    pub fn choose(&self, &[&str] supported) -> result<option<usize>, Error> {
+        ok(self.ranked(supported)?.first().copied())
+    }
+}

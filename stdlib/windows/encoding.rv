@@ -1,0 +1,264 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Strict, length-delimited Windows text conversion. No code page is changed.
+//! Each input and output is limited to eight MiB, including any document BOM.
+
+use super::{Error, last_error, text_index};
+use std::io::{self, Read, Write};
+use std::ptr::{null, null_mut};
+
+pub(super) const LIMIT: usize = 8 * 1024 * 1024;
+
+/// A specific code page. Resolve the active ANSI or OEM page before storing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Encoding(u32);
+
+/// The detected encoding and byte order mark accompany the decoded content.
+/// Line endings and embedded NUL characters are preserved.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Document {
+    pub value: text,
+    pub encoding: Encoding,
+    pub bom: bool,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Resolve the active Windows ANSI code page number.
+    fn GetACP() -> u32;
+    // Resolve the system OEM code page number.
+    fn GetOEMCP() -> u32;
+    // Check support for a concrete code page on this installation.
+    fn IsValidCodePage(u32 page) -> i32;
+    // The source length counts bytes and the destination counts UTF-16 units.
+    fn MultiByteToWideChar(u32 page, u32 flags, *const u8 input, i32 length,
+        *mut u16 output, i32 capacity) -> i32;
+    // Report if a default character was substituted during encoding.
+    fn WideCharToMultiByte(u32 page, u32 flags, *const u16 input, i32 length,
+        *mut u8 output, i32 capacity, *const u8 default_char, *mut i32 replaced) -> i32;
+}
+
+// Windows reports a failed conversion as zero. Never use partially written data.
+fn count(i32 size) -> result<usize, Error> {
+    if size == 0 {
+        return err(match last_error() {
+            Error::Win32(1113) => Error::Invalid,
+            other => other,
+        });
+    }
+    if size < 0 { return err(Error::Malformed); }
+    if size as usize > LIMIT { return err(Error::Limit); }
+    ok(size as usize)
+}
+
+impl Encoding {
+    pub const UTF8: Self = Self(65001);
+    pub const UTF16_LE: Self = Self(1200);
+    pub const UTF16_BE: Self = Self(1201);
+
+    /// Select a numeric page, including a console code page. Reject aliases,
+    /// UTF-7 and stateful pages that do not support strict conversion flags.
+    pub fn code_page(u32 page) -> result<Self, Error> {
+        match page {
+            65001 | 1200 | 1201 => return ok(Self(page)),
+            0..=3 | 42 | 12000 | 12001 | 50220..=50229 | 52936 | 57002..=57011 | 65000 =>
+                return err(Error::Invalid),
+            _ => (),
+        }
+        // SAFETY: the query takes a number and no pointers.
+        if unsafe { IsValidCodePage(page) } == 0 { return err(Error::Invalid); }
+        ok(Self(page))
+    }
+
+    /// Capture the active ANSI page for a caller-selected legacy document.
+    pub fn ansi() -> result<Self, Error> {
+        // SAFETY: the result is returned directly.
+        Self::code_page(unsafe { GetACP() })
+    }
+
+    /// Capture the OEM page independently of the attached console's settings.
+    pub fn oem() -> result<Self, Error> {
+        // SAFETY: the result is returned directly.
+        Self::code_page(unsafe { GetOEMCP() })
+    }
+
+    /// Return the concrete Windows code page number.
+    pub fn number(self) -> u32 { self.0 }
+
+    /// Decode bytes literally, including any initial U+FEFF. Use Document for
+    /// automatic BOM detection. Invalid sequences never become replacement text.
+    pub fn decode(self, &[u8] bytes) -> result<text, Error> {
+        if bytes.len() > LIMIT { return err(Error::Limit); }
+        if bytes.is_empty() { return ok(String::new()); }
+        if self == Self::UTF8 {
+            return std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| Error::Invalid);
+        }
+        let units: Vec<u16> = if self == Self::UTF16_LE || self == Self::UTF16_BE {
+            if bytes.len() % 2 != 0 { return err(Error::Invalid); }
+            bytes.chunks_exact(2).map(|pair| {
+                let word = [pair[0], pair[1]];
+                if self == Self::UTF16_LE { u16::from_le_bytes(word) }
+                else { u16::from_be_bytes(word) }
+            }).collect()
+        } else {
+            const STRICT: u32 = 0x0008;
+            let length = bytes.len() as i32;
+            // SAFETY: bytes is nonempty and bounded. A null destination and zero
+            // capacity request the necessary count without writing through it.
+            let size = count(unsafe { MultiByteToWideChar(self.0, STRICT, bytes.as_ptr(),
+                length, null_mut(), 0) })?;
+            let mut buffer = vec![0u16; size];
+            // SAFETY: the distinct output holds exactly size UTF-16 units.
+            let written = count(unsafe { MultiByteToWideChar(self.0, STRICT, bytes.as_ptr(),
+                length, buffer.as_mut_ptr(), size as i32) })?;
+            if written != size { return err(Error::Malformed); }
+            buffer
+        };
+        let value = String::from_utf16(&units).map_err(|_| Error::Invalid)?;
+        if value.len() > LIMIT { return err(Error::Limit); }
+        ok(value)
+    }
+
+    /// Encode without a BOM. Reject default-character substitution, best-fit
+    /// mappings and legacy-page conversions which change the original text.
+    pub fn encode(self, &str value) -> result<Vec<u8>, Error> {
+        if value.len() > LIMIT { return err(Error::Limit); }
+        if value.is_empty() || self == Self::UTF8 { return ok(value.as_bytes().to_vec()); }
+        if self == Self::UTF16_LE || self == Self::UTF16_BE {
+            if value.encode_utf16().count() > LIMIT / 2 { return err(Error::Limit); }
+            return ok(value.encode_utf16().flat_map(|unit| {
+                if self == Self::UTF16_LE { unit.to_le_bytes() } else { unit.to_be_bytes() }
+            }).collect());
+        }
+        const NO_BEST_FIT: u32 = 0x0400;
+        const STRICT_GB18030: u32 = 0x0080;
+        let mut replaced = 0i32;
+        let (flags, replacement) = if self.0 == 54936 { (STRICT_GB18030, null_mut()) }
+            else { (NO_BEST_FIT, &mut replaced as *mut i32) };
+        let units: Vec<u16> = value.encode_utf16().collect();
+        let length = units.len() as i32;
+        // SAFETY: the source is live, the output capacity is zero and the
+        // optional substitution flag has writable storage throughout both calls.
+        let size = count(unsafe { WideCharToMultiByte(self.0, flags, units.as_ptr(), length,
+            null_mut(), 0, null(), replacement) })?;
+        let mut bytes = vec![0u8; size];
+        // SAFETY: the second call receives a separate buffer of the measured size.
+        let written = count(unsafe { WideCharToMultiByte(self.0, flags, units.as_ptr(), length,
+            bytes.as_mut_ptr(), size as i32, null(), replacement) })?;
+        if written != size { return err(Error::Malformed); }
+        if replaced != 0 || self.decode(&bytes)? != value { return err(Error::Invalid); }
+        ok(bytes)
+    }
+}
+
+// Inspect the longer signatures first so an unsupported UTF-32 document
+// cannot silently become UTF-16. Encoding and decoding use the same rules.
+fn signature(&[u8] bytes) -> result<option<(Encoding, usize)>, Error> {
+    match bytes {
+        [0xff, 0xfe, 0, 0, ..] | [0, 0, 0xfe, 0xff, ..] => err(Error::Invalid),
+        [0xef, 0xbb, 0xbf, ..] => ok(some((Encoding::UTF8, 3))),
+        [0xff, 0xfe, ..] => ok(some((Encoding::UTF16_LE, 2))),
+        [0xfe, 0xff, ..] => ok(some((Encoding::UTF16_BE, 2))),
+        _ => ok(none()),
+    }
+}
+
+impl Document {
+    /// Preserve the original encoding and mark, checking the complete
+    /// edited representation before returning an in-memory proposal.
+    pub fn with_value(&self, text value) -> result<Self, Error> {
+        let next = Self { value, encoding: self.encoding, bom: self.bom };
+        let _ = next.encode()?;
+        ok(next)
+    }
+
+    /// Index the decoded text without counting the document's byte order mark.
+    pub fn index(&self) -> result<text_index::Index<'_>, Error> {
+        text_index::Index::new(&self.value)
+    }
+
+    /// Translate a batch of original UTF-16 selections and verify that the
+    /// resulting document can be saved in its original format. Each returned
+    /// selection describes the corresponding insertion in the new document.
+    pub fn edit_utf16(&self, &[text_index::Edit<'_>] edits)
+        -> result<(Self, Vec<text_index::Selection>), Error> {
+        let revision = self.index()?.replace(edits)?;
+        ok((self.with_value(revision.value)?, revision.inserted))
+    }
+
+    /// Parse the decoded text as a bounded table. Report positions in this
+    /// document's UTF-8 text even when the source used a different code page.
+    pub fn table(&self, super::tables::Separator separator, super::tables::Mode mode)
+        -> result<super::tables::Table, super::tables::Problem> {
+        super::tables::Table::parse(&self.value, separator, mode)
+    }
+
+    /// Keep an exact source view for edits that preserve unrelated cells.
+    pub fn table_view(&self, super::tables::Separator separator, super::tables::Mode mode)
+        -> result<super::tables::View<'_>, super::tables::Problem> {
+        super::tables::View::parse(&self.value, separator, mode)
+    }
+
+    /// Reject a stale review before applying the selected cell decisions.
+    pub fn edit_table(&self, &super::tables::Review<'_> review, &[(usize, super::MergeChoice)] choices)
+        -> result<Self, Error> {
+        if review.source() != self.value { return err(Error::Invalid); }
+        self.with_value(review.resolve(choices)?)
+    }
+
+    /// Prepare a table in this document's format. Verify representability
+    /// in the original code page before offering it for a save.
+    pub fn with_table(&self, &super::tables::Table table, super::tables::Separator separator,
+        super::tables::Mode mode) -> result<Self, Error> {
+        self.with_value(table.render(separator, mode)?)
+    }
+
+    /// Read one caller-owned stream, consuming at most eight MiB plus one
+    /// overflow byte. Preserve I/O errors. Decoding and size errors carry
+    /// the original Windows library error inside InvalidData.
+    pub fn read_from(&mut dyn Read reader, Encoding fallback) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        Read::take(reader, (LIMIT + 1) as u64).read_to_end(&mut bytes)?;
+        Self::decode(&bytes, fallback).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    }
+
+    /// Validate and encode before the first write. Return the byte count
+    /// including any BOM. The caller owns flushing and file replacement.
+    /// An underlying I/O failure can leave a partially written stream.
+    pub fn write_to(&self, &mut dyn Write writer) -> io::Result<usize> {
+        let bytes = self.encode().map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        writer.write_all(&bytes)?;
+        ok(bytes.len())
+    }
+
+    /// Prefer an explicit Unicode BOM and use the supplied fallback only for
+    /// unmarked input. Reject UTF-32 before it can be mistaken for UTF-16.
+    pub fn decode(&[u8] bytes, Encoding fallback) -> result<Self, Error> {
+        if bytes.len() > LIMIT { return err(Error::Limit); }
+        let (encoding, skip) = signature(bytes)?.unwrap_or((fallback, 0));
+        ok(Self { value: encoding.decode(&bytes[skip..])?, encoding, bom: skip != 0 })
+    }
+
+    /// Restore the selected byte order and optional mark after editing. Reject
+    /// ambiguous prefixes such as an unmarked initial BOM or a marked UTF-16LE
+    /// leading NUL. Use Encoding directly for literal, externally typed data.
+    pub fn encode(&self) -> result<Vec<u8>, Error> {
+        let mut bytes = self.encoding.encode(&self.value)?;
+        if !self.bom {
+            if signature(&bytes)?.is_some() { return err(Error::Invalid); }
+            return ok(bytes);
+        }
+        let mark: &[u8] = match self.encoding {
+            Encoding::UTF8 => &[0xef, 0xbb, 0xbf],
+            Encoding::UTF16_LE => &[0xff, 0xfe],
+            Encoding::UTF16_BE => &[0xfe, 0xff],
+            _ => return err(Error::Invalid),
+        };
+        if bytes.len() + mark.len() > LIMIT { return err(Error::Limit); }
+        let mut output = Vec::with_capacity(mark.len() + bytes.len());
+        output.extend_from_slice(mark);
+        output.append(&mut bytes);
+        if signature(&output)? != some((self.encoding, mark.len())) { return err(Error::Invalid); }
+        ok(output)
+    }
+}

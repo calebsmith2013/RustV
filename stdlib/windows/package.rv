@@ -1,0 +1,91 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Package identity of the calling application on Windows 8 and later.
+
+use super::Error;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+
+/// The full name includes a particular version and architecture. The family
+/// name identifies the package family across updates.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Identity {
+    pub full_name: text,
+    pub family_name: text,
+}
+
+#[derive(Clone, Copy)]
+enum Property { FullName, FamilyName, Path, ApplicationId }
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // The package APIs return status codes directly and count the final NUL.
+    fn GetCurrentPackageFullName(*mut u32 size, *mut u16 name) -> i32;
+    // Read the unversioned package family name.
+    fn GetCurrentPackageFamilyName(*mut u32 size, *mut u16 name) -> i32;
+    // Preserve the install location in native path units.
+    fn GetCurrentPackagePath(*mut u32 size, *mut u16 path) -> i32;
+    // The application user model ID can be unavailable independently.
+    fn GetCurrentApplicationUserModelId(*mut u32 size, *mut u16 name) -> i32;
+}
+
+// Read one bounded property of the current process without opening packages.
+fn read(Property property) -> result<option<Vec<u16>>, Error> {
+    const NO_PACKAGE: i32 = 15700;
+    const NO_APPLICATION: i32 = 15703;
+    let capacity = if matches!(property, Property::Path) { 32767 } else { 256 };
+    let mut units = vec![0u16; capacity];
+    let mut size = capacity as u32;
+    let buffer = units.as_mut_ptr();
+    // SAFETY: the size slot and writable buffer are disjoint and all functions
+    // accept capacities in UTF-16 units including the terminator.
+    let status = unsafe {
+        match property {
+            Property::FullName => GetCurrentPackageFullName(&mut size, buffer),
+            Property::FamilyName => GetCurrentPackageFamilyName(&mut size, buffer),
+            Property::Path => GetCurrentPackagePath(&mut size, buffer),
+            Property::ApplicationId => GetCurrentApplicationUserModelId(&mut size, buffer),
+        }
+    };
+    match status {
+        0 => (),
+        NO_PACKAGE => return ok(none()),
+        NO_APPLICATION if matches!(property, Property::ApplicationId) => return ok(none()),
+        122 => return err(Error::Limit),
+        other => return err(Error::Win32(other as u32)),
+    }
+    if size < 2 || size as usize > capacity { return err(Error::Malformed); }
+    units.truncate(size as usize);
+    if units.pop() != some(0) || units.contains(&0) { return err(Error::Malformed); }
+    ok(some(units))
+}
+
+// Keep identifier validation distinct from conversion of a native path.
+fn identifier(Property property) -> result<option<text>, Error> {
+    read(property)?.map(|units| String::from_utf16(&units).map_err(|_| Error::Malformed)).transpose()
+}
+
+/// Return none for an unpackaged process. Never substitute the executable name.
+pub fn current() -> result<option<Identity>, Error> {
+    let Some(full_name) = identifier(Property::FullName)? else { return ok(none()); };
+    let family_name = identifier(Property::FamilyName)?.ok_or(Error::Malformed)?;
+    ok(some(Identity { full_name, family_name }))
+}
+
+/// Read the packaged application ID, if Windows assigned one. Only a
+/// process with a package identity needs the application model call.
+/// This does not inspect explicit Shell taskbar grouping IDs.
+pub fn application_id() -> result<option<text>, Error> {
+    if identifier(Property::FullName)?.is_none() { return ok(none()); }
+    identifier(Property::ApplicationId)
+}
+
+/// Retrieve the package location without probing or creating a directory.
+pub fn install_path() -> result<option<PathBuf>, Error> {
+    if identifier(Property::FullName)?.is_none() { return ok(none()); }
+    let Some(units) = read(Property::Path)? else { return ok(none()); };
+    let path = PathBuf::from(OsString::from_wide(&units));
+    if !path.is_absolute() { return err(Error::Malformed); }
+    ok(some(path))
+}

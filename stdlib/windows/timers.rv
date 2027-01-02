@@ -1,0 +1,132 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Private Windows waitable timers for application event loops. A timer
+//! signals a watch without installing a callback or requesting wake from sleep.
+
+use super::{Error, filetime, last_error};
+use super::changes::Watch;
+use super::clock::{Clock, Deadline};
+use super::intervals::Interval;
+use std::ffi::c_void;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::ptr::{null, null_mut};
+use std::time::{Duration, SystemTime};
+
+/// At follows the UTC clock. After is relative to arming the timer. On
+/// Windows 8 and later a relative delay pauses during low-power states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due { At(SystemTime), After(Duration) }
+
+/// A reusable request. Each watch has its own unnamed synchronization
+/// timer. Delay tolerance and repeat period are in whole milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timer {
+    pub due: Due,
+    pub repeat: option<Duration>,
+    pub tolerance: Duration,
+}
+
+pub(super) struct Active {
+    pub(super) handle: OwnedHandle,
+    pub(super) periodic: bool,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Select an unnamed synchronization timer with no inheritable handle.
+    fn CreateWaitableTimerW(*mut c_void attributes, i32 manual, *const u16 name) -> *mut c_void;
+    // No completion routine, application pointer or wake request is supplied.
+    fn SetWaitableTimerEx(*mut c_void handle, *const i64 due, i32 period,
+        *const c_void callback, *mut c_void argument, *mut c_void wake, u32 tolerance) -> i32;
+    // Stop any pending or periodic timer before closing the private handle.
+    fn CancelWaitableTimer(*mut c_void handle) -> i32;
+}
+
+impl Drop for Active {
+    // The last owner closes the timer even when cancellation fails.
+    fn drop(&mut self) {
+        // SAFETY: this unique handle came from CreateWaitableTimerW and
+        // remains open until the OwnedHandle field is dropped.
+        unsafe { CancelWaitableTimer(self.handle.as_raw_handle()); }
+    }
+}
+
+impl Due {
+    // Windows uses the sign to distinguish UTC from relative 100 ns
+    // intervals. Round a positive relative wait up and avoid negative zero.
+    fn ticks(self) -> result<i64, Error> {
+        match self {
+            Self::At(instant) => {
+                let value = filetime::from_system_time(instant).ok_or(Error::Invalid)?;
+                if value == 0 { return err(Error::Invalid); }
+                ok(value as i64)
+            }
+            Self::After(delay) => {
+                let ticks = delay.as_nanos().div_ceil(100).max(1);
+                ok(-i64::try_from(ticks).map_err(|_| Error::Limit)?)
+            }
+        }
+    }
+}
+
+// Do not truncate the caller's tolerance or turn a period into a one-shot.
+fn milliseconds(Duration duration) -> result<u32, Error> {
+    if duration.subsec_nanos() % 1_000_000 != 0 { return err(Error::Invalid); }
+    u32::try_from(duration.as_millis()).map_err(|_| Error::Limit)
+}
+
+impl Timer {
+    /// Request one signal at an absolute instant or after a relative delay.
+    /// A zero delay requests the shortest positive relative wait.
+    pub fn once(Due due) -> Self {
+        Self { due, repeat: none(), tolerance: Duration::ZERO }
+    }
+
+    /// First signal after one period. Missed periods can coalesce into one
+    /// signal. Read the clock for elapsed time instead of counting signals.
+    pub fn periodic(Duration period) -> Self {
+        Self { due: Due::After(period), repeat: some(period), tolerance: Duration::ZERO }
+    }
+
+    /// Prepare a one-shot reminder relative to an absolute appointment.
+    pub fn reminder(Interval meeting, Duration lead) -> result<Self, Error> {
+        if !super::intervals::exact(lead) { return err(Error::Invalid); }
+        let instant = meeting.start().checked_sub(lead).ok_or(Error::Invalid)?;
+        let due = Due::At(instant);
+        let _ = due.ticks()?;
+        ok(Self::once(due))
+    }
+
+    /// Arm an independent timer for Watch::wait or an existing WatchSet.
+    /// Replacing or dropping a watch cancels the original registration.
+    pub fn watch(self) -> result<Watch, Error> {
+        let due = self.due.ticks()?;
+        let period = match self.repeat {
+            Some(value) if value.is_zero() => return err(Error::Invalid),
+            Some(value) => i32::try_from(milliseconds(value)?).map_err(|_| Error::Limit)?,
+            None => 0,
+        };
+        let tolerance = milliseconds(self.tolerance)?;
+        // SAFETY: null attributes and name request a private non-inheritable
+        // handle. Manual reset is disabled so consuming a signal clears it.
+        let raw = unsafe { CreateWaitableTimerW(null_mut(), 0, null()) };
+        if raw.is_null() { return err(last_error()); }
+        // SAFETY: successful creation transferred one CloseHandle owner.
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+        // SAFETY: the due time is a live, aligned LARGE_INTEGER. The API
+        // copies it synchronously and retains no pointers into Rust storage.
+        if unsafe { SetWaitableTimerEx(raw, &due, period, null(), null_mut(), null_mut(), tolerance) } == 0 {
+            return err(last_error());
+        }
+        ok(Watch::timer(Active { handle, periodic: period != 0 }))
+    }
+}
+
+impl Deadline {
+    /// Schedule a single recheck of this monotonic deadline. Recompute on
+    /// each signal or resume, especially when the deadline includes sleep.
+    pub fn watch(self, &Clock clock, Duration limit) -> result<Watch, Error> {
+        let delay = self.remaining(clock)?.min(limit);
+        Timer::once(Due::After(delay)).watch()
+    }
+}

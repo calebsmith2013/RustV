@@ -1,0 +1,263 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Coordinates in decoded text. Byte and UTF-16 offsets start at zero.
+//! Lines and UTF-16 columns start at one. A line feed starts a new line
+//! and a preceding carriage return belongs to the same line ending.
+
+use super::Error;
+use std::ops::Range;
+
+const LIMIT: usize = 8 * 1024 * 1024;
+const STRIDE: usize = 256;
+type Coordinate = fn(Position) -> usize;
+
+/// One scalar boundary. Columns count UTF-16 units, including any tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub byte: usize,
+    pub unit: usize,
+    pub line: usize,
+    pub column: usize,
+}
+
+impl Position {
+    // Advance exactly one scalar, even for a supplementary character.
+    fn advance(&mut self, char ch) {
+        self.byte += ch.len_utf8();
+        self.unit += ch.len_utf16();
+        if ch == '\n' {
+            self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += ch.len_utf16();
+        }
+    }
+}
+
+/// The same half-open selection in both encodings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub bytes: Range<usize>,
+    pub units: Range<usize>,
+}
+
+impl Selection {
+    // Both positions come from a single snapshot in source order.
+    fn between(Position start, Position end) -> Self {
+        Self { bytes: start.byte..end.byte, units: start.unit..end.unit }
+    }
+}
+
+/// The ending is empty on the last line, including a final blank line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub content: Selection,
+    pub ending: Selection,
+}
+
+/// Match an optional exact preimage before replacing a UTF-16 selection.
+pub struct Edit<'a> {
+    pub units: Range<usize>,
+    pub expected: option<&'a str>,
+    pub replacement: &'a str,
+}
+
+/// A new value and the selections of inserted text in the new coordinates.
+pub struct Revision {
+    pub value: text,
+    pub inserted: Vec<Selection>,
+}
+
+/// Positions in one decoded token whose enclosing ASCII quote can be
+/// doubled inside the source. Build once when mapping repeated references.
+pub struct ValueMap<'a> {
+    value: &'a str,
+    start: usize,
+    line: usize,
+    doubled: Vec<usize>,
+    feeds: Vec<usize>,
+}
+
+impl<'a> ValueMap<'a> {
+    // Callers supply the source position after any prefix and opening mark.
+    pub(super) fn new(&'a str value, usize start, usize line, option<char> mark) -> Self {
+        let doubled = match mark {
+            Some(quote) => value.match_indices(quote).map(|(index, _)| index).collect(),
+            None => Vec::new(),
+        };
+        let feeds = value.match_indices('\n').map(|(index, _)| index).collect();
+        Self { value, start, line, doubled, feeds }
+    }
+
+    /// Borrow the unquoted, unescaped value indexed by this map.
+    pub fn value(&self) -> &'a str { self.value }
+
+    /// Translate a decoded byte position to its one-based physical line.
+    pub fn line_at(&self, usize byte) -> result<usize, Error> {
+        if !self.value.is_char_boundary(byte) { return err(Error::Invalid); }
+        self.line.checked_add(self.feeds.partition_point(|&i| i < byte)).ok_or(Error::Limit)
+    }
+
+    // Count only quotes before this insertion point. Selecting a quote
+    // must cover both bytes of its representation in the original file.
+    fn absolute(&self, usize byte) -> result<usize, Error> {
+        let extra = self.doubled.partition_point(|&i| i < byte);
+        self.start.checked_add(byte).and_then(|n| n.checked_add(extra)).ok_or(Error::Limit)
+    }
+
+    /// Translate a UTF-8 range into the source document, preserving
+    /// escaped quotes and embedded newlines within the selected range.
+    pub fn span(&self, Range<usize> range) -> result<Range<usize>, Error> {
+        if self.value.get(range.clone()).is_none() { return err(Error::Invalid); }
+        ok(self.absolute(range.start)?..self.absolute(range.end)?)
+    }
+}
+
+/// Sparse scalar boundaries keep storage proportional to bytes even in a
+/// file consisting solely of blank lines. Embedded NULs are ordinary text.
+pub struct Index<'a> {
+    source: &'a str,
+    points: Vec<Position>,
+    end: Position,
+}
+
+impl<'a> Index<'a> {
+    /// Index at most eight MiB of decoded UTF-8 text in one pass.
+    pub fn new(&'a str source) -> result<Self, Error> {
+        if source.len() > LIMIT { return err(Error::Limit); }
+        let mut end = Position { byte: 0, unit: 0, line: 1, column: 1 };
+        let mut points = Vec::with_capacity(1 + source.len() / STRIDE);
+        points.push(end);
+        let mut next = STRIDE;
+        for ch in source.chars() {
+            end.advance(ch);
+            if end.byte >= next {
+                points.push(end);
+                next = end.byte + STRIDE;
+            }
+        }
+        ok(Self { source, points, end })
+    }
+
+    /// Borrow the exact text to which the coordinates refer.
+    pub fn source(&self) -> &'a str { self.source }
+
+    /// The insertion point after all text, including any final line ending.
+    pub fn end(&self) -> Position { self.end }
+
+    // Start at the last checkpoint at or before a requested offset.
+    fn locate(&self, usize offset, Coordinate coordinate) -> result<Position, Error> {
+        if offset > coordinate(self.end) { return err(Error::Invalid); }
+        let slot = self.points.partition_point(|&point| coordinate(point) <= offset);
+        let mut point = self.points[slot - 1];
+        for ch in self.source[point.byte..].chars() {
+            if coordinate(point) >= offset { break; }
+            point.advance(ch);
+        }
+        if coordinate(point) != offset { return err(Error::Invalid); }
+        ok(point)
+    }
+
+    /// Reject a byte position inside a UTF-8 sequence.
+    pub fn at_byte(&self, usize offset) -> result<Position, Error> {
+        self.locate(offset, |point| point.byte)
+    }
+
+    /// Reject a position between two halves of a surrogate pair.
+    pub fn at_unit(&self, usize offset) -> result<Position, Error> {
+        self.locate(offset, |point| point.unit)
+    }
+
+    /// Convert a source range, preserving empty insertion points.
+    pub fn bytes(&self, Range<usize> range) -> result<Selection, Error> {
+        if range.start > range.end { return err(Error::Invalid); }
+        ok(Selection::between(self.at_byte(range.start)?, self.at_byte(range.end)?))
+    }
+
+    /// Convert a Windows selection in the original, unnormalized text.
+    pub fn units(&self, Range<usize> range) -> result<Selection, Error> {
+        if range.start > range.end { return err(Error::Invalid); }
+        ok(Selection::between(self.at_unit(range.start)?, self.at_unit(range.end)?))
+    }
+
+    // Find the first boundary on a line, even when it spans many checkpoints.
+    fn start(&self, usize number) -> result<Position, Error> {
+        if number == 0 || number > self.end.line { return err(Error::Invalid); }
+        if number == 1 { return ok(self.points[0]); }
+        let slot = self.points.partition_point(|point| point.line < number);
+        let mut point = self.points[slot - 1];
+        for ch in self.source[point.byte..].chars() {
+            point.advance(ch);
+            if point.line == number { break; }
+        }
+        ok(point)
+    }
+
+    /// Locate a one-based physical line with its original LF or CRLF.
+    pub fn line(&self, usize number) -> result<Line, Error> {
+        let first = self.start(number)?;
+        let (last, next) = if number == self.end.line {
+            (self.end, self.end)
+        } else {
+            let next = self.start(number + 1)?;
+            let length = if self.source[..next.byte].ends_with("\r\n") { 2 } else { 1 };
+            (self.at_byte(next.byte - length)?, next)
+        };
+        ok(Line { content: Selection::between(first, last), ending: Selection::between(last, next) })
+    }
+
+    /// Resolve an editor column within the content or immediately after it.
+    pub fn position(&self, usize line, usize column) -> result<Position, Error> {
+        let range = self.line(line)?.content.units;
+        if column == 0 || column > range.len() + 1 { return err(Error::Invalid); }
+        self.at_unit(range.start + column - 1)
+    }
+
+    // CRLF may be selected or removed as a pair. Keep editing boundaries
+    // out of its interior even though each character is a separate scalar.
+    fn inside_ending(&self, usize offset) -> bool {
+        self.source[..offset].ends_with('\r') && self.source[offset..].starts_with('\n')
+    }
+
+    /// Apply ordered, nonoverlapping edits against one immutable source.
+    /// Distinct starts avoid ambiguous insertion order. Check the complete
+    /// result size before allocating and leave the original untouched.
+    pub fn replace(&self, &[Edit<'_>] edits) -> result<Revision, Error> {
+        if edits.len() > 8192 { return err(Error::Limit); }
+        let mut ranges = Vec::with_capacity(edits.len());
+        let mut previous = 0;
+        let mut added = 0usize;
+        let mut retained = self.source.len();
+        for (i, edit) in edits.iter().enumerate() {
+            if edit.units.start < previous || (i > 0 && edits[i - 1].units.start == edit.units.start) {
+                return err(Error::Invalid);
+            }
+            let bytes = self.units(edit.units.clone())?.bytes;
+            if self.inside_ending(bytes.start) || self.inside_ending(bytes.end)
+                || edit.expected.is_some_and(|old| old != &self.source[bytes.clone()]) {
+                return err(Error::Invalid);
+            }
+            retained -= bytes.len();
+            if edit.replacement.len() > LIMIT - added { return err(Error::Limit); }
+            added += edit.replacement.len();
+            previous = edit.units.end;
+            ranges.push(bytes);
+        }
+        if retained + added > LIMIT { return err(Error::Limit); }
+        let mut value = String::with_capacity(retained + added);
+        let mut inserted = Vec::with_capacity(edits.len());
+        let (mut byte, mut units, mut written) = (0, 0, 0);
+        for (edit, bytes) in edits.iter().zip(ranges) {
+            value.push_str(&self.source[byte..bytes.start]);
+            let start = value.len();
+            let first = written + (edit.units.start - units);
+            value.push_str(edit.replacement);
+            written = first + edit.replacement.encode_utf16().count();
+            inserted.push(Selection { bytes: start..value.len(), units: first..written });
+            byte = bytes.end;
+            units = edit.units.end;
+        }
+        value.push_str(&self.source[byte..]);
+        ok(Revision { value, inserted })
+    }
+}

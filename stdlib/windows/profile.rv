@@ -1,0 +1,64 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Loaded profile characteristics and application data locations.
+
+use super::{Error, folders, last_error};
+use super::folders::Folder;
+use super::paths::Relative;
+use std::path::PathBuf;
+
+/// These flags can overlap. A mandatory profile may also be a roaming profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kind {
+    pub temporary: bool,
+    pub mandatory: bool,
+    pub roaming: bool,
+    pub preexisting_roaming: bool,
+}
+
+/// The application chooses its storage scope explicitly, even if Windows
+/// currently resolves two locations to directories on the same volume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataLocation { Local, LocalLow, Roaming, Shared }
+
+impl DataLocation {
+    /// Select the same known folder for a fresh lookup or a captured path.
+    pub fn folder(self) -> Folder {
+        match self {
+            Self::Local => Folder::LocalAppData,
+            Self::LocalLow => Folder::LocalAppDataLow,
+            Self::Roaming => Folder::RoamingAppData,
+            Self::Shared => Folder::ProgramData,
+        }
+    }
+}
+
+#[link(name = "userenv")]
+unsafe extern "system" {
+    // Read the flags of the currently loaded user profile.
+    fn GetProfileType(*mut u32 flags) -> i32;
+}
+
+/// Read the current profile type. An unloaded profile is a Windows error.
+pub fn current() -> result<Kind, Error> {
+    const TEMPORARY: u32 = 1;
+    const ROAMING: u32 = 2;
+    const MANDATORY: u32 = 4;
+    const PREEXISTING: u32 = 8;
+    let mut flags = 0;
+    // SAFETY: the flags output is one initialized, writable DWORD.
+    if unsafe { GetProfileType(&mut flags) } == 0 { return err(last_error()); }
+    ok(Kind {
+        temporary: flags & TEMPORARY != 0,
+        mandatory: flags & MANDATORY != 0,
+        roaming: flags & (ROAMING | PREEXISTING) != 0,
+        preexisting_roaming: flags & PREEXISTING != 0,
+    })
+}
+
+/// Form the configured path for a vendor and product without creating it,
+/// checking permissions or following links. Both names are literal components.
+pub fn data_directory(DataLocation location, &str vendor, &str product) -> result<PathBuf, Error> {
+    let relative = Relative::from_components(&[vendor, product])?;
+    relative.under(&folders::path(location.folder())?)
+}

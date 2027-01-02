@@ -1,0 +1,385 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Convert absolute instants to local civil time using Windows dynamic
+//! time zone rules. No assumption about today's offset is needed.
+
+use super::{Error, FileTime, decoded, filetime, last_error};
+use super::locale::Weekday;
+use std::time::SystemTime;
+
+const TICKS_PER_MINUTE: i64 = 600_000_000;
+
+/// Current Windows time zone status at the time the zone was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode { Unknown, Standard, Daylight }
+
+/// Windows key and localized names. An unnamed or custom zone may have an
+/// empty key. Mode applies to the local snapshot time alone. Entries from
+/// the installed catalog have Unknown mode.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Info {
+    pub key: text,
+    pub standard_name: text,
+    pub daylight_name: text,
+    pub mode: Mode,
+    pub dynamic_daylight_disabled: bool,
+}
+
+/// Civil fields at millisecond precision. The signed offset is positive
+/// east of UTC and distinguishes the two occurrences of a repeated hour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DateTime {
+    pub year: u16,
+    pub month: u16,
+    pub day: u16,
+    pub weekday: Weekday,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
+    pub millisecond: u16,
+    pub offset_minutes: i32,
+}
+
+/// An entered date and clock reading before selecting a UTC offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalTime {
+    pub year: u16,
+    pub month: u16,
+    pub day: u16,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
+    pub millisecond: u16,
+}
+
+/// A daylight-saving gap or overlap is a valid result. Let the caller choose
+/// which occurrence to use for a repeated clock reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    Skipped,
+    Unique(SystemTime),
+    Repeated { earlier: SystemTime, later: SystemTime },
+}
+
+// SYSTEMTIME uses Sunday as day zero, independent of locale preferences.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(super) struct Calendar {
+    year: u16,
+    month: u16,
+    weekday: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    millisecond: u16,
+}
+
+impl DateTime {
+    /// Keep the wall clock fields and discard the previously selected offset.
+    pub fn local_time(&self) -> LocalTime {
+        LocalTime { year: self.year, month: self.month, day: self.day, hour: self.hour,
+            minute: self.minute, second: self.second, millisecond: self.millisecond }
+    }
+
+    /// Recover the instant at millisecond precision using the recorded offset.
+    /// This preserves which occurrence of a repeated local time was supplied.
+    pub fn instant(&self) -> result<SystemTime, Error> {
+        let ticks = self.local_time().ticks()?;
+        instant_at_bias(ticks, -i64::from(self.offset_minutes))
+    }
+
+    // Carry civil fields to the locale formatters without another zone conversion.
+    pub(super) fn calendar(&self) -> Calendar {
+        let weekday = match self.weekday {
+            Weekday::Sunday => 0,
+            Weekday::Monday => 1,
+            Weekday::Tuesday => 2,
+            Weekday::Wednesday => 3,
+            Weekday::Thursday => 4,
+            Weekday::Friday => 5,
+            Weekday::Saturday => 6,
+        };
+        Calendar { year: self.year, month: self.month, weekday, day: self.day, hour: self.hour,
+            minute: self.minute, second: self.second, millisecond: self.millisecond }
+    }
+}
+
+impl LocalTime {
+    // Reject invalid calendar dates separately from genuine zone transitions.
+    // Use the UTC scale only as an intermediate for applying candidate biases.
+    pub(super) fn ticks(&self) -> result<i64, Error> {
+        let days = super::calendar::month_length(self.year, self.month)?;
+        if self.day == 0 || self.day > days
+            || self.hour >= 24 || self.minute >= 60 || self.second >= 60 || self.millisecond >= 1000 {
+            return err(Error::Invalid);
+        }
+        Calendar { year: self.year, month: self.month, day: self.day, weekday: 0,
+            hour: self.hour, minute: self.minute, second: self.second,
+            millisecond: self.millisecond }.ticks()
+    }
+}
+
+// Windows defines the bias in minutes west of UTC. Use checked arithmetic
+// for values near either end of the FILETIME range.
+fn instant_at_bias(i64 ticks, i64 bias) -> result<SystemTime, Error> {
+    let delta = bias.checked_mul(TICKS_PER_MINUTE).ok_or(Error::Invalid)?;
+    let utc = ticks.checked_add(delta).ok_or(Error::Invalid)?;
+    let value = u64::try_from(utc).map_err(|_| Error::Invalid)?;
+    filetime::to_system_time(value).ok_or(Error::Invalid)
+}
+
+// TIME_ZONE_INFORMATION is also the prefix of the dynamic record.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Rules {
+    bias: i32,
+    standard_name: [u16; 32],
+    standard_date: Calendar,
+    standard_bias: i32,
+    daylight_name: [u16; 32],
+    daylight_date: Calendar,
+    daylight_bias: i32,
+}
+
+// The last field of DYNAMIC_TIME_ZONE_INFORMATION is a one-byte BOOLEAN.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DynamicZone {
+    rules: Rules,
+    key: [u16; 128],
+    disabled: u8,
+}
+
+// A fixed offset does not need a registry key or a fabricated daylight rule.
+enum Source { Windows(DynamicZone), Fixed(i32) }
+
+/// A captured Windows zone or a fixed offset selected by the caller.
+/// Reacquire the local zone after a system zone change.
+pub struct Zone {
+    source: Source,
+    info: Info,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Get the local time zone, including its dynamic daylight settings.
+    fn GetDynamicTimeZoneInformation(*mut DynamicZone zone) -> u32;
+    // Read the biases applicable to the specified local year.
+    fn GetTimeZoneInformationForYear(u16 year, *mut DynamicZone zone, *mut Rules rules) -> i32;
+    // Split an absolute FILETIME into UTC calendar fields.
+    fn FileTimeToSystemTime(*const FileTime time, *mut Calendar calendar) -> i32;
+    // Encode calendar fields on the UTC scale for measuring a civil offset.
+    fn SystemTimeToFileTime(*const Calendar calendar, *mut FileTime time) -> i32;
+    // Apply the selected zone's rules for this instant.
+    fn SystemTimeToTzSpecificLocalTimeEx(*const DynamicZone zone, *const Calendar utc,
+        *mut Calendar local) -> i32;
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    // Read one installed dynamic zone. The return value is a Win32 status.
+    fn EnumDynamicTimeZoneInformation(u32 index, *mut DynamicZone zone) -> u32;
+}
+
+// Stop at the first terminator within each fixed-size Windows field.
+fn label(&[u16] buffer) -> result<text, Error> {
+    let end = buffer.iter().position(|c| *c == 0).ok_or(Error::Malformed)?;
+    decoded(buffer, end)
+}
+
+/// Capture the current local zone and its display names.
+pub fn local() -> result<Zone, Error> {
+    let mut raw = DynamicZone::empty();
+    // SAFETY: raw is writable for the complete Windows structure.
+    let mode = match unsafe { GetDynamicTimeZoneInformation(&mut raw) } {
+        0 => Mode::Unknown,
+        1 => Mode::Standard,
+        2 => Mode::Daylight,
+        u32::MAX => return err(last_error()),
+        _ => return err(Error::Malformed),
+    };
+    raw.finish(mode)
+}
+
+impl DynamicZone {
+    // Initialize all integer fields before a Windows query.
+    fn empty() -> Self {
+        Self { rules: Rules::default(), key: [0; 128], disabled: 0 }
+    }
+
+    // Copy localized labels before returning the self-contained zone.
+    fn finish(self, Mode mode) -> result<Zone, Error> {
+        let info = Info {
+            key: label(&self.key)?,
+            standard_name: label(&self.rules.standard_name)?,
+            daylight_name: label(&self.rules.daylight_name)?,
+            mode,
+            dynamic_daylight_disabled: self.disabled != 0,
+        };
+        ok(Zone { source: Source::Windows(self), info })
+    }
+}
+
+/// Read the installed catalog in Windows order. Use each zone's stable key
+/// for storage and its localized labels for presentation.
+pub fn installed() -> result<Vec<Zone>, Error> {
+    const NO_MORE_ITEMS: u32 = 259;
+    let mut zones = Vec::new();
+    for index in 0..=1024 {
+        let mut raw = DynamicZone::empty();
+        // SAFETY: the output is a fully sized DYNAMIC_TIME_ZONE_INFORMATION.
+        match unsafe { EnumDynamicTimeZoneInformation(index, &mut raw) } {
+            NO_MORE_ITEMS => return ok(zones),
+            0 if index == 1024 => return err(Error::Limit),
+            0 => zones.push(raw.finish(Mode::Unknown)?),
+            code => return err(Error::Win32(code)),
+        }
+    }
+    err(Error::Limit)
+}
+
+/// Select an installed Windows key, such as "Pacific Standard Time".
+/// Localized display names and IANA identifiers are never substituted.
+pub fn named(&str key) -> result<option<Zone>, Error> {
+    if key.len() > 3 * 127 || key.encode_utf16().count() > 127 { return err(Error::Limit); }
+    if key.is_empty() || key.trim() != key || key.chars().any(char::is_control) {
+        return err(Error::Invalid);
+    }
+    ok(installed()?.into_iter().find(|zone| zone.info.key.eq_ignore_ascii_case(key)))
+}
+
+impl Calendar {
+    // Discard submillisecond ticks only at the SYSTEMTIME boundary.
+    fn universal(SystemTime instant) -> result<Self, Error> {
+        let ticks = filetime::from_system_time(instant).ok_or(Error::Invalid)?;
+        let time = FileTime { low: ticks as u32, high: (ticks >> 32) as u32 };
+        let mut fields = Self::default();
+        // SAFETY: input and output have the distinct Windows layouts required.
+        if unsafe { FileTimeToSystemTime(&time, &mut fields) } == 0 { return err(last_error()); }
+        ok(fields)
+    }
+
+    // Treat these fields as UTC solely to compute the distance between two
+    // calendar readings. This never resolves an ambiguous local time to UTC.
+    fn ticks(&self) -> result<i64, Error> {
+        let mut time = FileTime::default();
+        // SAFETY: self holds Windows or validated caller fields. The output
+        // is a separate FILETIME. Windows ignores the weekday on input.
+        if unsafe { SystemTimeToFileTime(self, &mut time) } == 0 { return err(last_error()); }
+        i64::try_from(time.ticks()).map_err(|_| Error::Malformed)
+    }
+
+    // Translate the Windows weekday numbering into the public locale type.
+    fn civil(&self, i32 offset_minutes) -> result<DateTime, Error> {
+        let weekday = match self.weekday {
+            0 => Weekday::Sunday,
+            1 => Weekday::Monday,
+            2 => Weekday::Tuesday,
+            3 => Weekday::Wednesday,
+            4 => Weekday::Thursday,
+            5 => Weekday::Friday,
+            6 => Weekday::Saturday,
+            _ => return err(Error::Malformed),
+        };
+        ok(DateTime { year: self.year, month: self.month, day: self.day, weekday,
+            hour: self.hour, minute: self.minute, second: self.second,
+            millisecond: self.millisecond, offset_minutes })
+    }
+}
+
+/// Convert an instant to UTC calendar fields.
+pub fn utc(SystemTime instant) -> result<DateTime, Error> {
+    Calendar::universal(instant)?.civil(0)
+}
+
+impl Zone {
+    /// Use an explicit offset east of UTC, in whole minutes less than one
+    /// day in magnitude. This zone has no Windows key and never changes
+    /// offset. Use named() for appointments subject to daylight changes.
+    pub fn fixed(i32 minutes) -> result<Self, Error> {
+        let magnitude = minutes.unsigned_abs();
+        if magnitude >= 1440 { return err(Error::Invalid); }
+        let sign = if minutes < 0 { '-' } else { '+' };
+        let standard_name = format!("UTC{sign}{:02}:{:02}", magnitude / 60, magnitude % 60);
+        let info = Info { key: String::new(), standard_name, daylight_name: String::new(),
+            mode: Mode::Standard, dynamic_daylight_disabled: true };
+        ok(Self { source: Source::Fixed(minutes), info })
+    }
+
+    /// Recover a caller-specified offset independently of the display label.
+    pub fn fixed_offset(&self) -> option<i32> {
+        match &self.source { Source::Fixed(value) => some(*value), Source::Windows(_) => none() }
+    }
+
+    /// Borrow the names and status for this selection.
+    pub fn info(&self) -> &Info { &self.info }
+
+    /// Resolve the local calendar fields and actual offset at the given instant.
+    pub fn at(&self, SystemTime instant) -> result<DateTime, Error> {
+        let universal = Calendar::universal(instant)?;
+        let zone = match &self.source {
+            Source::Windows(raw) => raw,
+            Source::Fixed(offset) => {
+                let shifted = instant_at_bias(universal.ticks()?, i64::from(*offset))?;
+                return Calendar::universal(shifted)?.civil(*offset);
+            }
+        };
+        let mut wall = Calendar::default();
+        // SAFETY: both inputs remain live and the output has separate storage.
+        if unsafe { SystemTimeToTzSpecificLocalTimeEx(zone, &universal, &mut wall) } == 0 {
+            return err(last_error());
+        }
+        let difference = wall.ticks()? - universal.ticks()?;
+        if difference % TICKS_PER_MINUTE != 0 { return err(Error::Malformed); }
+        let offset = i32::try_from(difference / TICKS_PER_MINUTE).map_err(|_| Error::Malformed)?;
+        wall.civil(offset)
+    }
+
+    // A fixed or custom local zone can lack a dynamic registry entry.
+    fn rules(&self, u16 year) -> result<Rules, Error> {
+        let mut zone = match &self.source {
+            Source::Fixed(offset) => return ok(Rules { bias: -*offset, ..Rules::default() }),
+            Source::Windows(raw) => *raw,
+        };
+        if self.info.dynamic_daylight_disabled || self.info.key.is_empty() {
+            return ok(zone.rules);
+        }
+        let mut rules = Rules::default();
+        // SAFETY: the copied zone and the result are distinct writable SDK
+        // structures. The requested year is from the validated local date.
+        if unsafe { GetTimeZoneInformationForYear(year, &mut zone, &mut rules) } == 0 {
+            return err(last_error());
+        }
+        ok(rules)
+    }
+
+    /// Convert a local reading to all matching instants. Validate each bias
+    /// against the forward conversion so no skipped time is silently shifted
+    /// and no fixed one-hour daylight adjustment is assumed.
+    pub fn resolve(&self, LocalTime local) -> result<Resolution, Error> {
+        let ticks = local.ticks()?;
+        let rules = self.rules(local.year)?;
+        let bias = i64::from(rules.bias);
+        let (standard, daylight) = match (rules.standard_date.month, rules.daylight_date.month) {
+            (0, 0) => (bias, bias),
+            (0, _) | (_, 0) => return err(Error::Malformed),
+            _ => (bias + i64::from(rules.standard_bias), bias + i64::from(rules.daylight_bias)),
+        };
+        let mut first = None;
+        for offset in [standard.min(daylight), standard.max(daylight)] {
+            let candidate = instant_at_bias(ticks, offset)?;
+            if self.at(candidate)?.local_time() == local {
+                if let Some(earlier) = first {
+                    return ok(Resolution::Repeated { earlier, later: candidate });
+                }
+                first = some(candidate);
+            }
+            if standard == daylight { break; }
+        }
+        ok(match first {
+            Some(instant) => Resolution::Unique(instant),
+            None => Resolution::Skipped,
+        })
+    }
+}

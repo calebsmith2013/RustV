@@ -1,0 +1,206 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Local Windows device and work-account registration. Read only the join
+//! kind. Do not copy the join record's certificate, IDs, user data or URLs.
+
+use super::{Error, domain, wide};
+use super::domain::{DomainChanges, Membership, PrimaryIdentity};
+use super::guid::Guid;
+use super::optional::{Library, Module};
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+
+/// Windows can report a work account on a machine with no Entra device join.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Registration { Unknown, Device, WorkAccount }
+
+/// Combined device membership for display. Registration alone is insufficient
+/// to establish a user's identity, permissions or device compliance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceJoin { Unknown, Neither, ActiveDirectory, Entra, Hybrid }
+
+/// The two local Windows queries are separate observations.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Status {
+    pub membership: Membership,
+    pub registration: option<Registration>,
+}
+
+/// Whether the independently read machine role and AD join status agree.
+/// JoinedWithoutName means that the role agrees but has no flat name to check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agreement { Unknown, Standalone, Joined, JoinedWithoutName, RoleMismatch, NameMismatch }
+
+/// Machine membership, domain names and default registration. No account
+/// identifiers, registration certificates or tenant details are copied.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Device {
+    status: Status,
+    primary: PrimaryIdentity,
+    agreement: Agreement,
+}
+
+/// The registration can change without affecting AD membership, including
+/// when the user adds a work account to a domain computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub membership: bool,
+    pub primary: DomainChanges,
+    pub registration: bool,
+    pub agreement: bool,
+    pub device_join: bool,
+}
+
+impl Device {
+    /// Bracket the role and registration calls with two local membership
+    /// readings. A change during capture returns Unavailable. Agreement
+    /// describes consistency across the independent APIs at read time.
+    pub fn capture() -> result<Self, Error> {
+        let membership = domain::membership()?;
+        let primary = domain::primary_identity()?;
+        let registration = registration()?;
+        if domain::membership()? != membership { return err(Error::Unavailable); }
+        Self::from_readings(Status { membership, registration }, primary)
+    }
+
+    /// Compare independent readings already held by the application.
+    /// This performs no Windows queries and preserves any disagreement.
+    pub fn from_readings(Status status, PrimaryIdentity primary) -> result<Self, Error> {
+        let _ = primary.joined_id()?;
+        let agreement = status.agreement(&primary)?;
+        ok(Self { status, primary, agreement })
+    }
+
+    /// Borrow both the classic and default work registration readings.
+    pub fn status(&self) -> &Status { &self.status }
+
+    /// Borrow the domain identity for comparison with an AD bookmark.
+    pub fn primary(&self) -> &PrimaryIdentity { &self.primary }
+
+    /// Check the primary role and name against the local AD join reading.
+    pub fn agreement(&self) -> Agreement { self.agreement }
+
+    /// Suppress a combined classification if the role and join API conflict.
+    pub fn device_join(&self) -> DeviceJoin {
+        match self.agreement {
+            Agreement::Unknown | Agreement::RoleMismatch | Agreement::NameMismatch => DeviceJoin::Unknown,
+            _ => self.status.device_join(),
+        }
+    }
+
+    /// Compare two snapshots without repeating a local registration query.
+    pub fn changes_since(&self, &Self before) -> Changes {
+        Changes {
+            membership: self.status.membership != before.status.membership,
+            primary: self.primary.changes_since(&before.primary),
+            registration: self.status.registration != before.status.registration,
+            agreement: self.agreement != before.agreement,
+            device_join: self.device_join() != before.device_join(),
+        }
+    }
+
+    /// Obtain all new readings before replacing the previous snapshot.
+    pub fn refresh(&mut self) -> result<Changes, Error> {
+        let next = Self::capture()?;
+        let changes = next.changes_since(self);
+        *self = next;
+        ok(changes)
+    }
+}
+
+impl Status {
+    /// Compare membership with an existing primary identity. Never use
+    /// the physical computer's DNS suffix to resolve a disagreement.
+    pub fn agreement(&self, &PrimaryIdentity primary) -> result<Agreement, Error> {
+        let role = &primary.primary;
+        ok(match &self.membership {
+            Membership::Unknown => Agreement::Unknown,
+            Membership::Unjoined | Membership::Workgroup(_) => {
+                if role.role.joined() { Agreement::RoleMismatch } else { Agreement::Standalone }
+            }
+            Membership::Domain(_) if !role.role.joined() => Agreement::RoleMismatch,
+            Membership::Domain(name) => match role.matches_flat(name)? {
+                Some(true) => Agreement::Joined,
+                Some(false) => Agreement::NameMismatch,
+                None => Agreement::JoinedWithoutName,
+            },
+        })
+    }
+
+    /// Report hybrid only when Windows reports both device joins. A work
+    /// account added to a domain computer leaves its device join unchanged.
+    pub fn device_join(&self) -> DeviceJoin {
+        let domain = match &self.membership {
+            Membership::Unknown => return DeviceJoin::Unknown,
+            Membership::Domain(_) => true,
+            Membership::Workgroup(_) | Membership::Unjoined => false,
+        };
+        let entra = match self.registration {
+            Some(Registration::Unknown) => return DeviceJoin::Unknown,
+            Some(Registration::Device) => true,
+            Some(Registration::WorkAccount) | None => false,
+        };
+        match (domain, entra) {
+            (true, true) => DeviceJoin::Hybrid,
+            (true, false) => DeviceJoin::ActiveDirectory,
+            (false, true) => DeviceJoin::Entra,
+            (false, false) => DeviceJoin::Neither,
+        }
+    }
+}
+
+// Only the first field of DSREG_JOIN_INFO is needed. Pass the original,
+// complete allocation back to NetFreeAadJoinInformation without resizing it.
+#[repr(C)]
+struct JoinHeader { kind: i32 }
+
+type GetJoin = unsafe extern "system" fn(*const u16, *mut *mut JoinHeader) -> i32;
+type FreeJoin = unsafe extern "system" fn(*mut JoinHeader);
+
+// A null tenant selects the default registration. If supplied, the caller
+// keeps the validated, terminated tenant GUID alive through the query.
+fn query(option<&[u16]> tenant) -> result<option<Registration>, Error> {
+    let module = Module::open(Library::NetApi)?;
+    let get = module.address(b"NetGetAadJoinInformation\0")?;
+    let free = module.address(b"NetFreeAadJoinInformation\0")?;
+    // SAFETY: both function pointers have the documented system ABI and are called
+    // only while the module is loaded. Only a successful, non-null result
+    // is dereferenced, and its allocation is freed before any further work.
+    unsafe {
+        let get = std::mem::transmute::<*const c_void, GetJoin>(get);
+        let free = std::mem::transmute::<*const c_void, FreeJoin>(free);
+        let mut data = null_mut();
+        let code = get(tenant.map_or(null(), |id| id.as_ptr()), &mut data);
+        if code != 0 { return err(Error::HResult(code)); }
+        if data.is_null() { return ok(none()); }
+        let kind = (*data).kind;
+        free(data);
+        match kind {
+            0 => ok(some(Registration::Unknown)),
+            1 => ok(some(Registration::Device)),
+            2 => ok(some(Registration::WorkAccount)),
+            _ => err(Error::Malformed),
+        }
+    }
+}
+
+/// Query the default registration on Windows 10 or later. Windows prefers
+/// the device join, then one of the current user's work accounts. No match
+/// returns none. Missing SDK exports return Error::Unavailable.
+pub fn registration() -> result<option<Registration>, Error> {
+    query(none())
+}
+
+/// Read local registration for one configured tenant. Require a nonzero
+/// 8-4-4-4-12 GUID so an empty identifier cannot select the default account.
+pub fn for_tenant(&str tenant) -> result<option<Registration>, Error> {
+    if Guid::parse(tenant)? == Guid::NIL { return err(Error::Invalid); }
+    let id = wide(tenant, 36)?;
+    query(some(&id))
+}
+
+/// Read AD membership and the default Entra registration for the local device.
+pub fn current() -> result<Status, Error> {
+    let membership = domain::membership()?;
+    ok(Status { membership, registration: registration()? })
+}

@@ -1,0 +1,176 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Resolve known folders through the Windows Shell, including redirected paths.
+
+use super::{Error, copy_wide};
+use super::guid::Guid;
+use std::ffi::{OsString, c_void};
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+use std::ptr::null_mut;
+
+/// File-system locations for the current user or the local Windows installation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Folder {
+    Profile, Desktop, Documents, Downloads, Pictures, Music, Videos, SavedGames,
+    LocalAppData, LocalAppDataLow, RoamingAppData, ProgramData, Public, Windows, System,
+    Contacts, Favorites, Templates, CommonTemplates, CameraRoll, SavedPictures, Screenshots,
+    PublicDesktop, PublicDocuments, PublicDownloads, PublicMusic, PublicPictures, PublicVideos,
+    Fonts, ProgramFiles, ProgramFilesCommon,
+}
+
+/// Select the configured location or an explicit default. A folder's
+/// current parent can itself have a different configured location.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source { Configured, DefaultAtCurrentParent, DefaultAtDefaultParent }
+
+// Use the platform SDK identifiers so their byte order comes from the SDK.
+#[link(name = "uuid", kind = "static", modifiers = "-bundle")]
+unsafe extern "C" {
+    static FOLDERID_Profile: Guid;
+    static FOLDERID_Desktop: Guid;
+    static FOLDERID_Documents: Guid;
+    static FOLDERID_Downloads: Guid;
+    static FOLDERID_Pictures: Guid;
+    static FOLDERID_Music: Guid;
+    static FOLDERID_Videos: Guid;
+    static FOLDERID_SavedGames: Guid;
+    static FOLDERID_LocalAppData: Guid;
+    static FOLDERID_LocalAppDataLow: Guid;
+    static FOLDERID_RoamingAppData: Guid;
+    static FOLDERID_ProgramData: Guid;
+    static FOLDERID_Public: Guid;
+    static FOLDERID_Windows: Guid;
+    static FOLDERID_System: Guid;
+    static FOLDERID_Contacts: Guid;
+    static FOLDERID_Favorites: Guid;
+    static FOLDERID_Templates: Guid;
+    static FOLDERID_CommonTemplates: Guid;
+    static FOLDERID_CameraRoll: Guid;
+    static FOLDERID_SavedPictures: Guid;
+    static FOLDERID_Screenshots: Guid;
+    static FOLDERID_PublicDesktop: Guid;
+    static FOLDERID_PublicDocuments: Guid;
+    static FOLDERID_PublicDownloads: Guid;
+    static FOLDERID_PublicMusic: Guid;
+    static FOLDERID_PublicPictures: Guid;
+    static FOLDERID_PublicVideos: Guid;
+    static FOLDERID_Fonts: Guid;
+    static FOLDERID_ProgramFiles: Guid;
+    static FOLDERID_ProgramFilesCommon: Guid;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    // Resolve the requested GUID and return a Shell-allocated UTF-16 path.
+    fn SHGetKnownFolderPath(*const Guid folder, u32 flags, *mut c_void token,
+        *mut *mut u16 path) -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    // Release Shell task memory on both successful and failed calls.
+    fn CoTaskMemFree(*mut c_void data);
+}
+
+pub(super) struct ShellPath(*mut u16);
+
+impl ShellPath {
+    // Own any allocation made through the output argument, even on failure.
+    pub(super) fn new() -> Self {
+        Self(null_mut())
+    }
+
+    // Provide a writable output slot for a single Shell call.
+    pub(super) fn output(&mut self) -> *mut *mut u16 {
+        &mut self.0
+    }
+
+    // Preserve the native units, including non-Unicode file names.
+    pub(super) fn finish(self, i32 status) -> result<PathBuf, Error> {
+        if status < 0 { return err(Error::HResult(status)); }
+        // SAFETY: on success the Shell supplies a terminated path in live storage.
+        let units = unsafe { copy_wide(self.0, 32766) }?;
+        if units.is_empty() { return err(Error::Malformed); }
+        let path = PathBuf::from(OsString::from_wide(&units));
+        if !path.is_absolute() { return err(Error::Malformed); }
+        ok(path)
+    }
+}
+
+impl Drop for ShellPath {
+    // Keep the returned pointer owned through native path conversion.
+    fn drop(&mut self) {
+        // SAFETY: the guard holds the unique pointer written by the Shell.
+        if !self.0.is_null() { unsafe { CoTaskMemFree(self.0.cast()); } }
+    }
+}
+
+impl Folder {
+    // Map a typed choice to one immutable KNOWNFOLDERID.
+    pub(super) fn id(self) -> &'static Guid {
+        // SAFETY: all symbols refer to aligned, process-lifetime SDK GUIDs.
+        unsafe {
+            match self {
+                Self::Profile => &FOLDERID_Profile,
+                Self::Desktop => &FOLDERID_Desktop,
+                Self::Documents => &FOLDERID_Documents,
+                Self::Downloads => &FOLDERID_Downloads,
+                Self::Pictures => &FOLDERID_Pictures,
+                Self::Music => &FOLDERID_Music,
+                Self::Videos => &FOLDERID_Videos,
+                Self::SavedGames => &FOLDERID_SavedGames,
+                Self::LocalAppData => &FOLDERID_LocalAppData,
+                Self::LocalAppDataLow => &FOLDERID_LocalAppDataLow,
+                Self::RoamingAppData => &FOLDERID_RoamingAppData,
+                Self::ProgramData => &FOLDERID_ProgramData,
+                Self::Public => &FOLDERID_Public,
+                Self::Windows => &FOLDERID_Windows,
+                Self::System => &FOLDERID_System,
+                Self::Contacts => &FOLDERID_Contacts,
+                Self::Favorites => &FOLDERID_Favorites,
+                Self::Templates => &FOLDERID_Templates,
+                Self::CommonTemplates => &FOLDERID_CommonTemplates,
+                Self::CameraRoll => &FOLDERID_CameraRoll,
+                Self::SavedPictures => &FOLDERID_SavedPictures,
+                Self::Screenshots => &FOLDERID_Screenshots,
+                Self::PublicDesktop => &FOLDERID_PublicDesktop,
+                Self::PublicDocuments => &FOLDERID_PublicDocuments,
+                Self::PublicDownloads => &FOLDERID_PublicDownloads,
+                Self::PublicMusic => &FOLDERID_PublicMusic,
+                Self::PublicPictures => &FOLDERID_PublicPictures,
+                Self::PublicVideos => &FOLDERID_PublicVideos,
+                Self::Fonts => &FOLDERID_Fonts,
+                Self::ProgramFiles => &FOLDERID_ProgramFiles,
+                Self::ProgramFilesCommon => &FOLDERID_ProgramFilesCommon,
+            }
+        }
+    }
+
+    /// Return the Shell identifier without querying its current path.
+    pub fn identifier(self) -> Guid { *self.id() }
+
+    /// Get one configured or default location. No directory is created or
+    /// checked. Older systems may lack a particular known folder.
+    pub fn resolve(self, Source source) -> result<PathBuf, Error> {
+        const DONT_VERIFY: u32 = 0x4000;
+        const DEFAULT_PATH: u32 = 0x0400;
+        const NOT_PARENT_RELATIVE: u32 = 0x0200;
+        let flags = DONT_VERIFY | match source {
+            Source::Configured => 0,
+            Source::DefaultAtCurrentParent => DEFAULT_PATH,
+            Source::DefaultAtDefaultParent => DEFAULT_PATH | NOT_PARENT_RELATIVE,
+        };
+        let mut output = ShellPath::new();
+        // SAFETY: the ID is static and a null token selects the current user.
+        // The guard owns any allocation even if the Shell returns an error.
+        let status = unsafe { SHGetKnownFolderPath(self.id(), flags, null_mut(), output.output()) };
+        output.finish(status)
+    }
+}
+
+/// Return the configured native path without creating or probing the directory.
+/// It may be redirected, offline or absent. Preserve all Windows path units.
+pub fn path(Folder folder) -> result<PathBuf, Error> {
+    folder.resolve(Source::Configured)
+}

@@ -1,0 +1,471 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Bounded, named text tables for native Windows and directory applications.
+//! An unquoted empty cell is absent. A quoted empty cell is present and empty.
+//! Input positions refer to the original decoded UTF-8 text, including a BOM.
+
+use super::{Error, MergeChoice, MergeState, merge, text_index};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_ROWS: usize = 8192;
+const MAX_COLUMNS: usize = 64;
+const MAX_CELLS: usize = 131072;
+const MAX_FIELD: usize = 96 * 1024;
+
+/// A single ASCII separator. No dialect inference or separator directives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Separator { Comma, Semicolon, Tab, Pipe }
+
+impl Separator {
+    /// Read an explicitly selected Windows list separator.
+    pub fn parse(&str value) -> result<Self, Error> {
+        match value {
+            "," => ok(Self::Comma),
+            ";" => ok(Self::Semicolon),
+            "\t" => ok(Self::Tab),
+            "|" => ok(Self::Pipe),
+            _ => err(Error::Invalid),
+        }
+    }
+
+    /// Return the literal delimiter for display.
+    pub fn character(self) -> char {
+        match self { Self::Comma => ',', Self::Semicolon => ';', Self::Tab => '\t', Self::Pipe => '|' }
+    }
+}
+
+/// Literal preserves all input characters. Apostrophe adds one leading
+/// apostrophe to every present cell, including headers and phone numbers.
+/// Select the same mode on read. Spreadsheet applications can reinterpret
+/// CSV data independently, so always import external data as text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode { Literal, Apostrophe }
+
+/// Physical line, record and column numbers start at one. The header is
+/// record one. Whole-file size failures have no position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub line: option<usize>,
+    pub record: option<usize>,
+    pub column: option<usize>,
+    pub error: Error,
+}
+
+impl Problem {
+    // Keep raw values, including rejected headers, out of all errors.
+    fn at(usize line, usize record, usize column, Error error) -> Self {
+        Self { line: some(line), record: some(record), column: some(column), error }
+    }
+}
+
+impl std::fmt::Display for Problem {
+    // Report the physical location, including a continuation line inside a field.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> output) -> std::fmt::Result {
+        match (self.line, self.record, self.column) {
+            (Some(line), Some(record), Some(column)) =>
+                write!(output, "table line {line}, record {record}, column {column} ({:?})", self.error),
+            _ => write!(output, "table ({:?})", self.error),
+        }
+    }
+}
+
+impl std::error::Error for Problem {}
+
+/// The original span includes any enclosing quotes and text prefix.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Cell {
+    pub line: usize,
+    pub span: Range<usize>,
+    content_start: usize,
+    value: option<text>,
+}
+
+impl Cell {
+    /// Borrow the unescaped value. An absent cell yields none.
+    pub fn value(&self) -> option<&str> { self.value.as_deref() }
+
+    /// Translate matches or template references within the unescaped
+    /// value back into original document ranges. Absent cells have no map.
+    pub fn value_map(&self) -> option<text_index::ValueMap<'_>> {
+        self.value().map(|value| text_index::ValueMap::new(value, self.content_start, self.line, some('\x22')))
+    }
+
+    /// Locate the whole encoded cell using an index of the source document.
+    /// This includes quotes, doubled quotes and any literal line breaks.
+    pub fn selection(&self, &text_index::Index<'_> source) -> result<text_index::Selection, Error> {
+        source.bytes(self.span.clone())
+    }
+}
+
+/// An immutable rectangular table. Row zero is the first data record.
+pub struct Table {
+    header: Vec<Cell>,
+    names: BTreeMap<text, usize>,
+    rows: Vec<Vec<Cell>>,
+}
+
+// Every header is explicit. Comparisons use the exact Unicode spelling.
+fn header(&str name) -> result<(), Error> {
+    if name.len() > 1024 { return err(Error::Limit); }
+    if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) {
+        return err(Error::Invalid);
+    }
+    ok(())
+}
+
+/// Validate a complete application-supplied column selection.
+pub fn headings(&[&str] labels) -> result<(), Error> {
+    if labels.is_empty() { return err(Error::Invalid); }
+    if labels.len() > MAX_COLUMNS { return err(Error::Limit); }
+    for (index, &name) in labels.iter().enumerate() {
+        header(name)?;
+        if labels[..index].contains(&name) { return err(Error::Invalid); }
+    }
+    ok(())
+}
+
+// Validate the same decoded field on import and export. Quoted newlines
+// preserve their exact representation. A carriage return must precede LF.
+fn validate(&str value) -> result<(), Error> {
+    if value.len() > MAX_FIELD { return err(Error::Limit); }
+    if value.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n')) {
+        return err(Error::Invalid);
+    }
+    if value.match_indices('\r').any(|(i, _)| value.as_bytes().get(i + 1) != some(&b'\n')) {
+        return err(Error::Invalid);
+    }
+    ok(())
+}
+
+struct Reader<'a> {
+    input: &'a str,
+    offset: usize,
+    line: usize,
+    delimiter: u8,
+    mode: Mode,
+}
+
+impl Reader<'_> {
+    // Only ASCII punctuation can delimit fields. Slice after scanning it
+    // so all byte offsets are also UTF-8 scalar boundaries.
+    fn cell(&mut self) -> result<Cell, Error> {
+        let line = self.line;
+        let start = self.offset;
+        let bytes = self.input.as_bytes();
+        let quoted = bytes.get(start) == some(&b'\x22');
+        if quoted { self.offset += 1; }
+        loop {
+            if self.offset - start > 2 * MAX_FIELD + 3 { return err(Error::Limit); }
+            let Some(&byte) = bytes.get(self.offset) else {
+                if quoted { return err(Error::Invalid); }
+                break;
+            };
+            if byte == b'\x22' {
+                if !quoted { return err(Error::Invalid); }
+                self.offset += 1;
+                if bytes.get(self.offset) != some(&b'\x22') { break; }
+            } else if !quoted && (byte == self.delimiter || matches!(byte, b'\n' | b'\r')) {
+                break;
+            } else if byte == b'\n' {
+                self.line += 1;
+            } else if byte == 0 || (byte == b'\r' && bytes.get(self.offset + 1) != some(&b'\n')) {
+                return err(Error::Invalid);
+            }
+            self.offset += 1;
+        }
+        let span = start..self.offset;
+        if span.is_empty() { return ok(Cell { line, span, content_start: start, value: none() }); }
+        let raw = if quoted { &self.input[start + 1..self.offset - 1] } else { &self.input[span.clone()] };
+        let raw = match self.mode {
+            Mode::Literal => raw,
+            Mode::Apostrophe => raw.strip_prefix('\'').ok_or(Error::Invalid)?,
+        };
+        let content_start = self.offset - raw.len() - usize::from(quoted);
+        let value = if quoted { raw.replace("\"\"", "\"") } else { raw.to_owned() };
+        validate(&value)?;
+        ok(Cell { line, span, content_start, value: some(value) })
+    }
+
+    // Preserve empty trailing cells, including a final delimiter at EOF.
+    fn record(&mut self, usize number, option<usize> width) -> result<Vec<Cell>, Problem> {
+        let mut cells = Vec::new();
+        loop {
+            let column = cells.len() + 1;
+            if column > MAX_COLUMNS { return err(Problem::at(self.line, number, column, Error::Limit)); }
+            if width.is_some_and(|size| column > size) {
+                return err(Problem::at(self.line, number, column, Error::Invalid));
+            }
+            let cell = self.cell().map_err(|error| Problem::at(self.line, number, column, error))?;
+            cells.push(cell);
+            let bytes = self.input.as_bytes();
+            let Some(&next) = bytes.get(self.offset) else { break; };
+            if next == self.delimiter {
+                self.offset += 1;
+                continue;
+            }
+            if next == b'\r' && bytes.get(self.offset + 1) == some(&b'\n') { self.offset += 1; }
+            if bytes[self.offset] != b'\n' {
+                return err(Problem::at(self.line, number, column, Error::Invalid));
+            }
+            self.offset += 1;
+            self.line += 1;
+            break;
+        }
+        if width.is_some_and(|size| cells.len() != size) {
+            let line = cells.last().map_or(self.line, |cell| cell.line);
+            return err(Problem::at(line, number, cells.len() + 1, Error::Invalid));
+        }
+        ok(cells)
+    }
+}
+
+impl Table {
+    /// Require a nonempty unique header, at most 64 columns, 8192 data
+    /// rows and 131072 data cells in eight MiB. A single BOM is accepted.
+    /// Neither unquoted quotes nor whitespace following a closing quote
+    /// are silently repaired. Malformed input returns no partial table.
+    pub fn parse(&str input, Separator separator, Mode mode) -> result<Self, Problem> {
+        if input.len() > MAX_BYTES {
+            return err(Problem { line: none(), record: none(), column: none(), error: Error::Limit });
+        }
+        let offset = if input.starts_with('\u{feff}') { 3 } else { 0 };
+        let mut reader = Reader { input, offset, line: 1, delimiter: separator.character() as u8, mode };
+        let labels = reader.record(1, none())?;
+        let mut names = BTreeMap::new();
+        for (column, cell) in labels.iter().enumerate() {
+            let value = cell.value().unwrap_or_default();
+            header(value).map_err(|error| Problem::at(cell.line, 1, column + 1, error))?;
+            if names.insert(value.to_owned(), column).is_some() {
+                return err(Problem::at(cell.line, 1, column + 1, Error::Invalid));
+            }
+        }
+        let mut rows = Vec::new();
+        while reader.offset < input.len() {
+            if rows.len() == MAX_ROWS || (rows.len() + 1) * labels.len() > MAX_CELLS {
+                return err(Problem::at(reader.line, rows.len() + 2, 1, Error::Limit));
+            }
+            rows.push(reader.record(rows.len() + 2, some(labels.len()))?);
+        }
+        ok(Self { header: labels, names, rows })
+    }
+
+    /// Return the header cells in source order.
+    pub fn header(&self) -> &[Cell] { &self.header }
+
+    /// Look up an exact header name without interpreting it as a directory
+    /// attribute, environment variable, file name or formula.
+    pub fn column(&self, &str name) -> option<usize> { self.names.get(name).copied() }
+
+    /// Resolve distinct requested columns in caller order. Extra columns
+    /// remain unselected, and a missing requested header fails the mapping.
+    pub fn columns(&self, &[&str] labels) -> result<Vec<usize>, Error> {
+        headings(labels)?;
+        labels.iter().map(|name| self.column(name).ok_or(Error::Invalid)).collect()
+    }
+
+    /// Borrow all data rows, excluding the header.
+    pub fn rows(&self) -> &[Vec<Cell>] { &self.rows }
+
+    /// Distinguish invalid coordinates from a valid but absent field.
+    pub fn cell(&self, usize row, usize column) -> result<&Cell, Error> {
+        self.rows.get(row).and_then(|cells| cells.get(column)).ok_or(Error::Invalid)
+    }
+
+    /// Prepare a new table in another dialect without changing cell values
+    /// or the source positions of this reading.
+    pub fn render(&self, Separator separator, Mode mode) -> result<text, Error> {
+        let labels: Vec<_> = self.header.iter().map(|cell| cell.value().unwrap_or_default()).collect();
+        let mut writer = Writer::new(&labels, separator, mode)?;
+        for row in &self.rows {
+            let cells: Vec<_> = row.iter().map(Cell::value).collect();
+            writer.push(&cells)?;
+        }
+        ok(writer.finish())
+    }
+}
+
+// Encode one present cell. Absent cells have no representation between
+// delimiters. Both complete exports and local edits use this exact dialect.
+fn encode_cell(&mut text output, &str input, Mode mode) -> result<(), Error> {
+    validate(input)?;
+    output.push('\x22');
+    if mode == Mode::Apostrophe { output.push('\''); }
+    for ch in input.chars() {
+        if ch == '\x22' { output.push('\x22'); }
+        output.push(ch);
+    }
+    output.push('\x22');
+    ok(())
+}
+
+/// Retain the original text for small edits. Unselected cells and original
+/// line endings can then be copied byte-for-byte, including the header.
+pub struct View<'a> {
+    source: &'a str,
+    table: Table,
+    separator: Separator,
+    mode: Mode,
+}
+
+/// A proposal for one data cell in the current view. Row positions refer
+/// only to this view. Supply the prior value separately for conflict review.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Edit<'a> {
+    pub row: usize,
+    pub column: &'a str,
+    pub common: option<&'a str>,
+    pub incoming: option<&'a str>,
+}
+
+/// An edit that differed on at least one side. The original proposal index
+/// stays stable even if other edits had no effect.
+pub struct Change<'a> {
+    pub index: usize,
+    pub edit: Edit<'a>,
+    pub current: &'a Cell,
+    pub state: MergeState,
+}
+
+/// Keep the exact view, its decoded cells and the proposed values together.
+pub struct Review<'a> {
+    source: &'a str,
+    mode: Mode,
+    single_column: bool,
+    changes: Vec<Change<'a>>,
+}
+
+impl<'a> View<'a> {
+    /// Parse one immutable document and retain its original spelling.
+    pub fn parse(&'a str source, Separator separator, Mode mode) -> result<Self, Problem> {
+        let table = Table::parse(source, separator, mode)?;
+        ok(Self { source, table, separator, mode })
+    }
+
+    /// Use the same decoded table for contact or environment selection.
+    pub fn table(&self) -> &Table { &self.table }
+
+    /// The delimiter used for this reading, retained across edit reviews.
+    pub fn separator(&self) -> Separator { self.separator }
+
+    /// How the cell contents were decoded, including any text prefixes.
+    pub fn mode(&self) -> Mode { self.mode }
+
+    /// Review up to 8192 distinct positions. Comparisons preserve case,
+    /// punctuation and the distinction between absence and empty text.
+    pub fn review<'b>(&'b self, &[Edit<'b>] edits) -> result<Review<'b>, Error> {
+        if edits.len() > MAX_ROWS { return err(Error::Limit); }
+        let mut seen = BTreeSet::new();
+        let mut changes = Vec::new();
+        let mut budget = 2 * MAX_BYTES;
+        for (index, &edit) in edits.iter().enumerate() {
+            header(edit.column)?;
+            let column = self.table.column(edit.column).ok_or(Error::Invalid)?;
+            if !seen.insert((edit.row, column)) { return err(Error::Invalid); }
+            let current = self.table.cell(edit.row, column)?;
+            for value in [edit.common, edit.incoming].into_iter().flatten() {
+                budget = budget.checked_sub(value.len()).ok_or(Error::Limit)?;
+                validate(value)?;
+            }
+            if let Some(state) = MergeState::compare(&edit.common, &current.value(), &edit.incoming) {
+                changes.push(Change { index, edit, current, state });
+            }
+        }
+        ok(Review { source: self.source, mode: self.mode,
+            single_column: self.table.header.len() == 1, changes })
+    }
+}
+
+impl<'a> Review<'a> {
+    /// Borrow the original document to which all cell spans refer.
+    pub fn source(&self) -> &'a str { self.source }
+
+    /// Changes in input order, omitting identical three-way comparisons.
+    pub fn changes(&self) -> &[Change<'a>] { &self.changes }
+
+    /// Resolve each conflict by its original edit index. Requote only
+    /// changed values, leaving equivalent current tokens exactly as read.
+    pub fn resolve(&self, &[(usize, MergeChoice)] choices) -> result<text, Error> {
+        let rows = self.changes.iter().map(|change| (change.index, change.state));
+        let decisions = merge::plan(rows, choices)?;
+        let mut selected = Vec::new();
+        for (change, decision) in self.changes.iter().zip(decisions) {
+            let current = change.current.value();
+            let value = decision.select(change.edit.common, current, change.edit.incoming);
+            if value != current { selected.push((&change.current.span, value)); }
+        }
+        selected.sort_unstable_by_key(|(span, _)| span.start);
+        let mut output = String::with_capacity(self.source.len());
+        let mut previous = 0;
+        for (span, value) in selected {
+            output.push_str(&self.source[previous..span.start]);
+            if let Some(value) = value {
+                encode_cell(&mut output, value, self.mode)?;
+            } else if self.single_column && span.end == self.source.len() {
+                // Without a terminator the last absent one-column record
+                // would disappear entirely on a subsequent parse.
+                let ending = if self.source[..span.start].ends_with("\r\n") { "\r\n" } else { "\n" };
+                output.push_str(ending);
+            }
+            if output.len() > MAX_BYTES { return err(Error::Limit); }
+            previous = span.end;
+        }
+        let tail = &self.source[previous..];
+        if tail.len() > MAX_BYTES - output.len() { return err(Error::Limit); }
+        output.push_str(tail);
+        ok(output)
+    }
+}
+
+/// A complete header and zero or more CRLF-terminated rows. Each row is
+/// validated in a temporary buffer before the preview is extended.
+pub struct Writer {
+    width: usize,
+    count: usize,
+    separator: Separator,
+    mode: Mode,
+    content: text,
+}
+
+impl Writer {
+    /// Require nonempty, unique header names, just like Table::parse.
+    pub fn new(&[&str] labels, Separator separator, Mode mode) -> result<Self, Error> {
+        headings(labels)?;
+        let mut writer = Self { width: labels.len(), count: 0, separator, mode, content: String::new() };
+        let fields: Vec<_> = labels.iter().copied().map(Some).collect();
+        writer.record(&fields)?;
+        ok(writer)
+    }
+
+    // Quote every present cell. Only absence produces a bare empty field.
+    fn record(&mut self, &[option<&str>] cells) -> result<(), Error> {
+        if cells.len() != self.width { return err(Error::Invalid); }
+        let mut row = String::new();
+        for (position, value) in cells.iter().enumerate() {
+            if position > 0 { row.push(self.separator.character()); }
+            if let Some(input) = value { encode_cell(&mut row, input, self.mode)?; }
+            if row.len() + 2 > MAX_BYTES - self.content.len() { return err(Error::Limit); }
+        }
+        row.push_str("\r\n");
+        self.content.push_str(&row);
+        ok(())
+    }
+
+    /// Append one row. A malformed input leaves the whole preview unchanged.
+    pub fn push(&mut self, &[option<&str>] cells) -> result<(), Error> {
+        if self.count == MAX_ROWS || (self.count + 1) * self.width > MAX_CELLS { return err(Error::Limit); }
+        self.record(cells)?;
+        self.count += 1;
+        ok(())
+    }
+
+    /// Return the number of data rows, excluding the header.
+    pub fn count(&self) -> usize { self.count }
+
+    /// Preview exactly what will be returned by finish, without a BOM.
+    pub fn as_str(&self) -> &str { &self.content }
+
+    /// Hand the UTF-8 table to the application's chosen file or encoding API.
+    pub fn finish(self) -> text { self.content }
+}

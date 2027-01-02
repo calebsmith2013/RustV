@@ -1,0 +1,465 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows regional preferences for display. These can differ from the UI language.
+
+use super::{Error, decoded, last_error, wide};
+use super::calendar::{FirstWeek, WeekRules};
+use super::regions::Code;
+use super::timezone::{Calendar, DateTime};
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+use std::time::Duration;
+
+const LOCALE_NAME_MAX_LENGTH: usize = 85;
+const NO_USER_OVERRIDE: u32 = 0x80000000;
+
+// Keep numeric, binary and font-signature requests out of the text reader.
+#[repr(u32)]
+enum Setting {
+    DisplayName = 0x02,
+    Name = 0x5c,
+    Region = 0x5a,
+    Neutral = 0x71,
+    EnglishName = 0x72,
+    NativeName = 0x73,
+    Parent = 0x6d,
+    ReadingLayout = 0x70,
+    ListSeparator = 0x0c,
+    DecimalSeparator = 0x0e,
+    ThousandsSeparator = 0x0f,
+    Grouping = 0x10,
+    CurrencySymbol = 0x14,
+    CurrencyCode = 0x15,
+    ShortDate = 0x1f,
+    Time = 0x1003,
+    PaperSize = 0x100a,
+    FirstWeekday = 0x100c,
+    FirstWeek = 0x100d,
+}
+
+/// Windows text layout preferences, including the two vertical column orders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    LeftToRight,
+    RightToLeft,
+    VerticalRightToLeftOrHorizontal,
+    VerticalLeftToRight,
+}
+
+/// Canonical locale name and labels for a language or region picker.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Description {
+    pub name: text,
+    pub localized_name: text,
+    pub english_name: text,
+    pub native_name: text,
+    pub parent: option<text>,
+    pub layout: Layout,
+}
+
+/// Natural ordering ignores linguistic case and compares digits as numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort { Standard, IgnoreCase, Natural }
+
+/// Select a locale-aware display case mapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Case { Lower = 0x0100, Upper = 0x0200 }
+
+/// A validated, named Windows locale. Its formatting methods use the locale's
+/// defaults independently of the current user's custom formatting overrides.
+#[derive(Clone)]
+pub struct Locale {
+    name: Vec<u16>,
+}
+
+/// Windows enumerates the first day of the week starting with Monday.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+
+/// Select a Windows regional date pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum DateStyle { Short = 1, Long = 2, YearMonth = 8 }
+
+/// Keep the user's clock convention, optionally suppressing seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum TimeStyle { Default = 0, NoSeconds = 2 }
+
+/// Currency uses the selected region's currency symbol and fraction digits.
+/// Both styles use Windows display rounding and grouping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberStyle { Decimal, Currency }
+
+/// Date and time patterns use Windows syntax. User overrides apply to user_formats.
+/// Group sizes use the Windows convention where a trailing zero repeats the last size.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Formats {
+    pub decimal_separator: text,
+    pub thousands_separator: text,
+    pub grouping: text,
+    pub list_separator: text,
+    pub currency_symbol: text,
+    pub currency_code: text,
+    pub short_date: text,
+    pub time: text,
+    pub first_weekday: Weekday,
+}
+
+impl Formats {
+    /// Select an exact supported delimiter from this formatting snapshot.
+    /// A custom separator outside the table dialects requires an explicit
+    /// application choice. No fallback to comma is assumed.
+    pub fn table_separator(&self) -> result<super::tables::Separator, Error> {
+        super::tables::Separator::parse(&self.list_separator)
+    }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Determine whether Windows supports a named regional locale.
+    fn IsValidLocaleName(*const u16 name) -> i32;
+    // Obtain an identifier for older Windows APIs that require a LANGID.
+    fn LocaleNameToLCID(*const u16 name, u32 flags) -> u32;
+    // Generate an opaque sort key. With LCMAP_SORTKEY the output size is bytes.
+    fn LCMapStringEx(*const u16 locale, u32 flags, *const u16 input, i32 length,
+        *mut u16 destination, i32 capacity, *mut c_void version, *mut c_void reserved,
+        isize sort_handle) -> i32;
+    // Read the user's regional locale name.
+    fn GetUserDefaultLocaleName(*mut u16 buffer, i32 capacity) -> i32;
+    // Read the Windows installation's system locale name.
+    fn GetSystemDefaultLocaleName(*mut u16 buffer, i32 capacity) -> i32;
+    // Read a single string setting, including the terminating NUL in its count.
+    fn GetLocaleInfoEx(*const u16 name, u32 field, *mut u16 buffer, i32 capacity) -> i32;
+    // Format the calendar date using one locale pattern and no alternate calendar.
+    fn GetDateFormatEx(*const u16 name, u32 flags, *const Calendar date,
+        *const u16 pattern, *mut u16 buffer, i32 capacity, *const u16 calendar) -> i32;
+    // Format the civil time with the user's regional clock settings.
+    fn GetTimeFormatEx(*const u16 name, u32 flags, *const Calendar time,
+        *const u16 pattern, *mut u16 buffer, i32 capacity) -> i32;
+    // A null calendar selects the elapsed count in 100-nanosecond units.
+    fn GetDurationFormatEx(*const u16 name, u32 flags, *const Calendar duration, u64 ticks,
+        *const u16 pattern, *mut u16 buffer, i32 capacity) -> i32;
+    // Accept invariant decimal text. A null NUMBERFMTW selects regional defaults.
+    fn GetNumberFormatEx(*const u16 name, u32 flags, *const u16 decimal,
+        *const c_void format, *mut u16 buffer, i32 capacity) -> i32;
+    // A null CURRENCYFMTW selects the region's built-in currency formatting.
+    fn GetCurrencyFormatEx(*const u16 name, u32 flags, *const u16 decimal,
+        *const c_void format, *mut u16 buffer, i32 capacity) -> i32;
+}
+
+// The locale and formatting APIs count the terminator or return zero on error.
+fn value(&[u16] buffer, i32 count) -> result<text, Error> {
+    if count == 0 { return err(last_error()); }
+    if count < 0 { return err(Error::Malformed); }
+    decoded(buffer, count as usize - 1)
+}
+
+/// Read the current user's default locale name.
+pub fn user() -> result<text, Error> {
+    let mut buffer = [0u16; LOCALE_NAME_MAX_LENGTH];
+    // SAFETY: capacity is the full writable buffer length in UTF-16 units.
+    let count = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    value(&buffer, count)
+}
+
+/// Read the system locale independently of the current user's settings.
+pub fn system() -> result<text, Error> {
+    let mut buffer = [0u16; LOCALE_NAME_MAX_LENGTH];
+    // SAFETY: capacity is the full writable buffer length in UTF-16 units.
+    let count = unsafe { GetSystemDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    value(&buffer, count)
+}
+
+// A null name selects the user's default. Named locales retain their defaults.
+fn selection(option<&Locale> locale) -> (*const u16, u32) {
+    match locale {
+        Some(locale) => (locale.name.as_ptr(), NO_USER_OVERRIDE),
+        None => (null(), 0),
+    }
+}
+
+// Request only text selectors and hold the locale through the call.
+fn read_setting(option<&Locale> locale, Setting field) -> result<text, Error> {
+    let (name, flags) = selection(locale);
+    let mut buffer = [0u16; 256];
+    // SAFETY: all callers supply a Windows string selector without numeric flags.
+    let count = unsafe { GetLocaleInfoEx(name, flags | field as u32, buffer.as_mut_ptr(),
+        buffer.len() as i32) };
+    value(&buffer, count)
+}
+
+// LOCALE_IPAPERSIZE may name a paper size outside the four common choices.
+pub(super) fn paper_code(option<&Locale> locale) -> result<u32, Error> {
+    let raw = read_setting(locale, Setting::PaperSize)?;
+    if !raw.bytes().all(|byte| byte.is_ascii_digit()) { return err(Error::Malformed); }
+    raw.parse().map_err(|_| Error::Malformed)
+}
+
+// Both calendar views and format descriptions use Monday-based Windows indices.
+fn first_day(option<&Locale> locale) -> result<Weekday, Error> {
+    ok(match read_setting(locale, Setting::FirstWeekday)?.as_str() {
+        "0" => Weekday::Monday,
+        "1" => Weekday::Tuesday,
+        "2" => Weekday::Wednesday,
+        "3" => Weekday::Thursday,
+        "4" => Weekday::Friday,
+        "5" => Weekday::Saturday,
+        "6" => Weekday::Sunday,
+        _ => return err(Error::Malformed),
+    })
+}
+
+// Read only the two regional choices needed for a Gregorian calendar.
+pub(super) fn week_rules(option<&Locale> locale) -> result<WeekRules, Error> {
+    let first_day = first_day(locale)?;
+    let first_week = match read_setting(locale, Setting::FirstWeek)?.as_str() {
+        "0" => FirstWeek::JanuaryFirst,
+        "1" => FirstWeek::Full,
+        "2" => FirstWeek::FourDays,
+        _ => return err(Error::Malformed),
+    };
+    ok(WeekRules { first_day, first_week })
+}
+
+// Read all number and calendar fields from the same locale selection.
+fn formats(option<&Locale> locale) -> result<Formats, Error> {
+    let setting = |field| read_setting(locale, field);
+    let first_weekday = first_day(locale)?;
+    ok(Formats {
+        decimal_separator: setting(Setting::DecimalSeparator)?,
+        thousands_separator: setting(Setting::ThousandsSeparator)?,
+        grouping: setting(Setting::Grouping)?,
+        list_separator: setting(Setting::ListSeparator)?,
+        currency_symbol: setting(Setting::CurrencySymbol)?,
+        currency_code: setting(Setting::CurrencyCode)?,
+        short_date: setting(Setting::ShortDate)?,
+        time: setting(Setting::Time)?,
+        first_weekday,
+    })
+}
+
+// Format the civil fields without applying a second time zone conversion.
+fn format_date(option<&Locale> locale, &DateTime civil, DateStyle style) -> result<text, Error> {
+    let (name, flags) = selection(locale);
+    let mut buffer = [0u16; 512];
+    let fields = civil.calendar();
+    // SAFETY: name is null or terminated, fields is a live SYSTEMTIME and
+    // the pattern and reserved calendar pointers are null.
+    let count = unsafe { GetDateFormatEx(name, flags | style as u32, &fields, null(),
+        buffer.as_mut_ptr(), buffer.len() as i32, null()) };
+    value(&buffer, count)
+}
+
+// Use the selected clock pattern with optional seconds suppression.
+fn format_time(option<&Locale> locale, &DateTime civil, TimeStyle style) -> result<text, Error> {
+    let (name, flags) = selection(locale);
+    let mut buffer = [0u16; 512];
+    let fields = civil.calendar();
+    // SAFETY: name is null or terminated. The output has the given capacity.
+    let count = unsafe { GetTimeFormatEx(name, flags | style as u32, &fields, null(),
+        buffer.as_mut_ptr(), buffer.len() as i32) };
+    value(&buffer, count)
+}
+
+// Treat elapsed time independently from the wall clock and time zone.
+fn format_duration(option<&Locale> locale, Duration elapsed) -> result<text, Error> {
+    let ticks = u64::try_from(elapsed.as_nanos() / 100).map_err(|_| Error::Limit)?;
+    let (name, flags) = selection(locale);
+    let mut buffer = [0u16; 512];
+    // SAFETY: the locale name is live or null. Both optional input pointers
+    // are null and the output has the given capacity in UTF-16 units.
+    let count = unsafe { GetDurationFormatEx(name, flags, null(), ticks, null(),
+        buffer.as_mut_ptr(), buffer.len() as i32) };
+    value(&buffer, count)
+}
+
+// Keep the decimal spelling intact through the API call. Neither a localized
+// separator nor floating point conversion should affect the input magnitude.
+fn format_number(option<&Locale> locale, &str decimal, NumberStyle style) -> result<text, Error> {
+    if decimal.len() > 128 { return err(Error::Limit); }
+    let unsigned = decimal.strip_prefix('-').unwrap_or(decimal);
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let valid = match unsigned.split_once('.') {
+        Some((whole, fraction)) => digits(whole) && digits(fraction),
+        None => digits(unsigned),
+    };
+    if !valid { return err(Error::Invalid); }
+    let input = wide(decimal, 128)?;
+    let (name, flags) = selection(locale);
+    let mut buffer = [0u16; 1024];
+    let capacity = buffer.len() as i32;
+    // SAFETY: input is terminated, formatting structures are null, and
+    // storage for the result is disjoint from all inputs.
+    let count = unsafe {
+        match style {
+            NumberStyle::Decimal => GetNumberFormatEx(name, flags, input.as_ptr(),
+                null(), buffer.as_mut_ptr(), capacity),
+            NumberStyle::Currency => GetCurrencyFormatEx(name, flags, input.as_ptr(),
+                null(), buffer.as_mut_ptr(), capacity),
+        }
+    };
+    value(&buffer, count)
+}
+
+/// Read the user's number, currency and calendar preferences including overrides.
+pub fn user_formats() -> result<Formats, Error> {
+    formats(none())
+}
+
+/// Display the supplied date using the user's calendar preferences.
+pub fn date(&DateTime civil, DateStyle style) -> result<text, Error> {
+    format_date(none(), civil, style)
+}
+
+/// Display the supplied clock fields. Show offset_minutes separately to
+/// distinguish repeated local times.
+pub fn time(&DateTime civil, TimeStyle style) -> result<text, Error> {
+    format_time(none(), civil, style)
+}
+
+/// Display elapsed time using the user's duration pattern. Input is rounded
+/// down to a whole Windows tick before formatting.
+pub fn duration(Duration elapsed) -> result<text, Error> {
+    format_duration(none(), elapsed)
+}
+
+/// Display a decimal using current user overrides. Accept up to 128 ASCII
+/// characters with a leading optional minus, digits and optional dot followed
+/// by digits. Currency changes presentation only, without converting amounts.
+pub fn number(&str decimal, NumberStyle style) -> result<text, Error> {
+    format_number(none(), decimal, style)
+}
+
+impl Locale {
+    /// Select a Windows locale name without changing thread or process settings.
+    pub fn new(&str name) -> result<Self, Error> {
+        if name.is_empty() { return err(Error::Invalid); }
+        let name = wide(name, LOCALE_NAME_MAX_LENGTH - 1)?;
+        // SAFETY: name is a bounded, terminated UTF-16 string.
+        if unsafe { IsValidLocaleName(name.as_ptr()) } == 0 { return err(Error::Invalid); }
+        ok(Self { name })
+    }
+
+    // Keep the original terminated name alive for other NLS operations.
+    pub(super) fn wide_name(&self) -> &[u16] { &self.name }
+
+    /// Resolve a resource LANGID. Custom locale placeholders cannot identify
+    /// a specific translation, so return none instead of guessing a language.
+    pub fn language_id(&self) -> result<option<u16>, Error> {
+        const ALLOW_NEUTRAL_NAMES: u32 = 0x08000000;
+        // SAFETY: the validated locale name stays live throughout this call.
+        let id = unsafe { LocaleNameToLCID(self.name.as_ptr(), ALLOW_NEUTRAL_NAMES) };
+        if id == 0 { return err(last_error()); }
+        match id as u16 {
+            0 | 0x0c00 | 0x1000 | 0x1400 => ok(none()),
+            language => ok(some(language)),
+        }
+    }
+
+    /// Read the territory of a specific locale. A neutral language has no
+    /// chosen region even when Windows could infer a default territory.
+    pub fn region(&self) -> result<option<Code>, Error> {
+        match read_setting(some(self), Setting::Neutral)?.as_str() {
+            "1" => return ok(none()),
+            "0" => (),
+            _ => return err(Error::Malformed),
+        }
+        let value = read_setting(some(self), Setting::Region)?;
+        if value.is_empty() || value.eq_ignore_ascii_case("XX") { return ok(none()); }
+        Code::parse(&value).map(Some).map_err(|_| Error::Malformed)
+    }
+
+    /// Convert display text with this locale's linguistic casing rules.
+    /// The result can have a different length from the input.
+    pub fn change_case(&self, &str input, Case case) -> result<text, Error> {
+        const LINGUISTIC_CASING: u32 = 0x01000000;
+        if input.is_empty() { return ok(String::new()); }
+        let source = wide(input, 32767)?;
+        let flags = LINGUISTIC_CASING | case as u32;
+        // SAFETY: both inputs are terminated. A zero capacity measures the
+        // required UTF-16 units including the final NUL.
+        let length = unsafe { LCMapStringEx(self.name.as_ptr(), flags, source.as_ptr(), -1,
+            null_mut(), 0, null_mut(), null_mut(), 0) };
+        if length == 0 { return err(last_error()); }
+        if length < 0 { return err(Error::Malformed); }
+        if length > 32768 { return err(Error::Limit); }
+        let mut buffer = vec![0u16; length as usize];
+        // SAFETY: the separate destination holds the measured number of units.
+        let written = unsafe { LCMapStringEx(self.name.as_ptr(), flags, source.as_ptr(), -1,
+            buffer.as_mut_ptr(), length, null_mut(), null_mut(), 0) };
+        value(&buffer, written)
+    }
+
+    /// Read localized, English and native labels and the parent locale if present.
+    pub fn description(&self) -> result<Description, Error> {
+        let setting = |field| read_setting(some(self), field);
+        let parent = setting(Setting::Parent)?;
+        let layout = match setting(Setting::ReadingLayout)?.as_str() {
+            "0" => Layout::LeftToRight,
+            "1" => Layout::RightToLeft,
+            "2" => Layout::VerticalRightToLeftOrHorizontal,
+            "3" => Layout::VerticalLeftToRight,
+            _ => return err(Error::Malformed),
+        };
+        ok(Description { name: setting(Setting::Name)?,
+            localized_name: setting(Setting::DisplayName)?,
+            english_name: setting(Setting::EnglishName)?,
+            native_name: setting(Setting::NativeName)?,
+            parent: (!parent.is_empty()).then_some(parent), layout })
+    }
+
+    /// Read the selected locale's built-in regional formats.
+    pub fn formats(&self) -> result<Formats, Error> { formats(some(self)) }
+
+    /// Display the supplied date in the selected locale.
+    pub fn date(&self, &DateTime civil, DateStyle style) -> result<text, Error> {
+        format_date(some(self), civil, style)
+    }
+
+    /// Display the supplied clock fields in the selected locale.
+    pub fn time(&self, &DateTime civil, TimeStyle style) -> result<text, Error> {
+        format_time(some(self), civil, style)
+    }
+
+    /// Format elapsed time using the named locale's duration pattern.
+    pub fn duration(&self, Duration elapsed) -> result<text, Error> {
+        format_duration(some(self), elapsed)
+    }
+
+    /// Format invariant decimal text with the named locale's regional defaults.
+    pub fn number(&self, &str decimal, NumberStyle style) -> result<text, Error> {
+        format_number(some(self), decimal, style)
+    }
+
+    /// Compute a temporary binary key for display sorting. Compare keys only
+    /// within the same locale, mode and Windows version. Never use a display
+    /// key to establish account identity or an authorization decision.
+    pub fn sort_key(&self, &str input, Sort mode) -> result<Vec<u8>, Error> {
+        const SORT_KEY: u32 = 0x0400;
+        const IGNORE_CASE: u32 = 0x0010;
+        const NUMERIC: u32 = 0x0008;
+        let flags = SORT_KEY | match mode {
+            Sort::Standard => 0,
+            Sort::IgnoreCase => IGNORE_CASE,
+            Sort::Natural => IGNORE_CASE | NUMERIC,
+        };
+        let source = wide(input, 4096)?;
+        // SAFETY: both inputs are terminated. A zero output capacity asks for
+        // the byte length of the opaque key, including its terminator.
+        let bytes = unsafe { LCMapStringEx(self.name.as_ptr(), flags, source.as_ptr(), -1,
+            null_mut(), 0, null_mut(), null_mut(), 0) };
+        if bytes == 0 { return err(last_error()); }
+        if bytes < 0 { return err(Error::Malformed); }
+        if bytes > 65536 { return err(Error::Limit); }
+        let mut buffer = vec![0u16; (bytes as usize).div_ceil(2)];
+        // SAFETY: aligned storage holds the requested number of bytes, even
+        // when the sort key has odd length. No pointers outlive the call.
+        let written = unsafe { LCMapStringEx(self.name.as_ptr(), flags, source.as_ptr(), -1,
+            buffer.as_mut_ptr(), bytes, null_mut(), null_mut(), 0) };
+        if written == 0 { return err(last_error()); }
+        if written != bytes { return err(Error::Malformed); }
+        ok(buffer.into_iter().flat_map(u16::to_ne_bytes).take(bytes as usize).collect())
+    }
+}

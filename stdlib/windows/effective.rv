@@ -1,0 +1,32 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Shared Windows boundary for names of the calling thread's effective user.
+
+pub(super) const UNIQUE_ID: i32 = 6;
+
+#[link(name = "secur32")]
+unsafe extern "system" {
+    // Secur32 returns a one-byte BOOLEAN. The successful count excludes NUL.
+    fn GetUserNameExW(i32 format, *mut u16 buffer, *mut u32 size) -> u8;
+}
+
+// Return a single Windows status code so both native libraries can retain
+// their own error types. A missing mapping is distinct from a lookup failure.
+pub(super) fn read(i32 format) -> result<option<text>, u32> {
+    const INVALID_DATA: u32 = 13;
+    const NONE_MAPPED: u32 = 1332;
+    let mut buffer = vec![0u16; 4097];
+    let mut size = buffer.len() as u32;
+    // SAFETY: the mutable buffer and length are disjoint and the capacity
+    // includes the terminal NUL for every supported extended name format.
+    if unsafe { GetUserNameExW(format, buffer.as_mut_ptr(), &mut size) } == 0 {
+        let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
+        if code == NONE_MAPPED { return ok(none()); }
+        return err(code);
+    }
+    let count = size as usize;
+    if count == 0 || buffer.get(count) != some(&0) || buffer[..count].contains(&0) {
+        return err(INVALID_DATA);
+    }
+    String::from_utf16(&buffer[..count]).map(Some).map_err(|_| INVALID_DATA)
+}

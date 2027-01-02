@@ -1,0 +1,164 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Publish a domain profile document and its resolved settings together.
+
+use super::{Catalog, Columns, DomainReference, Draft, Error, Report, Requirement, scenarios, tables};
+use super::super::documents::{self, ReadError, Replacement, Snapshot};
+use super::super::encoding::Document;
+use super::super::env_schema;
+use super::super::environment::{Block, Composition, VariableChange};
+use std::fs::File;
+use std::ops::Range;
+
+/// The file format, identity columns and application mapping stay fixed
+/// for a series of readings. No column name is inferred from a cell.
+#[derive(Clone, Copy)]
+pub struct Layout<'a> {
+    pub separator: tables::Separator,
+    pub mode: tables::Mode,
+    pub identities: Columns<'a>,
+    pub requirement: Requirement,
+    pub schema: &'a scenarios::Schema<'a>,
+    pub composition: Composition,
+}
+
+/// Physical location of a selected value, in application mapping order.
+/// Absence is distinguishable from a quoted assignment of the empty string.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub column: usize,
+    pub line: usize,
+    pub bytes: Range<usize>,
+    pub present: bool,
+}
+
+/// The last successfully resolved profile for the observed domain.
+pub struct Settings<'a> {
+    snapshot: Snapshot,
+    layout: Layout<'a>,
+    selected: Selected<'a>,
+}
+
+// No table references survive a reload. Each span refers only to its own
+// document, and the editing baseline holds decoded literal assignments.
+struct Selected<'a> {
+    report: Report,
+    draft: Draft<'a>,
+    origins: Vec<Origin>,
+    variables: Block,
+}
+
+/// Separate a reordered file from changes in the resulting values.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Changes {
+    pub document: documents::Changes,
+    pub before: Report,
+    pub current: Report,
+    pub origins: Vec<usize>,
+    pub variables: Vec<VariableChange>,
+}
+
+impl<'a> Layout<'a> {
+    // Check the new identity index and old row identifiers before looking
+    // at any settings. Never substitute a different domain's defaults.
+    fn select(self, &Document document, &DomainReference observed, option<&Draft<'_>> prior, &Block base)
+        -> result<Selected<'a>, ReadError> {
+        let table = document.table(self.separator, self.mode).map_err(ReadError::Table)?;
+        let catalog = Catalog::new(&table, self.identities).map_err(ReadError::Profile)?;
+        let report = catalog.compare(observed);
+        let index = report.row(self.requirement).ok_or(ReadError::DomainMismatch)?;
+        if prior.is_some_and(|old| old.locate(&catalog) != some(index)) {
+            return err(ReadError::DomainMismatch);
+        }
+        let mapping = catalog.editable(self.schema)?;
+        let row = mapping.row(index)?;
+        if let Some(&missing) = row.missing().first() { return err(ReadError::MissingColumn(missing)); }
+        let variables = row.compose(base, self.composition)?;
+        let mut origins = Vec::with_capacity(row.cells().len());
+        for (slot, cell) in row.cells().iter().enumerate() {
+            let column = mapping.source_column(slot).ok_or(Error::Invalid)?;
+            origins.push(Origin { column, line: cell.line, bytes: cell.span.clone(),
+                present: cell.value().is_some() });
+        }
+        let draft = Draft { observed: observed.clone(), requirement: self.requirement,
+            original: catalog.references[index].clone(), schema: self.schema.clone(), before: row.literals()? };
+        ok(Selected { report, draft, origins, variables })
+    }
+
+    /// Require a matching application-selected domain and a complete
+    /// composition before retaining the file as an editable profile.
+    pub fn load(self, Snapshot snapshot, &DomainReference observed, &Block base)
+        -> result<Settings<'a>, ReadError> {
+        let selected = self.select(snapshot.document(), observed, none(), base)?;
+        ok(Settings { snapshot, layout: self, selected })
+    }
+}
+
+impl<'a> Settings<'a> {
+    /// The bytes and encoding used for all current origins.
+    pub fn snapshot(&self) -> &Snapshot { &self.snapshot }
+
+    /// The exact alias or primary name and GUID evidence for the selected row.
+    pub fn report(&self) -> Report { self.selected.report }
+
+    /// Source cells in schema order, including absent optional values.
+    pub fn origins(&self) -> &[Origin] { &self.selected.origins }
+
+    /// The fully composed block, independent of the process environment.
+    pub fn variables(&self) -> &Block { &self.selected.variables }
+
+    /// Borrow the unexpanded baseline for three-way literal cell edits.
+    pub fn draft(&self) -> &Draft<'a> { &self.selected.draft }
+
+    /// Compose an unsaved document with the same matching rules as a reload.
+    /// The supplied base can itself be a newly captured application context.
+    pub fn preview(&self, &Document proposal, &Block base) -> result<Block, ReadError> {
+        let old = self.draft();
+        ok(self.layout.select(proposal, &old.observed, some(old), base)?.variables)
+    }
+
+    /// Compare a literal edit against a separately opened document. Use
+    /// the profile's original identity columns and table dialect. A view
+    /// made with a different interpretation must not supply edit spans.
+    pub fn edits<'b>(&'b self, &'b tables::View<'_> view, &'b Block after, &[usize] positions)
+        -> result<tables::Review<'b>, ReadError> {
+        if view.separator() != self.layout.separator || view.mode() != self.layout.mode {
+            return err(ReadError::Windows(Error::Invalid));
+        }
+        let catalog = Catalog::new(view.table(), self.layout.identities).map_err(ReadError::Profile)?;
+        if self.draft().locate(&catalog).is_none() { return err(ReadError::DomainMismatch); }
+        ok(self.draft().review(&catalog, view, after, positions)?)
+    }
+
+    /// Prepare a candidate, keeping both readings available for an
+    /// application policy review. File replacement and row identity are
+    /// checked independently. Only the supplied handle is read.
+    pub fn reread(&self, &mut File file, Replacement policy, &Block base) -> result<(Self, Changes), ReadError> {
+        let snapshot = self.snapshot.reread(file, policy)?;
+        let old = self.draft();
+        let selected = self.layout.select(snapshot.document(), &old.observed, some(old), base)?;
+        let origins = self.origins().iter().zip(&selected.origins).enumerate()
+            .filter_map(|(index, (a, b))| (a != b).then_some(index)).collect();
+        let changes = Changes { document: snapshot.changes_since(&self.snapshot),
+            before: self.report(), current: selected.report, origins,
+            variables: selected.variables.changes_since(self.variables())? };
+        ok((Self { snapshot, layout: self.layout, selected }, changes))
+    }
+
+    /// Replace the entire local view only after all checks have succeeded.
+    pub fn refresh(&mut self, &mut File file, Replacement policy, &Block base) -> result<Changes, ReadError> {
+        let (next, changes) = self.reread(file, policy, base)?;
+        *self = next;
+        ok(changes)
+    }
+
+    /// Reject malformed typed values before replacing the profile, even
+    /// when the row still matches and template expansion has succeeded.
+    pub fn refresh_typed<'b>(&mut self, &mut File file, Replacement policy, &Block base,
+        &'b env_schema::Schema<'_> schema) -> result<(Changes, env_schema::Values<'b>), ReadError> {
+        let (next, changes) = self.reread(file, policy, base)?;
+        let values = documents::validate(schema, next.variables())?;
+        *self = next;
+        ok((changes, values))
+    }
+}

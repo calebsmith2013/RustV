@@ -1,0 +1,168 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows colors, caret and visibility preferences for custom controls.
+
+use super::{Error, desktop, last_error};
+use super::desktop::{Parameter, parameter};
+use std::time::Duration;
+
+/// Channels in display order, independent of the native COLORREF packing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+impl Color {
+    /// Decode the low three channels of an RGB COLORREF, red first.
+    pub fn from_colorref(u32 rgb) -> Self {
+        Self { red: rgb as u8, green: (rgb >> 8) as u8, blue: (rgb >> 16) as u8 }
+    }
+
+    /// Pack an ordinary RGB COLORREF with the high byte cleared.
+    pub fn colorref(self) -> u32 {
+        u32::from(self.red) | (u32::from(self.green) << 8) | (u32::from(self.blue) << 16)
+    }
+
+    /// Relative luminance assuming an opaque sRGB color.
+    pub fn luminance(self) -> f64 {
+        let linear = |channel: u8| {
+            let value = f64::from(channel) / 255.0;
+            if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linear(self.red) + 0.7152 * linear(self.green) + 0.0722 * linear(self.blue)
+    }
+}
+
+/// Keep the intended text and background colors together for each role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pair {
+    pub foreground: Color,
+    pub background: Color,
+}
+
+impl Pair {
+    /// Compare two opaque sRGB colors without rounding the contrast ratio.
+    pub fn contrast(self) -> f64 {
+        let a = self.foreground.luminance();
+        let b = self.background.luminance();
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Keep the first candidate in a tie. Applications in high contrast
+    /// mode should use the user's paired system colors directly.
+    pub fn strongest(Color background, &[Color] candidates) -> option<Self> {
+        let mut best = none();
+        let mut ratio = 0.0;
+        for &foreground in candidates {
+            let pair = Self { foreground, background };
+            let current = pair.contrast();
+            if current > ratio { best = some(pair); ratio = current; }
+        }
+        best
+    }
+}
+
+/// System color roles. Reacquire after WM_SYSCOLORCHANGE or a theme change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    pub window: Pair,
+    pub selection: Pair,
+    pub button: Pair,
+    pub menu: Pair,
+    pub tooltip: Pair,
+    pub disabled_text: Color,
+    pub link: Color,
+}
+
+/// Dimensions use pixels in the caller's Windows DPI context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preferences {
+    pub desktop: desktop::Preferences,
+    pub caret_width: u32,
+    pub caret_blink: option<Duration>,
+    /// Some systems implement blink timing without the idle timeout.
+    pub caret_timeout: result<option<Duration>, Error>,
+    pub focus_border_width: u32,
+    pub focus_border_height: u32,
+    /// Keep an unsupported message timer separate from required settings.
+    pub message_duration: result<Duration, Error>,
+    pub show_sounds: bool,
+    pub keyboard_preferred: bool,
+}
+
+#[repr(i32)]
+enum Role {
+    Menu = 4, Window = 5, MenuText = 7, WindowText = 8, Selection = 13,
+    SelectionText = 14, Button = 15, GrayText = 17, ButtonText = 18,
+    InfoText = 23, Info = 24, Link = 26,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    // Query a documented system color index. Zero is a valid color.
+    fn GetSysColor(i32 role) -> u32;
+    // Return the time between caret inversions or INFINITE for no blinking.
+    fn GetCaretBlinkTime() -> u32;
+}
+
+// The low byte of COLORREF holds red, followed by green and blue.
+fn color(Role role) -> Color {
+    // SAFETY: a fixed system index is passed by value.
+    let rgb = unsafe { GetSysColor(role as i32) };
+    Color::from_colorref(rgb)
+}
+
+// Read the two system-defined roles for one type of control.
+fn pair(Role foreground, Role background) -> Pair {
+    Pair { foreground: color(foreground), background: color(background) }
+}
+
+/// Capture current colors without creating or owning brushes.
+pub fn palette() -> Palette {
+    Palette {
+        window: pair(Role::WindowText, Role::Window),
+        selection: pair(Role::SelectionText, Role::Selection),
+        button: pair(Role::ButtonText, Role::Button),
+        menu: pair(Role::MenuText, Role::Menu),
+        tooltip: pair(Role::InfoText, Role::Info),
+        disabled_text: color(Role::GrayText),
+        link: color(Role::Link),
+    }
+}
+
+/// Capture presentation preferences. A steady caret has no blink interval.
+pub fn preferences() -> result<Preferences, Error> {
+    // SAFETY: no pointers are supplied and the return value is in milliseconds.
+    let caret_blink = match unsafe { GetCaretBlinkTime() } {
+        0 => return err(last_error()),
+        u32::MAX => none(),
+        millis => some(Duration::from_millis(u64::from(millis))),
+    };
+    ok(Preferences {
+        desktop: desktop::preferences()?,
+        caret_width: parameter(Parameter::CaretWidth)?,
+        caret_blink,
+        caret_timeout: caret_timeout(),
+        focus_border_width: parameter(Parameter::FocusWidth)?,
+        focus_border_height: parameter(Parameter::FocusHeight)?,
+        message_duration: message_duration(),
+        show_sounds: parameter(Parameter::ShowSounds)? != 0,
+        keyboard_preferred: parameter(Parameter::KeyboardPreference)? != 0,
+    })
+}
+
+/// Return the requested display time for transient notifications.
+pub fn message_duration() -> result<Duration, Error> {
+    ok(Duration::from_secs(u64::from(parameter(Parameter::MessageDuration)?)))
+}
+
+/// Read the optional timeout after which an idle caret stops blinking.
+/// Zero means no timeout. Older systems can reject this setting separately.
+pub fn caret_timeout() -> result<option<Duration>, Error> {
+    match parameter(Parameter::CaretTimeout)? {
+        0 => ok(none()),
+        millis => ok(some(Duration::from_millis(u64::from(millis)))),
+    }
+}

@@ -1,0 +1,335 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::windows;
+use windows::{accessibility, appearance, desktop, dpi, folders, input, memory, monitors, power};
+use windows::accessibility::{Color, Pair};
+use windows::breaks::{Direction, Paragraph};
+use windows::changes::Policy;
+use windows::desktop::{Monitor, Notification, PowerChange, Rect, SettingsChange};
+use windows::dialogs::{Mode, Picker};
+use windows::dpi::{Dpi, Metric, Size};
+use windows::energy::{Setting, Timeout, Timer};
+use windows::guid::Guid;
+use windows::input::{Movement, Scroll, Wheel};
+use windows::layout::Wrap;
+use windows::paper::{Dimensions, Grid, Insets, Order, Paper};
+use windows::power::{Ac, Battery, Field, Status};
+use windows::power_events::{Display, Event, Personality, State, Supply, Topic};
+use windows::typography::UiFonts;
+use std::time::Duration;
+
+// Restoring a saved window after disconnecting a secondary monitor should
+// preserve its relative offset and scale its size at the destination.
+#[test]
+fn unplugged_monitor_and_dpi_restore() {
+    let screen = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+    let primary = Monitor { bounds: screen, work: Rect { bottom: 1040, ..screen }, primary: true };
+    let other = Rect { left: -1600, top: -100, right: 0, bottom: 800 };
+    let secondary = Monitor { bounds: other, work: other, primary: false };
+    let both = monitors::Snapshot::from_areas(&[primary, secondary, primary]).unwrap();
+    assert_eq!(both.areas(), [secondary, primary]);
+    assert_eq!(both.primary(), primary);
+    assert_eq!(both.bounds(), Rect { left: -1600, top: -100, ..screen });
+    assert!(monitors::Snapshot::from_areas(&[secondary]).is_err());
+    assert!(monitors::Snapshot::from_areas(&[Monitor { work: other, ..primary }]).is_err());
+    let straddling = Rect { left: -100, top: 0, right: 100, bottom: 100 };
+    assert_eq!(both.select(straddling).unwrap(), primary);
+    assert_eq!(both.select(Rect { left: -101, ..straddling }).unwrap(), secondary);
+    let extreme = Rect { left: i32::MIN, top: i32::MIN, right: i32::MAX, bottom: i32::MAX };
+    assert_eq!(screen.fit(extreme).unwrap(), screen);
+    let mut single = monitors::Snapshot::from_areas(&[primary]).unwrap();
+    let change = single.changes_since(&both);
+    assert!(change.bounds && change.areas && change.work && !change.primary);
+    assert!(single.notified(Notification::Clock).unwrap().is_none());
+    let window = Rect { left: -1500, top: -90, right: -1100, bottom: 110 };
+    let saved = both.save(window, Dpi::LOGICAL).unwrap();
+    assert_eq!(saved.monitor, secondary);
+    let high = Dpi::new(144).unwrap();
+    assert_eq!(high.get(), 144);
+    assert_eq!(high.pixels(-3).unwrap(), -5);
+    assert_eq!(high.logical(150).unwrap(), 100);
+    let restored = single.restore(saved, high).unwrap();
+    assert_eq!(restored.monitor, primary);
+    assert_eq!(restored.window, Rect { left: 150, top: 15, right: 750, bottom: 315 });
+    assert!(Dpi::new(0).is_err());
+    assert!(high.pixels(i32::MAX).is_err());
+}
+
+// Test only scalar message fields and pre-copied area strings.
+#[test]
+fn settings_notifications_and_scroll_accumulation() {
+    assert_eq!(Notification::decode(0x1a, 1, -1, Some("POLICY")).unwrap(),
+        Some(Notification::Settings(SettingsChange::Policy(Policy::Computer))));
+    assert_eq!(SettingsChange::from_message(0, Some("intl")), SettingsChange::Region);
+    assert_eq!(Notification::decode(0x218, 0x12, 0, None).unwrap(),
+        Some(Notification::Power(PowerChange::AutomaticResume)));
+    assert_eq!(Notification::decode(0x7e, 32, (1080 << 16) | 1920, None).unwrap(),
+        Some(Notification::Display { bits_per_pixel: 32, pixels: Size { width: 1920, height: 1080 } }));
+    assert_eq!(Notification::decode(0x2e0, (96 << 16) | 96, -1, None).unwrap(), Some(Notification::Dpi(Dpi::LOGICAL)));
+    assert!(Notification::decode(0x2e0, (96 << 16) | 120, 0, None).is_err());
+    assert!(Notification::decode(0x400, 0, -1, None).unwrap().is_none());
+    let mut wheel = Wheel::new(Scroll::Units(3));
+    assert_eq!(wheel.feed(60), None);
+    assert_eq!(wheel.feed(80), Some(Movement::Units(3)));
+    assert_eq!(wheel.feed(-120), None);
+    assert_eq!(wheel.feed(-20), Some(Movement::Units(-3)));
+    wheel.feed(90);
+    wheel.reset();
+    assert_eq!(wheel.feed(30), None);
+    let mut pages = Wheel::new(Scroll::Page);
+    assert_eq!(pages.message(((-240i16 as u16 as usize) << 16) | 4), Some(Movement::Pages(-2)));
+    assert_eq!(Wheel::new(Scroll::Disabled).feed(240), None);
+}
+
+// File picker configuration is local. Never display a dialog in a test.
+#[test]
+fn dialog_validation() {
+    let mut save = Picker::new(Mode::Save);
+    assert!(save.client_id(Guid::NIL).is_err());
+    save.client_id(Guid::create().unwrap()).unwrap();
+    save.title("Export").unwrap();
+    save.accept_label("Save table").unwrap();
+    save.default_folder(folders::Folder::Documents);
+    save.suggest_name("labels.csv").unwrap();
+    assert!(save.suggest_name("..\\labels.csv").is_err());
+    assert!(save.suggest_name("COM1.csv").is_err());
+    assert!(save.filter("Bad", &["*.csv"]).is_err());
+    save.filter("Tabular text", &["csv", "tsv"]).unwrap();
+    save.select_filter(0).unwrap();
+    assert!(save.select_filter(1).is_err());
+    assert!(Picker::new(Mode::Open).suggest_name("labels.csv").is_err());
+    assert!(Picker::new(Mode::Folder).filter("Data", &["csv"]).is_err());
+}
+
+// POWERBROADCAST_SETTING carries a little-endian length after the GUID.
+#[test]
+fn power_broadcasts_and_source_specific_timeouts() {
+    let mut state = State::default();
+    let mut packet = Topic::Charge.identifier().to_windows_bytes().to_vec();
+    packet.extend_from_slice(&4u32.to_le_bytes());
+    packet.extend_from_slice(&85u32.to_le_bytes());
+    let event = Event::from_message(0x218, 0x8013, &packet).unwrap().unwrap();
+    assert_eq!(event.topic(), Topic::Charge);
+    assert!(state.record(event).unwrap());
+    assert!(!state.record(event).unwrap());
+    assert!(state.record(Event::Charge(101)).is_err());
+    assert_eq!(state.charge, Some(85));
+    packet.push(0);
+    assert!(Event::packet(&packet).is_err());
+    assert!(Event::from_message(0x218, 4, &packet).unwrap().is_none());
+    assert_eq!(Topic::Source.decode(&1u32.to_le_bytes()).unwrap(), Event::Source(Supply::Battery));
+    assert_eq!(Topic::SessionDisplay.decode(&2u32.to_le_bytes()).unwrap(), Event::SessionDisplay(Display::Dim));
+    let balanced = Guid::parse("381b4222-f694-41f0-9685-ff5bb260df2e").unwrap();
+    assert_eq!(Topic::Personality.decode(&balanced.to_windows_bytes()).unwrap(), Event::Personality(Personality::Balanced));
+    let timer = Setting { timer: Timer::Display, plugged_in: Timeout::Zero,
+        battery: Timeout::After(Duration::from_secs(30)) };
+    assert_eq!(timer.for_source(Ac::Unknown), None);
+    assert_eq!(timer.for_source(Ac::Offline), Some(timer.battery));
+    let before = Status { ac: Ac::Unknown, battery: Battery::Absent, battery_saver: false,
+        percent: none(), remaining: none(), full_lifetime: none() };
+    let after = Status { ac: Ac::Online, battery_saver: true, ..before };
+    assert_eq!(after.changes_since(before), [Field::Ac, Field::Saver]);
+    assert!(power::status().unwrap().percent.is_none_or(|n| n <= 100));
+}
+
+// Report the timer changes a background job would see after unplugging,
+// even when the plan is unchanged or the selected timers were reordered.
+#[test]
+fn offline_power_plan_changes() {
+    use windows::energy::Plan;
+    use windows::Error;
+    let id = Guid::from_u128(11);
+    let seconds = |count| Timeout::After(Duration::from_secs(count));
+    let screen = Setting { timer: Timer::Display, plugged_in: seconds(120), battery: seconds(30) };
+    let sleep = Setting { timer: Timer::Sleep, plugged_in: Timeout::Zero, battery: Timeout::Zero };
+    let first = Plan::simulate(id, "Desk", &[screen, sleep]).unwrap();
+    assert!(first.simulated());
+    assert!(first.id() == id);
+    assert_eq!(first.name(), "Desk");
+    assert_eq!(first.settings(), &[screen, sleep]);
+    let reordered = Plan::simulate(id, "Desk", &[sleep, screen]).unwrap();
+    assert_eq!(reordered.changes_since(&first).unwrap(), windows::energy::Changes::default());
+    let plugged = Status { ac: Ac::Online, battery: Battery::Unknown, battery_saver: false,
+        percent: some(75), remaining: none(), full_lifetime: none() };
+    let mobile = Status { ac: Ac::Offline, remaining: some(Duration::from_secs(3600)), ..plugged };
+    let before = power::Snapshot::simulate(plugged, first.clone()).unwrap();
+    let after = power::Snapshot::simulate(mobile, reordered).unwrap();
+    assert_eq!(after.status(), mobile);
+    assert_eq!(after.plan().get(Timer::Display), Some(screen));
+    assert_eq!(after.applicable(Timer::Display).unwrap(), Some(seconds(30)));
+    assert_eq!(after.applicable(Timer::Disk), Err(Error::Invalid));
+    let transition = after.changes_since(&before).unwrap();
+    assert_eq!(transition.status, [Field::Ac, Field::Remaining]);
+    assert_eq!(transition.applicable, [Timer::Display]);
+    assert_eq!(transition.plan, windows::energy::Changes::default());
+
+    let on_trip = Plan::simulate(Guid::from_u128(12), "Trip", &[
+        Setting { battery: seconds(600), ..sleep },
+        Setting { plugged_in: seconds(60), ..screen },
+    ]).unwrap();
+    let mut next = power::Snapshot::simulate(mobile, on_trip.clone()).unwrap();
+    let changes = next.changes_since(&after).unwrap();
+    assert!(changes.plan.scheme && changes.plan.name);
+    assert_eq!(changes.plan.plugged_in, [Timer::Display]);
+    assert_eq!(changes.plan.battery, [Timer::Sleep]);
+    assert_eq!(changes.applicable, [Timer::Sleep]);
+    assert!(next.notified(Notification::Clock).unwrap().is_none());
+    assert!(next.setting_changed(Event::SessionDisplay(Display::Dim)).unwrap().is_none());
+    assert_eq!(next.notified(Notification::Power(PowerChange::Status)), Err(Error::Invalid));
+    assert_eq!(next.setting_changed(Event::Source(Supply::Battery)), Err(Error::Invalid));
+    assert!(next.plan() == &on_trip);
+    assert_eq!(on_trip.clone().refresh(), Err(Error::Invalid));
+
+    let other = Setting { timer: Timer::Disk, ..sleep };
+    for selected in [&[other, sleep][..], &[sleep][..]] {
+        let wrong = Plan::simulate(id, "Desk", selected).unwrap();
+        assert_eq!(wrong.changes_since(&first), Err(Error::Invalid));
+    }
+    for invalid in [Duration::ZERO, Duration::from_millis(1),
+        Duration::from_secs(u64::from(u32::MAX) + 1)] {
+        assert!(Plan::simulate(id, "Desk", &[Setting { battery: Timeout::After(invalid), ..sleep }]).is_err());
+    }
+    assert!(Plan::simulate(id, "Desk", &[sleep, sleep]).is_err());
+    assert!(Plan::simulate(Guid::NIL, "Desk", &[]).is_err());
+    assert!(Plan::simulate(id, "Bad\0name", &[]).is_err());
+    assert!(power::Snapshot::simulate(Status { percent: Some(101), ..plugged }, first.clone()).is_err());
+    for invalid in [Duration::from_millis(1), Duration::from_secs(u64::from(u32::MAX))] {
+        let value = Status { full_lifetime: some(invalid), ..mobile };
+        assert!(power::Snapshot::simulate(value, first.clone()).is_err());
+    }
+    assert!(power::Snapshot::simulate(Status { battery: Battery::Absent, ..plugged }, first.clone()).is_err());
+    assert!(power::Snapshot::simulate(Status { ac: Ac::Online, ..mobile }, first).is_err());
+}
+
+// Compare color layouts and contrast without assuming a particular theme.
+#[test]
+fn color_and_contrast() {
+    let frame = appearance::FrameColor::from_argb(0x80123456, true);
+    assert_eq!(frame.color.colorref(), 0x563412);
+    assert_eq!(frame.alpha, 128);
+    let white = Color::from_colorref(0xffffff);
+    let black = Color::from_colorref(0);
+    let pair = Pair::strongest(white, &[white, frame.color, black]).unwrap();
+    assert_eq!(pair.foreground, black);
+    assert!((pair.contrast() - 21.0).abs() < 0.0001);
+    assert!(Pair::strongest(black, &[]).is_none());
+}
+
+// Use absolute micrometre coordinates so that rounding does not accumulate
+// over a page. Skip one already-used label on the first sheet.
+fn labels() -> Grid {
+    Grid { page: Paper::A4.dimensions().unwrap(), rows: 4, columns: 2,
+        margins: Insets { left: 5000, top: 5000, right: 5000, bottom: 5000 },
+        padding: Insets { left: 2000, top: 2000, right: 2000, bottom: 2000 },
+        label: Dimensions { width: 95000, height: 65000 }, gap: Dimensions { width: 5000, height: 1000 } }
+}
+
+// Ordering down columns changes the layout without changing record order.
+#[test]
+fn label_sheets_and_partial_first_pages() {
+    let grid = labels();
+    assert_eq!(grid.capacity().unwrap(), 8);
+    assert_eq!(grid.page.rotated().width, 297000);
+    assert_eq!(Paper::A4.code(), 9);
+    let plan = grid.plan(Dpi::LOGICAL, Order::Across, 1, 11).unwrap();
+    assert_eq!(plan.dpi(), Dpi::LOGICAL);
+    assert_eq!(plan.size(), Size { width: 794, height: 1123 });
+    assert_eq!(plan.pages(), 2);
+    assert_eq!(plan.page(0).unwrap().len(), 7);
+    assert_eq!(plan.page(1).unwrap()[0].record, 7);
+    assert!(plan.page(2).is_none());
+    assert_eq!(plan.slots()[0].column, 1);
+    let down = grid.plan(Dpi::LOGICAL, Order::Down, 1, 5).unwrap();
+    assert_eq!((down.slots()[0].row, down.slots()[0].column), (1, 0));
+    assert!(grid.plan(Dpi::LOGICAL, Order::Down, 8, 1).is_err());
+    let too_many = Grid { rows: 5, ..grid };
+    assert!(too_many.capacity().is_err());
+}
+
+// A memory notification belongs to a private handle, without changing any
+// policy or allocating buffers to simulate pressure.
+#[test]
+fn memory_capacity_and_indicators() {
+    let capacity = memory::capacity().unwrap();
+    assert!(capacity.physical.available_bytes <= capacity.physical.total_bytes);
+    assert!(capacity.available_commit <= capacity.commit_limit);
+    let low = memory::Indicator::open(memory::Condition::Low).unwrap();
+    assert_eq!(low.condition(), memory::Condition::Low);
+    low.active().unwrap();
+    assert!(low.into_watch().active());
+    let monitor = memory::Monitor::open().unwrap();
+    let sample = monitor.sample().unwrap();
+    assert!(sample.capacity.virtual_space >= sample.capacity.available_virtual);
+}
+
+// Exercise GDI with the message font. No windows, printers or interactive
+// selection dialogs are created by this test.
+#[test]
+fn measured_lines_pages_and_selections() {
+    let fonts = UiFonts::current().unwrap();
+    let font = fonts.message.with_size(120, Dpi::LOGICAL).unwrap();
+    assert!(!font.face().is_empty());
+    assert!(font.height() < 0);
+    assert_eq!(font.weight(), fonts.message.weight());
+    assert_eq!(font.italic(), fonts.message.italic());
+    let measure = font.measurer().unwrap();
+    let metrics = measure.metrics();
+    assert!(metrics.height > 0);
+    let line = measure.line("Alpha").unwrap();
+    let multi = measure.block("Alpha\r\nBeta").unwrap();
+    assert!(multi.height >= line.height * 2);
+    let words = "Alpha Beta Gamma";
+    let paragraph = Paragraph::analyze(words, Direction::LeftToRight).unwrap();
+    let label = measure.ellipsize(&paragraph, line.width).unwrap();
+    assert!(label.shortened && label.size.width <= line.width);
+    let block = measure.wrap_block(words, Direction::LeftToRight, line.width, Wrap::WordOrCharacter).unwrap();
+    assert_eq!(block.index().source(), words);
+    assert_eq!(block.row_at(0), Some(0));
+    assert!(block.layout().lines.len() >= 2);
+    assert!(block.text(0).is_some());
+    assert!(block.text(block.layout().lines.len()).is_none());
+    assert!(block.pages(line.height).unwrap().len() >= 2);
+    assert!(block.fragments(0..words.len()).unwrap().len() >= 2);
+    let plan = labels().plan(Dpi::LOGICAL, Order::Across, 0, 1).unwrap();
+    let preview = plan.preview(0, words, &measure, Direction::LeftToRight, Wrap::Word).unwrap();
+    assert!(!preview.too_wide && !preview.too_tall);
+    assert_eq!(preview.slot.record, 0);
+}
+
+// Read current UI preferences without changing the process DPI context.
+#[test]
+fn desktop_metrics_and_user_preferences() {
+    let prefs = input::preferences().unwrap();
+    assert!(!prefs.double_click_time.is_zero());
+    let colors = accessibility::palette();
+    assert!(colors.window.contrast() >= 1.0);
+    let user = accessibility::preferences().unwrap();
+    assert!(user.caret_width > 0);
+    assert_eq!(user.caret_timeout, accessibility::caret_timeout());
+    assert_eq!(user.message_duration, accessibility::message_duration());
+    assert_eq!(user.desktop, desktop::preferences().unwrap());
+    let dpi = Dpi::system().unwrap();
+    assert!(dpi.metric(Metric::IconWidth).unwrap() > 0);
+    dpi::awareness().unwrap();
+    let mut appearance = appearance::Snapshot::capture(some(dpi)).unwrap();
+    assert_eq!(appearance.dpi(), Some(dpi));
+    assert_eq!(appearance.window_text(colors.window.background, &[]), colors.window);
+    assert_eq!(appearance.animate(), appearance.effects.enabled && appearance.preferences.desktop.animations);
+    assert!(appearance.notified(Notification::Clock).unwrap().is_none());
+    assert!(appearance.notified(Notification::Theme).unwrap().is_some());
+}
+
+// A headless process may have no enumerated screen.
+#[test]
+fn desktop_area_capture() {
+    let mut screens = match monitors::Snapshot::capture() {
+        Ok(snapshot) => snapshot,
+        Err(windows::Error::Unavailable) => return,
+        Err(error) => panic!("cannot read display geometry: {error}"),
+    };
+    let main = screens.primary();
+    assert_eq!(desktop::nearest(main.work.left, main.work.top).unwrap(), main);
+    let event = Notification::Display { pixels: Size { width: 1024, height: 768 }, bits_per_pixel: 32 };
+    assert!(screens.notified(event).unwrap().is_some());
+}

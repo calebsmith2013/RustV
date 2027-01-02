@@ -1,0 +1,160 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Merge independent local edits and inspect the result of an uncertain
+//! submission. Neither operation writes, retries a request or clears a field.
+
+use super::{ContactReview, Directory, Draft, EditState, Error, Field, MergeChoice, MergeState,
+    Profile, Review, merge};
+use std::collections::BTreeSet;
+
+/// Original is the directory value. Common is the value at the time the
+/// local drafts diverged and may itself already have been edited.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ProposalChange<'a> {
+    pub field: Field,
+    pub original: option<&'a str>,
+    pub common: option<&'a str>,
+    pub current: option<&'a str>,
+    pub incoming: option<&'a str>,
+    pub state: MergeState,
+}
+
+/// A comparison of two drafts based on one exact directory reading. The
+/// borrowed values keep the reviewed inputs stable until the merge is done.
+pub struct DraftMerge<'a> {
+    current: &'a Draft,
+    changes: Vec<ProposalChange<'a>>,
+}
+
+impl Draft {
+    /// Compare this draft and an incoming draft against a common proposal.
+    /// All three must retain the same original profile and field selection.
+    /// No directory read is required, including when a branch reverted a field.
+    pub fn merge<'a>(&'a self, &'a Draft common, &'a Draft incoming) -> result<DraftMerge<'a>, Error> {
+        for other in [common, incoming] {
+            if self.profile().scope != other.profile().scope { return err(Error::Scope); }
+            if self.profile() != other.profile() { return err(Error::Changed); }
+        }
+        let mut seen = BTreeSet::new();
+        let mut changes = Vec::new();
+        for &(field, _) in self.edits().iter().chain(incoming.edits()).chain(common.edits()) {
+            if !seen.insert(field) { continue; }
+            let (a, b, c) = (common.value(field), self.value(field), incoming.value(field));
+            let Some(state) = MergeState::compare(&a, &b, &c) else { continue; };
+            changes.push(ProposalChange {
+                field, original: self.profile().value(field), common: a, current: b, incoming: c, state,
+            });
+        }
+        ok(DraftMerge { current: self, changes })
+    }
+}
+
+impl<'a> DraftMerge<'a> {
+    /// Inspect changes in current edit order, then incoming order, then
+    /// common order for fields that were reverted on both branches.
+    pub fn changes(&self) -> &[ProposalChange<'a>] { &self.changes }
+
+    /// Construct a new proposal. Supply exactly one decision per conflict.
+    /// A choice of the original value reverts a proposal, even when the
+    /// original was absent. DraftHistory::record can adopt this in one step.
+    pub fn resolve(&self, &[(Field, MergeChoice)] choices) -> result<Draft, Error> {
+        let rows = self.changes.iter().map(|change| (change.field, change.state));
+        let decisions = merge::plan(rows, choices)?;
+        let mut next = self.current.clone();
+        for (change, choice) in self.changes.iter().zip(decisions) {
+            let selected = choice.select(change.common, change.current, change.incoming);
+            if selected == change.current { continue; }
+            if selected == change.original {
+                next.revert(change.field);
+            } else {
+                next.stage(change.field, selected.ok_or(Error::Invalid)?)?;
+            }
+        }
+        ok(next)
+    }
+}
+
+/// Values currently visible after a submission. Mixed contains both old and
+/// proposed values. Diverged means at least one field matches neither value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObservedEdits { Original, Proposed, Mixed, Diverged }
+
+/// The readback of a nonempty draft. Even an exact match cannot establish
+/// which writer made the change or whether a timed-out request is still pending.
+pub struct Reconciliation {
+    review: Review,
+    observed: ObservedEdits,
+    same_account: bool,
+    verified: bool,
+}
+
+impl Profile {
+    // Keep the result of a direct submission and a later comparison subject
+    // to the same account, revision and exact-value requirements.
+    pub(super) fn verifies(&self, &Profile before, &[(Field, text)] edits) -> bool {
+        self.user == before.user && self.version > before.version && !edits.is_empty()
+            && edits.iter().all(|(key, value)| self.value(*key) == some(value.as_str()))
+    }
+}
+
+impl Reconciliation {
+    /// Inspect an already loaded profile from the same scope and selection.
+    /// This never treats a missing attribute as confirmation of a replacement.
+    pub fn compare(&Draft draft, &Profile current) -> result<Self, Error> {
+        let review = Review::compare(draft.profile(), current, draft.edits())?;
+        ok(Self::from_review(draft, review))
+    }
+
+    // Only freshly constructed reviews for this exact draft reach this point.
+    fn from_review(&Draft draft, Review review) -> Self {
+        let mut original = false;
+        let mut proposed = false;
+        let mut conflict = false;
+        for (_, state) in &review.edits {
+            match state {
+                EditState::Original => original = true,
+                EditState::AlreadyApplied => proposed = true,
+                EditState::Conflict => conflict = true,
+            }
+        }
+        let observed = if conflict { ObservedEdits::Diverged }
+            else if original && proposed { ObservedEdits::Mixed }
+            else if proposed { ObservedEdits::Proposed }
+            else { ObservedEdits::Original };
+        let same_account = review.current.user() == draft.profile().user();
+        let verified = review.current.verifies(draft.profile(), draft.edits());
+        Self { review, observed, same_account, verified }
+    }
+
+    /// Summarize only the fields in the submitted proposal.
+    pub fn observed(&self) -> ObservedEdits { self.observed }
+
+    /// Account metadata includes the DN, logon names, flags and expiration.
+    pub fn same_account(&self) -> bool { self.same_account }
+
+    /// Check the same conditions used by Directory::replace for its readback.
+    /// A matching value at the old update number is insufficient.
+    pub fn meets_readback(&self) -> bool { self.verified }
+
+    /// Inspect changes to individual fields and all other selected properties.
+    pub fn review(&self) -> &Review { &self.review }
+
+    /// Keep the review for an explicit conflict decision or a fresh baseline.
+    pub fn into_review(self) -> Review { self.review }
+}
+
+impl Directory {
+    /// After an uncertain reply, read the same GUID and selection once.
+    /// Errors and missing accounts stay inconclusive. No retry is scheduled.
+    pub fn reconcile(&mut self, &Draft draft) -> result<Reconciliation, Error> {
+        let review = draft.review(self)?;
+        ok(Reconciliation::from_review(draft, review))
+    }
+}
+
+impl ContactReview<'_> {
+    /// Use this contact refresh as the readback without another request.
+    pub fn reconcile(&self, &Draft draft) -> result<Reconciliation, Error> {
+        ok(Reconciliation::from_review(draft, self.draft(draft)?))
+    }
+}

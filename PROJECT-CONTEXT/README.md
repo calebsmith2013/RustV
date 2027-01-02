@@ -20,5 +20,6 @@ Read the files relevant to your change and keep them current as part of that cha
 | [RustV Studio](studio.md) | Linux IDE, native adapter, run reviews, AI requests, builds and desktop tests |
 | [Verification](verification.md) | Local build commands, target-specific tests, SDK and documentation checks |
 | [Portable linking](portable-linking.md) | Prebuilt runtime files, cross-host limitations and multi-target verification |
+| [Native Windows](windows.md) | Win64 application modules, directory contact reviews, shared sources and offline coverage |
 
 For current interfaces, check the source and [manual](../docs/README.md). Use `git log -- PROJECT-CONTEXT` to trace decisions that have since changed.

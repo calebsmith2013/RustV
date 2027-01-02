@@ -1,0 +1,375 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Notifications for application files, settings, persistent environment keys,
+//! local Group Policy, memory pressure and timers. Start watching before reading
+//! values. Several changes can combine into a single event.
+
+use super::{Error, last_error, paths, timers};
+use super::memory::{Condition, Indicator};
+use super::registry::{Hive, OpenKey};
+use std::ffi::c_void;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::Path;
+use std::ptr::{null, null_mut};
+use std::time::Duration;
+
+const MAXIMUM_WAIT_OBJECTS: usize = 64;
+
+/// User and computer policy notifications are registered independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Policy { User, Computer }
+
+/// A key removal ends the watch. Files is a request to recheck the documents
+/// of interest. Windows does not identify the file that triggered the signal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change { Timeout, Values, Removed, Policy(Policy), Files, Memory(Condition), Timer }
+
+/// A message-aware wait never removes a Windows message. On Messages the
+/// caller should service its own queue before waiting again. Windows can
+/// request this even when there is no application message to dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake<T> { Ready(T), Messages, Timeout }
+
+enum Registration {
+    // Fields drop in declaration order. The event must outlive the key.
+    Key(OpenKey, OwnedHandle),
+    Policy(Policy, OwnedHandle),
+    Files(*mut c_void),
+    Memory(Indicator),
+    Timer(timers::Active),
+}
+
+/// A single outstanding registration. Drop to stop receiving notifications.
+pub struct Watch {
+    registration: Registration,
+    stopped: option<Error>,
+}
+
+// SAFETY: the handles belong to this process. Registry registrations use
+// REG_NOTIFY_THREAD_AGNOSTIC. Policy, timer and file signals are process handles.
+// A move transfers sole ownership. Waiting and re-arming require exclusive access.
+unsafe impl Send for Watch {}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Create a private, non-inheritable auto-reset event.
+    fn CreateEventW(*mut c_void attributes, i32 manual, i32 signaled, *const u16 name) -> *mut c_void;
+    // Subscribe to changes in one trusted directory, without a listing.
+    fn FindFirstChangeNotificationW(*const u16 path, i32 subtree, u32 filter) -> *mut c_void;
+    // Request another notification after a successful wait on the handle.
+    fn FindNextChangeNotification(*mut c_void notification) -> i32;
+    // Change notification handles have their own release API.
+    fn FindCloseChangeNotification(*mut c_void notification) -> i32;
+    // Wait for any of the supplied handles or a finite timeout.
+    fn WaitForMultipleObjects(u32 count, *const *mut c_void handles, i32 all,
+        u32 milliseconds) -> u32;
+}
+
+#[link(name = "userenv")]
+unsafe extern "system" {
+    // Register an event that remains active across policy change signals.
+    fn RegisterGPNotification(*mut c_void event, i32 machine) -> i32;
+    // Unregister before releasing the handle supplied to Userenv.
+    fn UnregisterGPNotification(*mut c_void event) -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    // Wake on an event or when the calling thread should service its queue.
+    fn MsgWaitForMultipleObjectsEx(u32 count, *const *mut c_void handles, u32 milliseconds,
+        u32 mask, u32 flags) -> u32;
+}
+
+// Each key or policy registration gets its own private auto-reset event.
+fn create_event() -> result<OwnedHandle, Error> {
+    // SAFETY: null parameters select default security and an unnamed event.
+    let handle = unsafe { CreateEventW(null_mut(), 0, 0, null()) };
+    if handle.is_null() { return err(last_error()); }
+    // SAFETY: a successful CreateEventW transfers a new CloseHandle handle.
+    ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+}
+
+impl Drop for Registration {
+    // Unregister policy before dropping its event. File notifications
+    // must never be passed to CloseHandle, even on a failed rearm.
+    fn drop(&mut self) {
+        match self {
+            Registration::Key(..) | Registration::Memory(_) | Registration::Timer(_) => {}
+            Registration::Policy(_, event) => {
+                // SAFETY: registration succeeded and this event is still live.
+                unsafe { UnregisterGPNotification(event.as_raw_handle()); }
+            }
+            Registration::Files(handle) => {
+                // SAFETY: this registration owns the only reference and no wait is active.
+                unsafe { FindCloseChangeNotification(*handle); }
+            }
+        }
+    }
+}
+
+impl Watch {
+    // Borrow only while the complete registration stays alive.
+    fn handle(&self) -> *mut c_void {
+        match &self.registration {
+            Registration::Key(_, event) | Registration::Policy(_, event) => event.as_raw_handle(),
+            Registration::Files(handle) => *handle,
+            Registration::Memory(indicator) => indicator.handle.as_raw_handle(),
+            Registration::Timer(active) => active.handle.as_raw_handle(),
+        }
+    }
+
+    // A resource condition is level-triggered, so transfer ownership once
+    // and retire the registration after the first successful wait.
+    pub(super) fn memory(Indicator indicator) -> Self {
+        Self { registration: Registration::Memory(indicator), stopped: none() }
+    }
+
+    // Only an already armed timer can become a watch.
+    pub(super) fn timer(timers::Active active) -> Self {
+        Self { registration: Registration::Timer(active), stopped: none() }
+    }
+
+    /// Whether a registration is still usable after the most recent wait.
+    /// A removed key, delivered memory condition or one-shot timer ends it.
+    pub fn active(&self) -> bool { self.stopped.is_none() }
+
+    // The public constructors restrict the hive and path to recognized settings.
+    pub(super) fn open(Hive hive, &str path) -> result<option<Self>, Error> {
+        let Some(key) = OpenKey::notifications(hive, path)? else { return ok(none()); };
+        let event = create_event()?;
+        key.arm(&event)?;
+        ok(some(Self { registration: Registration::Key(key, event), stopped: none() }))
+    }
+
+    /// Subscribe to local Group Policy changes without requesting a refresh.
+    /// A signal does not establish which settings changed or which GPO applied.
+    pub fn policy(Policy target) -> result<Self, Error> {
+        let event = create_event()?;
+        let machine = if target == Policy::Computer { 1 } else { 0 };
+        // SAFETY: the event is owned by this watch until unregistration.
+        if unsafe { RegisterGPNotification(event.as_raw_handle(), machine) } == 0 {
+            return err(last_error());
+        }
+        ok(Self { registration: Registration::Policy(target, event), stopped: none() })
+    }
+
+    /// Watch file creation, deletion, rename, size and last-write changes
+    /// immediately inside one trusted, absolute application directory.
+    /// No filenames are read. Reopen this watch if the directory itself is
+    /// moved or replaced. Redirected paths can block or lack notifications.
+    pub fn directory(&Path directory) -> result<Self, Error> {
+        const FILE_NAME: u32 = 0x01;
+        const SIZE: u32 = 0x08;
+        const LAST_WRITE: u32 = 0x10;
+        let name = paths::path_name(directory, false)?;
+        // SAFETY: name is a live, terminated path. A false subtree flag
+        // restricts the registration to the immediate directory.
+        let handle = unsafe {
+            FindFirstChangeNotificationW(name.as_ptr(), 0, FILE_NAME | SIZE | LAST_WRITE)
+        };
+        if handle == -1isize as *mut c_void { return err(last_error()); }
+        if handle.is_null() { return err(Error::Malformed); }
+        ok(Self { registration: Registration::Files(handle), stopped: none() })
+    }
+
+    /// Check for a change without blocking or registering a second wait.
+    pub fn poll(&mut self) -> result<Change, Error> {
+        self.wait(Duration::ZERO)
+    }
+
+    /// Wait on a worker thread. Round up to milliseconds and reject infinite
+    /// waits. Re-arm before reporting a change so a reload can see later edits.
+    pub fn wait(&mut self, Duration timeout) -> result<Change, Error> {
+        match wait_any(std::slice::from_mut(self), timeout)? {
+            Some((_, change)) => ok(change),
+            None => ok(Change::Timeout),
+        }
+    }
+
+    /// Wait on a UI thread without dispatching messages or invoking callbacks.
+    pub fn wait_ui(&mut self, Duration timeout) -> result<Wake<Change>, Error> {
+        ok(match wait_handles(std::slice::from_mut(self), timeout, true)? {
+            Wake::Ready((_, change)) => Wake::Ready(change),
+            Wake::Messages => Wake::Messages,
+            Wake::Timeout => Wake::Timeout,
+        })
+    }
+
+    // Re-arm exactly the event consumed by the wait. Never allow another
+    // wait on an unarmed event after deletion or a registration failure.
+    fn rearm(&mut self) -> result<Change, Error> {
+        const ERROR_KEY_DELETED: u32 = 1018;
+        let change = match &self.registration {
+            Registration::Policy(target, _) => ok(Change::Policy(*target)),
+            Registration::Timer(active) => {
+                if !active.periodic { self.stopped = some(Error::Unavailable); }
+                ok(Change::Timer)
+            }
+            Registration::Memory(indicator) => {
+                self.stopped = some(Error::Unavailable);
+                return ok(Change::Memory(indicator.condition()));
+            }
+            Registration::Key(key, event) => match key.arm(event) {
+                Err(Error::Win32(ERROR_KEY_DELETED)) => {
+                    self.stopped = some(Error::Unavailable);
+                    return ok(Change::Removed);
+                }
+                result => result.map(|()| Change::Values),
+            },
+            Registration::Files(handle) => {
+                // SAFETY: a wait consumed this handle's signal. Never call
+                // FindNextChangeNotification on timeout or a queue wake.
+                if unsafe { FindNextChangeNotification(*handle) } == 0 { err(last_error()) }
+                else { ok(Change::Files) }
+            }
+        };
+        if let Err(error) = change { self.stopped = some(error); }
+        change
+    }
+}
+
+/// Wait on 1 to 64 active watches from any combination of files, settings,
+/// environment, memory, timers and policy. Return the signaled index and change,
+/// or none on timeout. Remove inactive watches before the next call.
+pub fn wait_any(&mut [Watch] watches, Duration timeout) -> result<option<(usize, Change)>, Error> {
+    match wait_handles(watches, timeout, false)? {
+        Wake::Ready(event) => ok(some(event)),
+        Wake::Timeout => ok(none()),
+        Wake::Messages => err(Error::Malformed),
+    }
+}
+
+// Message-aware waits reserve one slot for the thread queue. Waiting for
+// just the queue is valid, including when all registry keys are missing.
+fn wait_handles(&mut [Watch] watches, Duration timeout, bool messages)
+    -> result<Wake<(usize, Change)>, Error> {
+    const WAIT_TIMEOUT: u32 = 258;
+    const QS_ALLINPUT: u32 = 0x1cff;
+    const MWMO_INPUTAVAILABLE: u32 = 0x0004;
+    if !messages && watches.is_empty() { return err(Error::Invalid); }
+    let limit = if messages { MAXIMUM_WAIT_OBJECTS - 1 } else { MAXIMUM_WAIT_OBJECTS };
+    if watches.len() > limit { return err(Error::Limit); }
+    let millis = timeout.as_nanos().div_ceil(1_000_000);
+    if millis >= u128::from(u32::MAX) { return err(Error::Limit); }
+    let mut handles = [null_mut(); MAXIMUM_WAIT_OBJECTS];
+    for (index, watch) in watches.iter().enumerate() {
+        if let Some(error) = watch.stopped { return err(error); }
+        handles[index] = watch.handle();
+    }
+    let count = watches.len() as u32;
+    // SAFETY: the slice holds distinct privately owned handles, all kept open
+    // by the mutable borrow. Only the initialized prefix is passed to Windows.
+    let status = unsafe {
+        if messages {
+            MsgWaitForMultipleObjectsEx(count, handles.as_ptr(), millis as u32,
+                QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+        } else {
+            WaitForMultipleObjects(count, handles.as_ptr(), 0, millis as u32)
+        }
+    };
+    match status {
+        WAIT_TIMEOUT => ok(Wake::Timeout),
+        u32::MAX => err(last_error()),
+        index if messages && index == count => ok(Wake::Messages),
+        index if index < count => {
+            let index = index as usize;
+            ok(Wake::Ready((index, watches[index].rearm()?)))
+        }
+        _ => err(Error::Malformed),
+    }
+}
+
+/// A labeled collection of independently registered sources. The labels
+/// remain stable as keys disappear or other watches are added.
+pub struct WatchSet<T> {
+    labels: Vec<T>,
+    watches: Vec<Watch>,
+}
+
+impl<T> Default for WatchSet<T> {
+    // Empty collections need no default label or Windows handle.
+    fn default() -> Self {
+        Self { labels: Vec::new(), watches: Vec::new() }
+    }
+}
+
+impl<T: Clone + Eq> WatchSet<T> {
+    /// Begin with no registrations.
+    pub fn new() -> Self { Self::default() }
+
+    /// Borrow the labels of active watches in the current wait order.
+    pub fn labels(&self) -> &[T] { &self.labels }
+
+    /// Add a unique label or replace its registration in place. A newly
+    /// acquired registration is already active when the old one is dropped.
+    pub fn insert(&mut self, T label, Watch watch) -> result<(), Error> {
+        if let Some(error) = watch.stopped { return err(error); }
+        if let Some(index) = self.labels.iter().position(|item| *item == label) {
+            self.watches[index] = watch;
+        } else {
+            if self.watches.len() == MAXIMUM_WAIT_OBJECTS { return err(Error::Limit); }
+            self.labels.push(label);
+            self.watches.push(watch);
+        }
+        ok(())
+    }
+
+    /// Stop receiving signals for one label without disturbing other sources.
+    pub fn remove(&mut self, &T label) -> bool {
+        let Some(index) = self.labels.iter().position(|item| item == label) else { return false; };
+        self.labels.remove(index);
+        self.watches.remove(index);
+        true
+    }
+
+    /// Report one pending notification without blocking. A set with no
+    /// active registrations has no pending notification.
+    pub fn poll(&mut self) -> result<option<(T, Change)>, Error> {
+        if self.watches.is_empty() { return ok(none()); }
+        self.wait(Duration::ZERO)
+    }
+
+    /// Wait for one signal on a nonempty set. Remove deleted or failed
+    /// registrations. Move a signaled, active source behind other pending
+    /// sources so that repeated changes to one key cannot starve the rest.
+    pub fn wait(&mut self, Duration timeout) -> result<option<(T, Change)>, Error> {
+        match self.next_event(timeout, false)? {
+            Wake::Ready(event) => ok(some(event)),
+            Wake::Timeout => ok(none()),
+            Wake::Messages => err(Error::Malformed),
+        }
+    }
+
+    /// Wait on zero to 63 active registrations or the calling thread's
+    /// message queue. A queue wake leaves all watches armed and in order.
+    pub fn wait_ui(&mut self, Duration timeout) -> result<Wake<(T, Change)>, Error> {
+        self.next_event(timeout, true)
+    }
+
+    // Use the same removal and rotation rules for both Windows wait APIs.
+    pub(super) fn next_event(&mut self, Duration timeout, bool messages)
+        -> result<Wake<(T, Change)>, Error> {
+        match wait_handles(&mut self.watches, timeout, messages) {
+            Ok(Wake::Messages) => ok(Wake::Messages),
+            Ok(Wake::Timeout) => ok(Wake::Timeout),
+            Ok(Wake::Ready((index, change))) => {
+                let label = self.labels.remove(index);
+                let watch = self.watches.remove(index);
+                if watch.active() {
+                    self.labels.push(label.clone());
+                    self.watches.push(watch);
+                }
+                ok(Wake::Ready((label, change)))
+            }
+            Err(error) => {
+                for index in (0..self.watches.len()).rev() {
+                    if self.watches[index].stopped.is_some() {
+                        self.labels.remove(index);
+                        self.watches.remove(index);
+                    }
+                }
+                err(error)
+            }
+        }
+    }
+}

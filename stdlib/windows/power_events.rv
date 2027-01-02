@@ -1,0 +1,159 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Decode power-setting messages copied by the application's window loop.
+//! No native message pointer is dereferenced or retained by this interface.
+
+use super::Error;
+use super::guid::Guid;
+
+/// Settings supported by the decoder. Applications own the corresponding
+/// window registrations and can use identifier() to choose subscriptions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Topic { Source, Charge, Saver, SessionDisplay, ConsoleDisplay, Personality }
+
+/// A short-term supply such as a UPS has a distinct Windows status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Supply { External, Battery, ShortTerm }
+
+/// The session and console displays can have independent states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Display { Off, On, Dim }
+
+/// A personality describes the family of the scheme, independently of
+/// the actual active plan and its customized timeouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Personality { Performance, Balanced, Saver }
+
+/// A complete setting value. Percentages are limited to 0 through 100.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Source(Supply), Charge(u8), Saver(bool), SessionDisplay(Display),
+    ConsoleDisplay(Display), Personality(Personality),
+}
+
+/// Latest observations since the application began accepting notifications.
+/// No value is inferred from a missing or unrecognized broadcast.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    pub source: option<Supply>,
+    pub charge: option<u8>,
+    pub saver: option<bool>,
+    pub session_display: option<Display>,
+    pub console_display: option<Display>,
+    pub personality: option<Personality>,
+}
+
+// Windows lays out GUIDs in native field order and DWORDs in little endian.
+fn guid(&[u8] bytes) -> result<Guid, Error> {
+    let value = bytes.try_into().map_err(|_| Error::Malformed)?;
+    ok(Guid::from_windows_bytes(value))
+}
+
+// Require exactly one DWORD, with no truncated or trailing bytes.
+fn integer(&[u8] bytes) -> result<u32, Error> {
+    ok(u32::from_le_bytes(bytes.try_into().map_err(|_| Error::Malformed)?))
+}
+
+impl Topic {
+    /// The SDK identifier of one supported power-setting registration.
+    pub fn identifier(self) -> Guid {
+        Guid::from_u128(match self {
+            Self::Source => 0x5d3e9a59_e9d5_4b00_a6bd_ff34ff516548,
+            Self::Charge => 0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1,
+            Self::Saver => 0xe00958c0_c213_4ace_ac77_fecced2eeea5,
+            Self::SessionDisplay => 0x2b84c20e_ad23_4ddf_93db_05ffbd7efca5,
+            Self::ConsoleDisplay => 0x6fe69556_704a_47a0_8f24_c28d936fda47,
+            Self::Personality => 0x245d8541_3943_4422_b025_13a784f679b7,
+        })
+    }
+
+    /// Decode only the setting's Data bytes when the caller already knows
+    /// the topic. Unknown payload values for known topics are errors.
+    pub fn decode(self, &[u8] data) -> result<Event, Error> {
+        match self {
+            Self::Source => ok(Event::Source(match integer(data)? {
+                0 => Supply::External,
+                1 => Supply::Battery,
+                2 => Supply::ShortTerm,
+                _ => return err(Error::Malformed),
+            })),
+            Self::Charge => {
+                let value = integer(data)?;
+                if value > 100 { return err(Error::Malformed); }
+                ok(Event::Charge(value as u8))
+            }
+            Self::Saver => match integer(data)? {
+                0 => ok(Event::Saver(false)),
+                1 => ok(Event::Saver(true)),
+                _ => err(Error::Malformed),
+            },
+            Self::ConsoleDisplay | Self::SessionDisplay => {
+                let state = match integer(data)? {
+                    0 => Display::Off,
+                    1 => Display::On,
+                    2 => Display::Dim,
+                    _ => return err(Error::Malformed),
+                };
+                if self == Self::ConsoleDisplay { ok(Event::ConsoleDisplay(state)) }
+                else { ok(Event::SessionDisplay(state)) }
+            }
+            Self::Personality => ok(Event::Personality(match guid(data)?.to_u128() {
+                0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c => Personality::Performance,
+                0x381b4222_f694_41f0_9685_ff5bb260df2e => Personality::Balanced,
+                0xa1841308_3541_4fab_bc81_f71556f20b4a => Personality::Saver,
+                _ => return err(Error::Malformed),
+            })),
+        }
+    }
+}
+
+impl Event {
+    /// Accept a copied POWERBROADCAST_SETTING header followed by exactly
+    /// DataLength bytes, excluding alignment padding. Unknown GUIDs yield none.
+    pub fn packet(&[u8] input) -> result<option<Self>, Error> {
+        if input.len() < 20 { return err(Error::Malformed); }
+        let id = guid(&input[..16])?;
+        if integer(&input[16..20])? as usize != input.len() - 20 { return err(Error::Malformed); }
+        for topic in [Topic::Source, Topic::Charge, Topic::Saver, Topic::SessionDisplay,
+            Topic::ConsoleDisplay, Topic::Personality] {
+            if topic.identifier() == id { return topic.decode(&input[20..]).map(Some); }
+        }
+        ok(none())
+    }
+
+    /// Ignore unrelated window messages and scalar power broadcasts.
+    pub fn from_message(u32 message, usize wparam, &[u8] input) -> result<option<Self>, Error> {
+        if message != 0x0218 || wparam != 0x8013 { return ok(none()); }
+        Self::packet(input)
+    }
+
+    /// Return the topic of this typed event.
+    pub fn topic(self) -> Topic {
+        match self {
+            Self::Source(_) => Topic::Source,
+            Self::Charge(_) => Topic::Charge,
+            Self::Saver(_) => Topic::Saver,
+            Self::SessionDisplay(_) => Topic::SessionDisplay,
+            Self::ConsoleDisplay(_) => Topic::ConsoleDisplay,
+            Self::Personality(_) => Topic::Personality,
+        }
+    }
+}
+
+impl State {
+    /// Apply one event and identify duplicate observations. Invalid
+    /// manually supplied charge levels leave the reading unchanged.
+    pub fn record(&mut self, Event event) -> result<bool, Error> {
+        let before = *self;
+        match event {
+            Event::Source(value) => self.source = some(value),
+            Event::Charge(value) if value > 100 => return err(Error::Invalid),
+            Event::Charge(value) => self.charge = some(value),
+            Event::Saver(value) => self.saver = some(value),
+            Event::SessionDisplay(value) => self.session_display = some(value),
+            Event::ConsoleDisplay(value) => self.console_display = some(value),
+            Event::Personality(value) => self.personality = some(value),
+        }
+        ok(*self != before)
+    }
+}

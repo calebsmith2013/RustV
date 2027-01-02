@@ -5,16 +5,66 @@ use rust native;
 //! Drop the directory to close the connection. Use it on a blocking worker.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 #[cfg(windows)]
 mod winldap;
+#[cfg(windows)]
+mod effective;
 #[cfg(test)]
 mod checks;
+mod base;
+pub use base::{BaseSnapshot, ContainerChanges, ContainerOffice, ContainerProperty};
+mod card;
+pub use card::{CardExport, CardExtra, CardField, CardSource, CardVersion};
+mod card_details;
+pub use card_details::{CardAddress, CardComparison, CardDetailComparison, CardDetails, CardName, CardOrganization};
+mod card_file;
+pub use card_file::{CardFile, CardFileError, CardProjection, CardRecord};
+mod card_import;
+pub use card_import::{CardMethod, ImportedCard};
+mod card_review;
+pub use card_review::{CardAction, CardCandidate, CardReview, FieldReview};
+mod columns;
+pub use columns::{ContactColumn, ContactColumns};
+mod contact_batch;
+pub use contact_batch::{BatchReview, ContactBatch, ContactRefresh, ContactStatus, DraftDecision};
+mod details;
+pub use details::{ContactDates, ContactDetails, ContactOptions, ContactRequest, ContainerInfo, ContainerKind,
+    EmailAddresses, LanguagePreference, PhoneKind, PhoneList, Phones};
+pub mod distinguished;
+mod draft;
+pub use draft::{ConflictChoice, Draft, DraftHistory, SelectionReview};
+mod filetime;
+mod language_priority;
+pub use language_priority::{LanguagePriority, LanguageRange};
+mod labels;
+pub use labels::{ContactLabel, LabelField, LabelLine, LabelTemplate};
+mod list_changes;
+pub use list_changes::{IndexedValue, ListChanges, RetainedValue};
+mod location;
+pub use location::{Bookmark, Breadcrumb, LabelKind};
+mod merge;
+pub use merge::{MergeChoice, MergeState};
+mod names;
+pub use names::{ContactNames, NamePart};
+mod organization;
+pub use organization::{ContactOrganization, OrganizationPart};
+mod proposals;
+pub use proposals::{DraftMerge, ObservedEdits, ProposalChange, Reconciliation};
 mod rules;
 use rules::rustv as logic;
 mod policy;
 pub use policy::{PolicyEvidence, PolicyLink};
+mod review;
+pub use review::{CardRefresh, ContactChanges, ContactReview, DetailProperty, EditState, ExtraReview, ExtraState,
+    ProfileChanges, ProfileProperty, PropertyChange, Review};
+mod selection;
+pub use selection::{ContactSelection, SelectionChanges};
+mod sheet;
+pub use sheet::{CellReview, CellState, ContactRow, ContactSheet, RowReview, SheetCell, SheetReview};
+pub mod tables;
+pub mod text_index;
 
 /// Errors carry no user names, contact values, filters or system diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,11 +113,27 @@ impl Guid {
         ok(Self(decoded.0.map(|n| n as u8)))
     }
 
+    /// Accept the braced NameUniqueId spelling returned by GetUserNameExW.
+    /// Use UserKey::Id to keep the lookup stable across account renames.
+    pub fn parse_windows(&str value) -> result<Self, Error> {
+        let inner = value.strip_prefix('{').and_then(|s| s.strip_suffix('}')).ok_or(Error::Invalid)?;
+        Self::parse(inner)
+    }
+
+    /// Import the Windows layout from a binary objectGUID or the native
+    /// Windows GUID library. The null GUID cannot identify a directory entry.
+    pub fn from_windows_bytes([u8; 16] bytes) -> result<Self, Error> {
+        if bytes == [0; 16] { return err(Error::Invalid); }
+        ok(Self(bytes))
+    }
+
+    /// Return objectGUID octets in their original Windows field order.
+    pub fn to_windows_bytes(self) -> [u8; 16] { self.0 }
+
     // Validate the size and reject the null identifier in directory responses.
     fn from_directory(&[u8] value) -> result<Self, Error> {
         let bytes: [u8; 16] = value.try_into().map_err(|_| Error::Invalid)?;
-        if bytes == [0; 16] { return err(Error::Invalid); }
-        ok(Self(bytes))
+        Self::from_windows_bytes(bytes)
     }
 
     // Escape every binary octet so that the filter compares the exact GUID.
@@ -115,6 +181,57 @@ pub struct AccountReview<T> {
     pub unverified: Vec<UnverifiedAccount>,
 }
 
+impl User {
+    /// Decode accountExpires as an absolute instant. Both directory spellings
+    /// of "never expires" yield none. Invalid timestamps remain errors.
+    pub fn expires_at(&self) -> result<option<SystemTime>, Error> {
+        if logic::rv__directory_indefinite(self.expires) { return ok(none()); }
+        filetime::to_system_time(self.expires).map(Some).ok_or(Error::Account)
+    }
+}
+
+/// An exact directory key. Mail opts into reading the mail attribute for comparison.
+#[derive(Clone, Copy)]
+pub enum UserKey<'a> {
+    Id(Guid),
+    /// Look up the calling thread's effective Windows identity at read time.
+    /// This may differ from the session identity if impersonation changed.
+    #[cfg(windows)]
+    EffectiveUser,
+    Account(&'a str),
+    DnsAccount(&'a str),
+    Principal(&'a str),
+    Dn(&'a str),
+    Mail(&'a str),
+}
+
+/// Read-only addressing details. Missing optional attributes are empty strings.
+/// Street lines use LF. The two country fields are co and c respectively.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BusinessAddress {
+    pub user: User,
+    pub version: u64,
+    pub given_name: text,
+    pub initials: text,
+    pub surname: text,
+    pub company: text,
+    pub office: text,
+    pub street: text,
+    pub city: text,
+    pub region: text,
+    pub postal_code: text,
+    pub country: text,
+    pub country_code: text,
+}
+
+/// The editable profile and read-only address from a single directory entry.
+/// Both carry the same account identity and controller-local update number.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Contact {
+    pub profile: Profile,
+    pub address: BusinessAddress,
+}
+
 /// A selectable organizational unit or default Users container. The caller
 /// can pass the complete DN to a new Directory::open on the same controller.
 #[derive(Clone, PartialEq, Eq)]
@@ -158,9 +275,34 @@ impl Profile {
     pub fn user(&self) -> &User { &self.user }
     /// Return the controller-local update number used for the next comparison.
     pub fn version(&self) -> u64 { self.version }
+    /// Distinguish a requested field with no visible value from an unrequested field.
+    pub fn requested(&self, Field key) -> bool { self.fields.contains_key(&key) }
     /// Borrow a selected value. A missing or unrequested attribute has no value.
     pub fn value(&self, Field key) -> option<&str> {
         self.fields.get(&key).and_then(|v| v.as_deref())
+    }
+
+    // Draft updates and final previews share the same field and value limits.
+    fn validate(&self, Field key, &str value) -> result<(), Error> {
+        if !self.requested(key) || !clean(value, key.capacity()) || value.trim() != value {
+            return err(Error::Invalid);
+        }
+        ok(())
+    }
+
+    /// Check proposed replacements locally and return the old and new values
+    /// in review order. No connection or write permission is needed for a preview.
+    pub fn preview(&self, &[(Field, text)] edits) -> result<Vec<Replacement>, Error> {
+        if edits.is_empty() || edits.len() > self.fields.len() { return err(Error::Invalid); }
+        let mut seen = BTreeSet::new();
+        let mut changes = Vec::with_capacity(edits.len());
+        for (key, value) in edits {
+            self.validate(*key, value)?;
+            let before = self.value(*key);
+            if !seen.insert(*key) || before == some(value.as_str()) { return err(Error::Invalid); }
+            changes.push(Replacement { key: *key, before: before.map(str::to_owned), after: value.clone() });
+        }
+        ok(changes)
     }
 }
 
@@ -177,6 +319,13 @@ fn clean(&str value, usize limit) -> bool {
     value.len() <= limit.saturating_mul(3) && logic::rv__directory_clean(value.into(), limit as u64)
 }
 
+// A contact method represents one bare mailbox. Keep list delimiters,
+// display-name wrappers and whitespace out of SMTP and card selections.
+fn mailbox(&str address) -> bool {
+    logic::rv__directory_login(address.into(), true)
+        && !address.chars().any(|c| c.is_whitespace() || matches!(c, '<' | '>' | ';' | ','))
+}
+
 // Compare a complete naming context suffix, respecting escaped commas.
 fn inside(&str dn, &str base) -> bool {
     logic::rv__directory_inside(dn.into(), base.into())
@@ -185,6 +334,13 @@ fn inside(&str dn, &str base) -> bool {
 // Bound a controller name before copying it into the portable validator.
 fn valid_host(&str name) -> bool {
     name.len() <= 253 && logic::rv__directory_controller(name.into())
+}
+
+/// Convert an ASCII DNS domain such as example.org to DC=example,DC=org.
+/// This builds a search base only. Supply a trusted controller separately.
+pub fn domain_dn(&str name) -> result<text, Error> {
+    if name.len() > 253 { return err(Error::Invalid); }
+    logic::rv__directory_domain_dn(name.into()).ok_or(Error::Invalid)
 }
 
 impl Scope {
@@ -200,9 +356,44 @@ const JOB: [&str; 6] = ["uSNChanged", "displayName", "cn", "title", "department"
     "physicalDeliveryOfficeName"];
 const ORGANIZATION: [&str; 8] = ["uSNChanged", "company", "l", "st", "co",
     "employeeType", "manager", "memberOf"];
+const ADDRESS: [&str; 12] = ["uSNChanged", "givenName", "initials", "sn", "company",
+    "physicalDeliveryOfficeName", "streetAddress", "l", "st", "postalCode", "co", "c"];
 const CONTAINERS: [&str; 2] = ["distinguishedName", "name"];
+const CONTAINER_FILTER: &str = "(|(objectClass=organizationalUnit)(&(objectClass=container)(cn=Users)))";
 const PAGE_SIZE: usize = 500;
 const LOOKUP: usize = 64;
+const MAX_CONTACT_VALUES: usize = 128;
+
+// One source for the list count and the per-value UTF-16 limit. The native
+// transport can reject oversized copies before allocating a second buffer.
+fn list_limits(&str key) -> option<(usize, usize)> {
+    let units = match key {
+        "memberOf" => return some((1500, 4096)),
+        "objectClass" => return some((32, 256)),
+        "description" | "departmentNumber" => 1024,
+        "proxyAddresses" => 1123,
+        "postOfficeBox" => 40,
+        "businessCategory" => 128,
+        "roomNumber" => 256,
+        "postalAddress" => 4096,
+        "o" | "ou" => 64,
+        "otherTelephone" | "otherMobile" | "otherPager" | "otherIpPhone"
+            | "otherFacsimileTelephoneNumber" => Field::Telephone.capacity(),
+        _ => return none(),
+    };
+    some((MAX_CONTACT_VALUES, units))
+}
+
+// Build the same field projection for a single exact match and a GUID batch.
+fn profile_attributes(&[Field] fields) -> result<Vec<&'static str>, Error> {
+    let mut attributes = JOB.to_vec();
+    for key in fields {
+        let name = key.attribute();
+        if attributes.contains(&name) { return err(Error::Invalid); }
+        attributes.push(name);
+    }
+    ok(attributes)
+}
 
 type Values = BTreeMap<&'static str, Vec<Vec<u8>>>;
 struct Entry(Values);
@@ -226,6 +417,12 @@ impl Entry {
     // Parse decimal account metadata without a sign or surrounding whitespace.
     fn number(&self, &str key) -> result<u64, Error> {
         logic::rv__directory_number(self.string(key)?).ok_or(Error::Read)
+    }
+    // All detailed snapshots must have a positive controller-local version.
+    fn version(&self) -> result<u64, Error> {
+        let version = self.number("uSNChanged")?;
+        if version == 0 { return err(Error::Read); }
+        ok(version)
     }
     // Test a capability by comparing complete attribute values.
     fn has(&self, &str key, &str value) -> bool {
@@ -277,8 +474,6 @@ impl Entry {
         let Some(flags) = self.number("userAccountControl").ok().and_then(|n| u32::try_from(n).ok())
             else { return self.reject(issues, "userAccountControl"); };
         let account = self.string("sAMAccountName")?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| Error::Read)?;
-        let filetime = (now.as_nanos() / 100) + 116_444_736_000_000_000;
         if !logic::rv__directory_person(u64::from(flags), account.clone()) { return ok(none()); }
         // Do not require unrelated attributes of an ineligible account.
         let Ok(expires) = self.number("accountExpires") else {
@@ -287,44 +482,43 @@ impl Entry {
         if expires > i64::MAX as u64 && issues.is_some() {
             return self.reject(issues, "accountExpires");
         }
-        if !logic::rv__directory_current(expires, u64::try_from(filetime).unwrap_or(u64::MAX)) {
-            return ok(none());
-        }
+        let now = filetime::from_system_time(SystemTime::now()).ok_or(Error::Read)?;
+        if !logic::rv__directory_current(expires, now) { return ok(none()); }
         let id = Guid::from_directory(self.scalar("objectGUID")?.ok_or(Error::Read)?)?;
         ok(some(User { id, account, principal: self.string("userPrincipalName")?, dn,
             account_control: flags, expires }))
     }
+    // Decode the separate address projection without relaxing contact field validation.
+    fn address(&self, User user) -> result<BusinessAddress, Error> {
+        let street = self.street("streetAddress")?;
+        ok(BusinessAddress { user, version: self.version()?, street,
+            given_name: self.string("givenName")?, initials: self.string("initials")?,
+            surname: self.string("sn")?, company: self.string("company")?,
+            office: self.string("physicalDeliveryOfficeName")?, city: self.string("l")?,
+            region: self.string("st")?, postal_code: self.string("postalCode")?,
+            country: self.string("co")?, country_code: self.string("c")? })
+    }
     // Keep organization data separate from fields that the caller can edit.
     fn affiliation(&self, User user) -> result<Affiliation, Error> {
-        let version = self.number("uSNChanged")?;
-        if version == 0 { return err(Error::Read); }
-        let mut groups = Vec::new();
-        if let Some(values) = self.0.get("memberOf") {
-            if values.len() > 1500 { return err(Error::Range); }
-            for bytes in values {
-                let dn = std::str::from_utf8(bytes).map_err(|_| Error::Read)?;
-                if !clean(dn, 4096) { return err(Error::Read); }
-                groups.push(dn.to_owned());
-            }
-        }
-        groups.sort_unstable();
-        groups.dedup();
+        let version = self.version()?;
+        let groups = self.multiple("memberOf")?;
         ok(Affiliation { user, version, groups, policy: none(), company: self.string("company")?,
             city: self.string("l")?, region: self.string("st")?, country: self.string("co")?,
             employee_type: self.string("employeeType")?, manager: self.string("manager")? })
     }
+    // Apply identical length and text checks to a primary phone or profile field.
+    fn selected(&self, Field key) -> result<option<text>, Error> {
+        let Some(bytes) = self.scalar(key.attribute())? else { return ok(none()); };
+        let value = std::str::from_utf8(bytes).map_err(|_| Error::Read)?;
+        if !clean(value, key.capacity()) { return err(Error::Read); }
+        ok(some(value.to_owned()))
+    }
     // Bind the selected field values and update number to this exact user and scope.
     fn profile(&self, &Scope scope, User user, &[Field] selected) -> result<Profile, Error> {
-        let version = self.number("uSNChanged")?;
-        if version == 0 { return err(Error::Read); }
+        let version = self.version()?;
         let mut fields = BTreeMap::new();
         for &key in selected {
-            let value = if self.scalar(key.attribute())?.is_some() {
-                let s = self.string(key.attribute())?;
-                if !clean(&s, key.capacity()) { return err(Error::Read); }
-                some(s)
-            } else { none() };
-            fields.insert(key, value);
+            fields.insert(key, self.selected(key)?);
         }
         let mut name = self.string("displayName")?;
         if name.is_empty() { name = self.string("cn")?; }
@@ -349,10 +543,12 @@ trait Transport {
     fn modify(&mut self, Guid id, &[Replacement] changes) -> result<(), Error>;
 }
 
-struct Replacement {
-    key: Field,
-    before: option<text>,
-    after: text,
+/// One item for display. A write always revalidates the original profile and edits.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Replacement {
+    pub key: Field,
+    pub before: option<text>,
+    pub after: text,
 }
 
 /// A single controller session. A missing base selects its default domain.
@@ -360,6 +556,7 @@ struct Replacement {
 pub struct Directory {
     session: Box<dyn Transport>,
     domain: text,
+    original_base: text,
     scope: Scope,
     writable: bool,
     rechecks_left: usize,
@@ -382,6 +579,7 @@ impl Directory {
         let mut session = connect()?;
         let root = session.query("", "(objectClass=*)", &["dnsHostName", "isSynchronized",
             "supportedCapabilities", "defaultNamingContext"], false, none(), 1)?;
+        if !root.next.is_empty() { return err(Error::Incomplete); }
         let [entry] = root.entries.as_slice() else { return err(Error::Controller); };
         let domain = entry.string("defaultNamingContext")?;
         if !entry.string("dnsHostName")?.eq_ignore_ascii_case(controller)
@@ -395,22 +593,86 @@ impl Directory {
         if !inside(base, &domain) || group.is_some_and(|g| !inside(g, &domain)) {
             return err(Error::Scope);
         }
-        let check = session.query(base, "(objectClass=*)", &["distinguishedName"], false, none(), 1)?;
-        if check.entries.len() != 1 ||
-            !check.entries[0].string("distinguishedName")?.eq_ignore_ascii_case(base) {
-            return err(Error::Scope);
-        }
-        ok(Self { session, writable, rechecks_left: 0, rechecks: BTreeMap::new(),
-            domain: domain.clone(), scope: Scope { server: controller.to_ascii_lowercase(),
-            base: base.to_owned(), group: group.map(str::to_owned) } })
+        let original_base = Self::verify_base(session.as_mut(), base, "(objectClass=*)")?;
+        let scope = Scope { server: controller.to_ascii_lowercase(),
+            base: original_base.clone(), group: group.map(str::to_owned) };
+        ok(Self { session, writable, domain, original_base, scope,
+            rechecks_left: 0, rechecks: BTreeMap::new() })
+    }
+
+    // Preserve the caller's spelling after the exact base read. A failed
+    // selection must leave the current scope and live connection intact.
+    fn verify_base(&mut dyn Transport session, &str base, &str predicate) -> result<text, Error> {
+        Self::base_entry(session, base, predicate, &["distinguishedName"])?;
+        ok(base.to_owned())
+    }
+
+    // All selection reads require one complete entry at the exact supplied DN.
+    fn base_entry(&mut dyn Transport session, &str base, &str predicate, &[&'static str] fields)
+        -> result<Entry, Error> {
+        let mut reply = session.query(base, predicate, fields, false, none(), 1)?;
+        if !reply.next.is_empty() { return err(Error::Incomplete); }
+        if reply.entries.len() != 1 { return err(Error::Scope); }
+        let entry = reply.entries.pop().ok_or(Error::Scope)?;
+        let name = entry.string("distinguishedName")?;
+        if !name.eq_ignore_ascii_case(base) { return err(Error::Scope); }
+        ok(entry)
     }
 
     /// Return the normalized controller name checked against the server's root entry.
     pub fn controller(&self) -> &str { &self.scope.server }
+    /// Return the controller's default domain DN even for a narrower search base.
+    pub fn domain(&self) -> &str { &self.domain }
+    /// Return the DNS spelling for a domain made of plain ASCII labels.
+    pub fn dns_domain(&self) -> option<text> {
+        logic::rv__directory_dns_domain(self.domain.clone())
+    }
+    /// Return the widest search base this session can select.
+    pub fn original_base(&self) -> &str { &self.original_base }
     /// Return the verified distinguished name that bounds user searches.
     pub fn base(&self) -> &str { &self.scope.base }
     /// Report whether the controller permits writes. Directory permissions still apply.
     pub fn writable(&self) -> bool { self.writable }
+
+    /// Form the DN of one immediate child OU without making a directory request.
+    /// Supply the literal name, including any commas or backslashes.
+    pub fn child_ou_dn(&self, &str name) -> result<text, Error> {
+        self.ou_path_dn(&[name])
+    }
+
+    /// Return the immediate parent DN inside the original search boundary.
+    /// A comma escaped within an OU name never counts as a parent separator.
+    pub fn parent_base(&self) -> option<&str> {
+        if self.scope.base.eq_ignore_ascii_case(&self.original_base) { return none(); }
+        let at = logic::rv__directory_parent(self.scope.base.clone())?;
+        let parent = self.scope.base.get(at as usize..)?;
+        inside(parent, &self.original_base).then_some(parent)
+    }
+
+    /// Move up one verified container. Return false at the original base.
+    /// A failed read or a nonselectable parent leaves the current base intact.
+    pub fn select_parent(&mut self) -> result<bool, Error> {
+        if self.scope.base.eq_ignore_ascii_case(&self.original_base) { return ok(false); }
+        let parent = self.parent_base().ok_or(Error::Scope)?.to_owned();
+        self.select_container(&parent)?;
+        ok(true)
+    }
+
+    /// Select a verified OU or Users container under the original base on this
+    /// connection. The direct group filter and controller remain unchanged.
+    pub fn select_container(&mut self, &str dn) -> result<(), Error> {
+        if !clean(dn, 2048) { return err(Error::Invalid); }
+        if !inside(dn, &self.original_base) { return err(Error::Scope); }
+        if dn.eq_ignore_ascii_case(&self.original_base) { return self.reset_base(); }
+        self.scope.base = Self::verify_base(self.session.as_mut(), dn, CONTAINER_FILTER)?;
+        ok(())
+    }
+
+    /// Recheck the original base before returning to it, even after a rename.
+    pub fn reset_base(&mut self) -> result<(), Error> {
+        self.scope.base = Self::verify_base(self.session.as_mut(), &self.original_base, "(objectClass=*)")?;
+        ok(())
+    }
 
     /// Allow at most 256 single-object status checks across subsequent reviews.
     /// Zero (the default) disables them. Strict reads and updates ignore this budget.
@@ -547,10 +809,9 @@ impl Directory {
         let mut seen = BTreeSet::new();
         let mut rows = Vec::new();
         let mut cookie = Vec::new();
-        let filter = "(|(objectClass=organizationalUnit)(&(objectClass=container)(cn=Users)))";
         for _ in 0..1000 {
             if cancelled() { return err(Error::Cancelled); }
-            let page = self.scan(filter, &CONTAINERS, &cookie)?;
+            let page = self.scan(CONTAINER_FILTER, &CONTAINERS, &cookie)?;
             if page.entries.is_empty() && !page.next.is_empty() { return err(Error::Incomplete); }
             for entry in page.entries {
                 let dn = entry.string("distinguishedName")?;
@@ -566,6 +827,131 @@ impl Directory {
             cookie = page.next;
         }
         err(Error::Limit)
+    }
+
+    // Match the requested key and projected attributes on the same entry.
+    // Require uniqueness before filtering eligibility or returning any values.
+    fn find_row(&mut self, UserKey<'_> key, &[&'static str] extra)
+        -> result<option<(User, Entry)>, Error> {
+        let (attribute, value) = match key {
+            UserKey::Id(id) => return ok(self.lookup(&[id], extra)?.pop()),
+            #[cfg(windows)]
+            UserKey::EffectiveUser => {
+                let guid = effective::read(effective::UNIQUE_ID).map_err(|_| Error::Read)?;
+                let Some(value) = guid else { return ok(none()); };
+                let id = Guid::parse_windows(&value).map_err(|_| Error::Read)?;
+                return ok(self.lookup(&[id], extra)?.pop());
+            }
+            UserKey::DnsAccount(qualified) => {
+                if qualified.len() > 253 + 1 + 3 * 256 { return err(Error::Invalid); }
+                let (domain, account) = qualified.split_once('\\').ok_or(Error::Invalid)?;
+                if !valid_host(domain) || !logic::rv__directory_login(account.into(), false) {
+                    return err(Error::Invalid);
+                }
+                if !self.dns_domain().is_some_and(|dns| dns.eq_ignore_ascii_case(domain)) {
+                    return err(Error::Scope);
+                }
+                ("sAMAccountName", account)
+            }
+            UserKey::Dn(dn) => {
+                if !clean(dn, 4096) { return err(Error::Invalid); }
+                if dn.len() <= self.scope.base.len() || !inside(dn, &self.scope.base) {
+                    return err(Error::Scope);
+                }
+                ("distinguishedName", dn)
+            }
+            UserKey::Account(name) | UserKey::Principal(name) => {
+                let principal = matches!(key, UserKey::Principal(_));
+                if name.len() > 3072 || !logic::rv__directory_login(name.into(), principal) {
+                    return err(Error::Invalid);
+                }
+                (if principal { "userPrincipalName" } else { "sAMAccountName" }, name)
+            }
+            UserKey::Mail(address) => {
+                if !clean(address, Field::Mail.capacity())
+                    || !logic::rv__directory_login(address.into(), true) {
+                    return err(Error::Invalid);
+                }
+                (Field::Mail.attribute(), address)
+            }
+        };
+        let mut attributes = IDENTITY.to_vec();
+        attributes.extend_from_slice(extra);
+        if !attributes.contains(&attribute) { attributes.push(attribute); }
+        let escaped = logic::rv__directory_escape(value.into());
+        let predicate = self.scope.predicate(&format!("({attribute}={escaped})"));
+        let mut page = self.session.query(&self.scope.base, &predicate, &attributes, true, none(), 2)?;
+        if !page.next.is_empty() || page.entries.len() > 1 { return err(Error::Incomplete); }
+        let Some(row) = page.entries.pop() else { return ok(none()); };
+        if !row.string(attribute)?.eq_ignore_ascii_case(value) { return err(Error::Incomplete); }
+        ok(row.user(&self.scope, &mut none())?.map(|user| (user, row)))
+    }
+
+    /// Resolve a GUID, unqualified or DNS-qualified account, UPN, mail address
+    /// or in-scope DN. A DNS authority must match the connected domain.
+    /// Compare exactly except for ASCII case. Missing and ineligible users yield none.
+    pub fn find_user(&mut self, UserKey<'_> key) -> result<option<User>, Error> {
+        ok(self.find_row(key, &[])?.map(|(user, _)| user))
+    }
+
+    /// Read a profile in a single exact search. Only explicitly selected fields
+    /// are available for display and review, even when matching a mail address.
+    pub fn find_profile(&mut self, UserKey<'_> key, &[Field] fields) -> result<option<Profile>, Error> {
+        let attributes = profile_attributes(fields)?;
+        self.find_row(key, &attributes)?.map(|(user, row)| row.profile(&self.scope, user, fields))
+            .transpose()
+    }
+
+    /// Read only the address projection for one exact key. A mail key also
+    /// requests the address used for matching, which is omitted from the result.
+    pub fn find_address(&mut self, UserKey<'_> key) -> result<option<BusinessAddress>, Error> {
+        self.find_row(key, &ADDRESS)?.map(|(user, row)| row.address(user)).transpose()
+    }
+
+    /// Fetch one complete business contact in one search. Read shared attributes
+    /// once and omit group memberships, policy evidence and unselected fields.
+    pub fn find_contact(&mut self, UserKey<'_> key, &[Field] fields) -> result<option<Contact>, Error> {
+        let options = ContactOptions { fields, address: true, ..ContactOptions::default() };
+        self.find_details(key, options)?.map(ContactDetails::into_contact).transpose()
+    }
+
+    // Request manager alone on the first person and project the requested
+    // details on exactly one linked user. Never follow an out-of-scope DN.
+    fn manager_row(&mut self, Guid id, &[&'static str] extra) -> result<option<(User, Entry)>, Error> {
+        let Some((person, row)) = self.lookup(&[id], &["manager"])?.pop() else { return ok(none()); };
+        let dn = row.string("manager")?;
+        if dn.len() <= self.scope.base.len() || !inside(&dn, &self.scope.base) {
+            return ok(none());
+        }
+        if dn.eq_ignore_ascii_case(&person.dn) { return err(Error::Incomplete); }
+        let manager = self.find_row(UserKey::Dn(&dn), extra)?;
+        if manager.as_ref().is_some_and(|(user, _)| user.id == id) { return err(Error::Incomplete); }
+        ok(manager)
+    }
+
+    /// Resolve one manager without fetching memberships or following a chain.
+    /// Both people must be eligible within the current base and direct group.
+    pub fn manager(&mut self, Guid id) -> result<option<User>, Error> {
+        ok(self.manager_row(id, &[])?.map(|(user, _)| user))
+    }
+
+    /// Fetch selected manager contact fields in the same two reads as manager().
+    pub fn manager_profile(&mut self, Guid id, &[Field] fields) -> result<option<Profile>, Error> {
+        let attributes = profile_attributes(fields)?;
+        self.manager_row(id, &attributes)?.map(|(user, row)| row.profile(&self.scope, user, fields))
+            .transpose()
+    }
+
+    // Share the bounded GUID filter, projection and response checks across all
+    // detail reads. Finish checking identities before any optional policy lookups.
+    fn lookup(&mut self, &[Guid] ids, &[&'static str] extra) -> result<Vec<(User, Entry)>, Error> {
+        ok(self.lookup_accounts(ids, extra, false)?.entries)
+    }
+
+    /// Read business addresses for up to 64 eligible identities. This does
+    /// not retrieve memberships, policy links or editable contact attributes.
+    pub fn addresses(&mut self, &[Guid] ids) -> result<Vec<BusinessAddress>, Error> {
+        self.lookup(ids, &ADDRESS)?.into_iter().map(|(user, row)| row.address(user)).collect()
     }
 
     // Validate the entire unpaged GUID batch before reading details or policy.
@@ -697,9 +1083,7 @@ impl Directory {
 
     // Keep update preflight and read-back strict. Only review calls collect issues.
     fn read_profiles(&mut self, &[Guid] ids, &[Field] fields, bool review) -> result<AccountReview<Profile>, Error> {
-        if fields.iter().collect::<BTreeSet<_>>().len() != fields.len() { return err(Error::Invalid); }
-        let mut attributes = JOB.to_vec();
-        attributes.extend(fields.iter().map(|f| f.attribute()));
+        let attributes = profile_attributes(fields)?;
         let selected = self.lookup_accounts(ids, &attributes, review)?;
         let mut output = Vec::new();
         for (user, entry) in selected.entries {
@@ -708,31 +1092,35 @@ impl Directory {
         ok(AccountReview { entries: output, unverified: selected.unverified })
     }
 
+    /// Read the same object and field selection again. An out-of-scope,
+    /// missing or newly ineligible account cannot provide a fresh snapshot.
+    pub fn refresh(&mut self, &Profile before) -> result<Profile, Error> {
+        if before.scope != self.scope { return err(Error::Scope); }
+        let fields: Vec<_> = before.fields.keys().copied().collect();
+        let current = self.find_profile(UserKey::Id(before.user.id), &fields)?.ok_or(Error::Changed)?;
+        if current.version < before.version { return err(Error::Changed); }
+        ok(current)
+    }
+
+    /// Compare reviewed edits with a fresh read without writing or automatically
+    /// merging. A missing value can conflict just like a changed value.
+    pub fn review(&mut self, &Profile before, &[(Field, text)] edits) -> result<Review, Error> {
+        if before.scope != self.scope { return err(Error::Scope); }
+        let changes = before.preview(edits)?;
+        let current = self.refresh(before)?;
+        Review::from_changes(before, current, changes)
+    }
+
     /// Apply one non-empty, explicit set of contact replacements to an existing
     /// profile. Recheck the snapshot and verify the result on the same session.
     pub fn replace(&mut self, &Profile before, &[(Field, text)] edits) -> result<Profile, Error> {
         if !self.writable { return err(Error::Denied); }
         if before.scope != self.scope { return err(Error::Scope); }
-        if edits.is_empty() || edits.len() > before.fields.len() { return err(Error::Invalid); }
-        let mut seen = BTreeSet::new();
-        let mut changes = Vec::new();
-        for (key, value) in edits {
-            if !seen.insert(*key) || !before.fields.contains_key(key)
-                || !clean(value, key.capacity()) || value.trim() != value
-                || before.value(*key) == some(value.as_str()) { return err(Error::Invalid); }
-            changes.push(Replacement { key: *key, before: before.value(*key).map(str::to_owned),
-                after: value.clone() });
-        }
-        let id = before.user.id;
-        let fields: Vec<_> = before.fields.keys().copied().collect();
-        if self.profiles(&[id], &fields)?.as_slice() != std::slice::from_ref(before) {
-            return err(Error::Changed);
-        }
-        self.session.modify(id, &changes)?;
-        let after = self.profiles(&[id], &fields).map_err(|_| Error::Unconfirmed)?
-            .pop().ok_or(Error::Unconfirmed)?;
-        if after.user != before.user || after.version <= before.version ||
-            edits.iter().any(|(key, value)| after.value(*key) != some(value.as_str())) {
+        let changes = before.preview(edits)?;
+        if &self.refresh(before)? != before { return err(Error::Changed); }
+        self.session.modify(before.user.id, &changes)?;
+        let after = self.refresh(before).map_err(|_| Error::Unconfirmed)?;
+        if !after.verifies(before, edits) {
             return err(Error::Unconfirmed);
         }
         ok(after)

@@ -1,0 +1,145 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Explicit selections of written and phonetic business names. No label is
+//! used as a sign-in name, a directory selector or a replacement attribute.
+
+use super::{Directory, Entry, Error, User, UserKey, clean};
+use std::collections::BTreeSet;
+
+/// A title before a name is independent of the person's job title. Keep
+/// initials separate from the middle name and phonetic values separate from
+/// the original writing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NamePart {
+    Display, Common, Prefix, Given, Initials, Middle, Surname, Suffix,
+    PhoneticDisplay, PhoneticGiven, PhoneticSurname, PhoneticCompany, PhoneticDepartment,
+}
+
+impl NamePart {
+    /// The five individual name properties used by CardField::FullNameParts.
+    pub const CARD: [Self; 5] = [Self::Surname, Self::Given, Self::Middle, Self::Prefix, Self::Suffix];
+
+    /// Return the fixed LDAP spelling for this read-only projection.
+    pub fn attribute(self) -> &'static str {
+        match self {
+            Self::Display => "displayName",
+            Self::Common => "cn",
+            Self::Prefix => "personalTitle",
+            Self::Given => "givenName",
+            Self::Initials => "initials",
+            Self::Middle => "middleName",
+            Self::Surname => "sn",
+            Self::Suffix => "generationQualifier",
+            Self::PhoneticDisplay => "msDS-PhoneticDisplayName",
+            Self::PhoneticGiven => "msDS-PhoneticFirstName",
+            Self::PhoneticSurname => "msDS-PhoneticLastName",
+            Self::PhoneticCompany => "msDS-PhoneticCompanyName",
+            Self::PhoneticDepartment => "msDS-PhoneticDepartment",
+        }
+    }
+
+    // Bound each scalar using the corresponding AD schema size.
+    fn limit(self) -> usize {
+        match self {
+            Self::Display | Self::PhoneticDisplay => 256,
+            Self::Initials => 6,
+            _ => 64,
+        }
+    }
+}
+
+/// One eligible person's selected labels, at a single controller revision.
+/// A requested but unavailable label is distinct from an unrequested part.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactNames {
+    pub user: User,
+    pub version: u64,
+    parts: Vec<(NamePart, option<text>)>,
+}
+
+impl ContactNames {
+    // Reject a repeated part even if another requested section already
+    // needs the same attribute. Use one column per spelling in the request.
+    pub(super) fn include(&mut Vec<&'static str> attributes, &[NamePart] parts) -> result<(), Error> {
+        let mut seen = BTreeSet::new();
+        for &part in parts {
+            if !seen.insert(part) { return err(Error::Invalid); }
+            if !attributes.contains(&part.attribute()) { attributes.push(part.attribute()); }
+        }
+        ok(())
+    }
+
+    // An empty byte string is not a missing name.
+    pub(super) fn from_entry(User user, &Entry row, &[NamePart] requested) -> result<Self, Error> {
+        let mut parts = Vec::with_capacity(requested.len());
+        for &part in requested {
+            let value = match row.scalar(part.attribute())? {
+                Some(raw) => {
+                    let name = std::str::from_utf8(raw).map_err(|_| Error::Read)?;
+                    if !clean(name, part.limit()) { return err(Error::Read); }
+                    some(name.to_owned())
+                }
+                None => none(),
+            };
+            parts.push((part, value));
+        }
+        ok(Self { user, version: row.version()?, parts })
+    }
+
+    /// Borrow all requested parts in their original order, including missing ones.
+    pub fn parts(&self) -> &[(NamePart, option<text>)] { &self.parts }
+
+    /// Borrow a selected value. Requesting an unread part is an input error.
+    pub fn value(&self, NamePart part) -> result<option<&str>, Error> {
+        let (_, value) = self.parts.iter().find(|(key, _)| *key == part).ok_or(Error::Invalid)?;
+        ok(value.as_deref())
+    }
+
+    // Preserve missing readings and reorder only explicitly selected parts.
+    pub(super) fn project(&self, &[NamePart] requested) -> result<Self, Error> {
+        let mut parts = Vec::with_capacity(requested.len());
+        for &part in requested { parts.push((part, self.value(part)?.map(str::to_owned))); }
+        ok(Self { user: self.user.clone(), version: self.version, parts })
+    }
+
+    // Validate the whole sequence even when an early preference is present.
+    fn ordered(&self, &[NamePart] order) -> result<Vec<(NamePart, &str)>, Error> {
+        if order.is_empty() || order.len() > self.parts.len() { return err(Error::Invalid); }
+        let mut seen = BTreeSet::new();
+        let mut available = Vec::new();
+        for &part in order {
+            if !seen.insert(part) { return err(Error::Invalid); }
+            if let Some(value) = self.value(part)? { available.push((part, value)); }
+        }
+        ok(available)
+    }
+
+    /// Choose the first available label in an explicit fallback sequence.
+    /// Return the source part so the UI can identify phonetic substitutions.
+    pub fn preferred(&self, &[NamePart] order) -> result<option<(NamePart, &str)>, Error> {
+        ok(self.ordered(order)?.into_iter().next())
+    }
+
+    /// Assemble a caller-ordered display label. Omit absent components and
+    /// their separators. An empty separator is valid for adjacent name parts.
+    pub fn join(&self, &[NamePart] order, &str separator) -> result<option<text>, Error> {
+        if !separator.is_empty() && !clean(separator, 16) { return err(Error::Invalid); }
+        let parts = self.ordered(order)?;
+        if parts.is_empty() { return ok(none()); }
+        let labels: Vec<_> = parts.into_iter().map(|(_, value)| value).collect();
+        ok(some(labels.join(separator)))
+    }
+}
+
+impl Directory {
+    /// Read just the selected labels, revision and normal identity fields in
+    /// a single exact lookup. No phonetic value is generated or inferred.
+    pub fn find_names(&mut self, UserKey<'_> key, &[NamePart] parts)
+        -> result<option<ContactNames>, Error> {
+        if parts.is_empty() { return err(Error::Invalid); }
+        let mut attributes = vec!["uSNChanged"];
+        ContactNames::include(&mut attributes, parts)?;
+        self.find_row(key, &attributes)?.map(|(user, row)| ContactNames::from_entry(user, &row, parts))
+            .transpose()
+    }
+}

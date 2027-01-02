@@ -1,0 +1,277 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Typed application settings over an isolated environment block. Apply
+//! defaults only to absent variables and keep diagnostics free of values.
+
+use super::{Error, NameIndex, wide};
+use super::domain::DomainReference;
+use super::environment::{Block, MAX_BLOCK_UNITS, MAX_ENTRIES, MAX_UNITS, key};
+use super::guid::Guid;
+use super::idn::Name;
+use super::locale::Locale;
+use super::path_list::PathList;
+use super::paths::Relative;
+use std::time::Duration;
+
+/// No default is interpolated or read from the process. A supplied empty
+/// string always goes through the same type check as any other value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Presence<'a> { Optional, Required, Default(&'a str) }
+
+/// Text bounds count UTF-16 units. Choice values are literal and case
+/// sensitive. Variable names themselves use Windows ordinal comparison.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind<'a> {
+    Text { minimum: usize, maximum: usize },
+    Switch,
+    Integer { minimum: i64, maximum: i64 },
+    Milliseconds { maximum: u64 },
+    Choice(&'a [&'a str]),
+    RelativePath,
+    Directories,
+    Domain,
+    Identifier,
+    Locale,
+}
+
+/// One declared input. The original spelling is used in the output block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Field<'a> {
+    pub name: &'a str,
+    pub kind: Kind<'a>,
+    pub presence: Presence<'a>,
+}
+
+/// Choice holds the zero-based index of the matching declaration.
+/// Directory lists and paths are lexical values and open no files.
+pub enum Value {
+    Text(text),
+    Switch(bool),
+    Integer(i64),
+    Duration(Duration),
+    Choice(usize),
+    RelativePath(Relative),
+    Directories(PathList),
+    Domain(Name),
+    Identifier(Guid),
+    Locale(Locale),
+}
+
+/// A default can produce the same bytes as a separately supplied value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source { Absent, Supplied, Default }
+
+/// Diagnostic outcomes never contain the offending setting text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Issue { Missing, Invalid(Error) }
+
+/// A field position, independent of source order or spelling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub index: usize,
+    pub issue: Issue,
+}
+
+/// A reusable, ordered declaration with distinct Windows names.
+pub struct Schema<'a> {
+    fields: Vec<Field<'a>>,
+    names: NameIndex,
+}
+
+/// All field decisions are available together. A rejected review contains
+/// no partially typed block.
+pub struct Report<'a> {
+    decisions: Vec<result<Source, Issue>>,
+    accepted: option<Values<'a>>,
+}
+
+/// Only declared variables and applicable defaults survive projection.
+/// The caller can retain this result after releasing the input block.
+pub struct Values<'a> {
+    schema: &'a Schema<'a>,
+    values: Vec<option<Value>>,
+    block: Block,
+}
+
+impl Kind<'_> {
+    // Validate the schema independently of both the input and defaults.
+    fn validate(self, &mut usize units) -> result<(), Error> {
+        match self {
+            Self::Text { minimum, maximum } => {
+                if minimum > maximum { return err(Error::Invalid); }
+                if maximum > MAX_UNITS { return err(Error::Limit); }
+            }
+            Self::Integer { minimum, maximum } if minimum > maximum => return err(Error::Invalid),
+            Self::Choice(choices) => {
+                if choices.is_empty() { return err(Error::Invalid); }
+                if choices.len() > 64 { return err(Error::Limit); }
+                for (i, &token) in choices.iter().enumerate() {
+                    *units += wide(token, MAX_UNITS)?.len();
+                    if *units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+                    if choices[..i].contains(&token) { return err(Error::Invalid); }
+                }
+            }
+            _ => (),
+        }
+        ok(())
+    }
+
+    // Raw values already satisfy the environment size and NUL constraints.
+    // Reject whitespace, plus signs, units and localized separators in
+    // decimal numbers. Switches accept 0, 1, true or false.
+    fn parse(self, &str raw) -> result<Value, Error> {
+        match self {
+            Self::Text { minimum, maximum } => {
+                if !(minimum..=maximum).contains(&raw.encode_utf16().count()) { return err(Error::Invalid); }
+                ok(Value::Text(raw.to_owned()))
+            }
+            Self::Switch => {
+                if raw == "1" || raw.eq_ignore_ascii_case("true") { return ok(Value::Switch(true)); }
+                if raw == "0" || raw.eq_ignore_ascii_case("false") { return ok(Value::Switch(false)); }
+                err(Error::Invalid)
+            }
+            Self::Integer { minimum, maximum } => {
+                if raw.starts_with('+') { return err(Error::Invalid); }
+                let value = raw.parse::<i64>().map_err(|_| Error::Invalid)?;
+                if !(minimum..=maximum).contains(&value) { return err(Error::Invalid); }
+                ok(Value::Integer(value))
+            }
+            Self::Milliseconds { maximum } => {
+                if raw.starts_with('+') { return err(Error::Invalid); }
+                let value = raw.parse::<u64>().map_err(|_| Error::Invalid)?;
+                if value > maximum { return err(Error::Invalid); }
+                ok(Value::Duration(Duration::from_millis(value)))
+            }
+            Self::Choice(choices) => choices.iter().position(|&value| value == raw)
+                .map(Value::Choice).ok_or(Error::Invalid),
+            Self::RelativePath => Relative::parse(raw).map(Value::RelativePath),
+            Self::Directories => PathList::parse(raw).map(Value::Directories),
+            Self::Domain => Name::parse(raw).map(Value::Domain),
+            Self::Identifier => {
+                let guid = if raw.starts_with('{') { Guid::parse_windows(raw)? } else { Guid::parse(raw)? };
+                if guid == Guid::NIL { return err(Error::Invalid); }
+                ok(Value::Identifier(guid))
+            }
+            Self::Locale => Locale::new(raw).map(Value::Locale),
+        }
+    }
+}
+
+impl<'a> Schema<'a> {
+    /// Check every default and every choice even if the first block will
+    /// override them. Refuse case-only duplicate variable declarations.
+    pub fn new(&[Field<'a>] fields) -> result<Self, Error> {
+        if fields.is_empty() { return err(Error::Invalid); }
+        if fields.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let mut names = NameIndex::default();
+        let mut units = 1;
+        for (index, field) in fields.iter().enumerate() {
+            let name = key(field.name)?;
+            units += name.len() + 1;
+            if units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+            if names.insert(name, index)?.is_some() { return err(Error::Invalid); }
+            field.kind.validate(&mut units)?;
+            if let Presence::Default(value) = field.presence {
+                units += wide(value, MAX_UNITS)?.len();
+                if units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+                field.kind.parse(value)?;
+            }
+        }
+        ok(Self { fields: fields.to_vec(), names })
+    }
+
+    /// The declaration order used for all decisions and typed values.
+    pub fn fields(&self) -> &[Field<'a>] { &self.fields }
+
+    /// Find a declared variable, preserving the distinction between an
+    /// unknown name and an optional variable that was absent on input.
+    pub fn index(&self, &str name) -> result<option<usize>, Error> {
+        self.names.get(&key(name)?)
+    }
+
+    /// Review one complete block. Only explicit defaults fill absences.
+    /// Undeclared variables are ignored even when a path list references
+    /// their names literally. No additional expansion takes place.
+    pub fn evaluate(&self, &Block input) -> result<Report<'_>, Error> {
+        let mut decisions = Vec::with_capacity(self.fields.len());
+        let mut values = Vec::with_capacity(self.fields.len());
+        let mut block = Block::new();
+        for field in &self.fields {
+            let (source, raw) = match (input.get(field.name)?, field.presence) {
+                (Some(value), _) => (Source::Supplied, value),
+                (None, Presence::Default(value)) => (Source::Default, value),
+                (None, presence) => {
+                    decisions.push(if presence == Presence::Optional { ok(Source::Absent) }
+                        else { err(Issue::Missing) });
+                    values.push(none());
+                    continue;
+                }
+            };
+            match field.kind.parse(raw) {
+                Ok(value) => {
+                    block.set(field.name, raw)?;
+                    decisions.push(ok(source));
+                    values.push(some(value));
+                }
+                Err(error) => {
+                    decisions.push(err(Issue::Invalid(error)));
+                    values.push(none());
+                }
+            }
+        }
+        let accepted = decisions.iter().all(Result::is_ok).then_some(Values { schema: self, values, block });
+        ok(Report { decisions, accepted })
+    }
+}
+
+impl<'a> Report<'a> {
+    /// Inspect every field in declaration order, including failures.
+    pub fn decisions(&self) -> &[result<Source, Issue>] { &self.decisions }
+
+    /// Borrow a fully validated projection only when every field passed.
+    pub fn accepted(&self) -> option<&Values<'a>> { self.accepted.as_ref() }
+
+    /// Take the projection or return the first issue by declaration index.
+    pub fn into_values(self) -> result<Values<'a>, Failure> {
+        self.accepted.ok_or_else(|| self.decisions.into_iter().enumerate()
+            .find_map(|(index, outcome)| outcome.err().map(|issue| Failure { index, issue }))
+            .expect("a rejected schema has at least one issue"))
+    }
+}
+
+impl Values<'_> {
+    /// Return none only for an absent optional variable. Undeclared names
+    /// produce an input error, even if the original block contained them.
+    pub fn get(&self, &str name) -> result<option<&Value>, Error> {
+        let index = self.schema.index(name)?.ok_or(Error::Invalid)?;
+        ok(self.values[index].as_ref())
+    }
+
+    /// Build a domain comparison input from a declared Domain field, a
+    /// declared Identifier field, or both. Reject a mapping to the wrong
+    /// type even when that particular optional value happens to be absent.
+    pub fn domain_reference(&self, option<&str> dns, option<&str> id)
+        -> result<option<DomainReference>, Error> {
+        if dns.is_none() && id.is_none() { return err(Error::Invalid); }
+        let mut name = none();
+        let mut guid = none();
+        if let Some(field) = dns {
+            let i = self.schema.index(field)?.ok_or(Error::Invalid)?;
+            if self.schema.fields[i].kind != Kind::Domain { return err(Error::Invalid); }
+            if let Some(Value::Domain(value)) = &self.values[i] { name = some(value.clone()); }
+        }
+        if let Some(field) = id {
+            let i = self.schema.index(field)?.ok_or(Error::Invalid)?;
+            if self.schema.fields[i].kind != Kind::Identifier { return err(Error::Invalid); }
+            if let Some(Value::Identifier(value)) = &self.values[i] { guid = some(*value); }
+        }
+        if name.is_none() && guid.is_none() { return ok(none()); }
+        DomainReference::new(name, guid).map(Some)
+    }
+
+    /// Preserve input spellings of the values and the schema's names.
+    pub fn block(&self) -> &Block { &self.block }
+
+    /// Consume the result for use as a private application environment.
+    pub fn into_block(self) -> Block { self.block }
+}

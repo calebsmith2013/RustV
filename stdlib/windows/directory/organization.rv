@@ -1,0 +1,127 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Opt-in work labels for a single contact. The o and ou attributes are
+//! display values, independent of an object's path or group membership.
+
+use super::{Directory, Entry, Error, User, UserKey, clean};
+use std::collections::BTreeSet;
+
+/// Company and department are single-valued. The directory can also
+/// supply separate sets of organizations, units, department numbers, room
+/// numbers and postal addresses. No set is treated as an ordered preference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OrganizationPart {
+    Company, Division, Department, Office, JobTitle, Organizations, Units, DepartmentNumbers,
+    RoomNumbers, PostalAddresses,
+}
+
+impl OrganizationPart {
+    /// Fixed Unicode attributes. Department numbers remain text so that
+    /// punctuation and leading zeroes survive a round trip through the UI.
+    pub fn attribute(self) -> &'static str {
+        match self {
+            Self::Company => "company",
+            Self::Division => "division",
+            Self::Department => "department",
+            Self::Office => "physicalDeliveryOfficeName",
+            Self::JobTitle => "title",
+            Self::Organizations => "o",
+            Self::Units => "ou",
+            Self::DepartmentNumbers => "departmentNumber",
+            Self::RoomNumbers => "roomNumber",
+            Self::PostalAddresses => "postalAddress",
+        }
+    }
+
+    /// Use values() for unordered sets, even with just one entry.
+    pub fn multiple(self) -> bool {
+        matches!(self, Self::Organizations | Self::Units | Self::DepartmentNumbers
+            | Self::RoomNumbers | Self::PostalAddresses)
+    }
+
+    // Apply schema sizes to the scalar attributes only.
+    fn scalar_limit(self) -> usize {
+        match self {
+            Self::Division => 256,
+            Self::Office => 128,
+            _ => 64,
+        }
+    }
+
+    // Keep cardinality checks independent of list deduplication. Division
+    // allows an explicitly empty value, distinct from an absent attribute.
+    fn read(self, &Entry row) -> result<Vec<text>, Error> {
+        if self.multiple() { return row.multiple(self.attribute()); }
+        let Some(bytes) = row.scalar(self.attribute())? else { return ok(Vec::new()); };
+        let value = std::str::from_utf8(bytes).map_err(|_| Error::Read)?;
+        if !(self == Self::Division && value.is_empty()) && !clean(value, self.scalar_limit()) {
+            return err(Error::Read);
+        }
+        ok(vec![value.to_owned()])
+    }
+}
+
+/// Values and revision come from one eligible user. Empty lists indicate
+/// requested attributes with no visible values.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactOrganization {
+    pub user: User,
+    pub version: u64,
+    parts: Vec<(OrganizationPart, Vec<text>)>,
+}
+
+impl ContactOrganization {
+    // Shared address and job attributes occur only once in the query.
+    pub(super) fn include(&mut Vec<&'static str> attributes, &[OrganizationPart] requested)
+        -> result<(), Error> {
+        let mut seen = BTreeSet::new();
+        for &part in requested {
+            if !seen.insert(part) { return err(Error::Invalid); }
+            if !attributes.contains(&part.attribute()) { attributes.push(part.attribute()); }
+        }
+        ok(())
+    }
+
+    // Only requested values are decoded, even if the entry has other sections.
+    pub(super) fn from_entry(User user, &Entry row, &[OrganizationPart] requested)
+        -> result<Self, Error> {
+        let mut parts = Vec::with_capacity(requested.len());
+        for &part in requested { parts.push((part, part.read(row)?)); }
+        ok(Self { user, version: row.version()?, parts })
+    }
+
+    // The caller already validated the subset, including duplicate checks.
+    pub(super) fn project(&self, &[OrganizationPart] requested) -> result<Self, Error> {
+        let mut parts = Vec::with_capacity(requested.len());
+        for &part in requested { parts.push((part, self.values(part)?.to_vec())); }
+        ok(Self { user: self.user.clone(), version: self.version, parts })
+    }
+
+    /// Return labels in request order. Each set has deterministic text order.
+    pub fn parts(&self) -> &[(OrganizationPart, Vec<text>)] { &self.parts }
+
+    /// A missing projection is an input error, separate from an empty set.
+    pub fn values(&self, OrganizationPart part) -> result<&[text], Error> {
+        let (_, values) = self.parts.iter().find(|(key, _)| *key == part).ok_or(Error::Invalid)?;
+        ok(values)
+    }
+
+    /// Never treat the first item of an unordered set as the primary label.
+    pub fn scalar(&self, OrganizationPart part) -> result<option<&str>, Error> {
+        if part.multiple() { return err(Error::Invalid); }
+        ok(self.values(part)?.first().map(String::as_str))
+    }
+}
+
+impl Directory {
+    /// Read selected organization labels and the normal account checks.
+    /// Postal addresses are independent of the structured business address.
+    pub fn find_organization(&mut self, UserKey<'_> key, &[OrganizationPart] parts)
+        -> result<option<ContactOrganization>, Error> {
+        if parts.is_empty() { return err(Error::Invalid); }
+        let mut attributes = vec!["uSNChanged"];
+        ContactOrganization::include(&mut attributes, parts)?;
+        self.find_row(key, &attributes)?.map(|(user, row)| ContactOrganization::from_entry(user, &row, parts))
+            .transpose()
+    }
+}

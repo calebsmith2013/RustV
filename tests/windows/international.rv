@@ -1,0 +1,197 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::windows;
+use windows::{Error, languages, lists, locale, regional, timezone};
+use windows::breaks::{Direction, Movement, Paragraph};
+use windows::collation::{Column, Index, Missing, Version};
+use windows::desktop::{Notification, SettingsChange};
+use windows::languages::{LanguagePriority, Source};
+use windows::locale::{Case, DateStyle, Locale, NumberStyle, Sort, TimeStyle};
+use windows::regions::{Code, Field};
+use windows::unicode::{Form, Matching, Query};
+use std::cmp::Ordering;
+use std::time::{Duration, UNIX_EPOCH};
+
+// The most specific preference wins. Keep caller order on ties unless an
+// explicit Windows fallback order was supplied.
+#[test]
+fn language_weights_and_fallbacks() {
+    let supported = ["fr-FR", "en-US", "fr-CA", "de-DE", "en-GB"];
+    let preferences = LanguagePriority::parse("EN;q=0.4, en-GB;q=0, fr, *;q=0.100").unwrap();
+    assert_eq!(preferences.ranges()[0].range, "en");
+    assert_eq!(preferences.ranges()[3].quality, 100);
+    assert_eq!(preferences.ranked(&supported).unwrap(), [0, 2, 1, 3]);
+    assert_eq!(preferences.choose(&supported).unwrap(), Some(0));
+    let saved = ["fr-CA".to_owned(), "EN-gb".into(), "fr-CA".into()];
+    let order = languages::ranked_in(&supported, &saved).unwrap();
+    assert_eq!(order, [2, 4]);
+    assert_eq!(preferences.ranked_with(&supported, &order).unwrap(), [2, 0, 1, 3]);
+    assert!(preferences.ranked_with(&supported, &[1, 1]).is_err());
+    for bad in ["en, EN", "*;q=1.1", "de;q=.7", "bad_tag", "fr,,en", "en;q=0.0012"] {
+        assert!(LanguagePriority::parse(bad).is_err());
+    }
+    assert!(languages::ranked(&["de", "DE"]).is_err());
+    let windows = languages::ranked(&supported).unwrap();
+    assert_eq!(languages::choose(&supported).unwrap(), windows.first().copied());
+}
+
+// The user's choices can differ from the locale defaults, while app language
+// exclusions still apply to the message table fallback.
+#[test]
+fn regional_snapshot_and_messages() {
+    let mut snapshot = regional::Snapshot::capture(Source::User).unwrap();
+    assert_eq!(snapshot.source(), Source::User);
+    assert_eq!(snapshot.name(), locale::user().unwrap());
+    assert!(!locale::system().unwrap().is_empty());
+    assert_eq!(snapshot.languages(), languages::preferred(Source::User).unwrap());
+    assert_eq!(snapshot.overrides(), snapshot.user().differences(snapshot.defaults()));
+    assert!(snapshot.locale_region() == snapshot.locale().region().unwrap().as_ref());
+    assert!(snapshot.home_region() == Code::user().as_ref().map(|v| v.as_ref()).map_err(|e| *e));
+    let supported = ["de-DE", "fr-FR", "en-US"];
+    let selected = some("fr, en;q=0, de;q=0.5");
+    assert_eq!(snapshot.ranked(&supported, selected).unwrap(), [1, 0]);
+    let ids = snapshot.messages(&supported, selected).unwrap();
+    assert_eq!(ids.entries(), [(1, 0x40c), (0, 0x407)]);
+    assert!(snapshot.notified(Notification::InputLanguage).unwrap().is_none());
+    assert_eq!(snapshot.notified(Notification::Settings(SettingsChange::Region)).unwrap(),
+        Some(regional::Changes::default()));
+}
+
+// Resolve only the requested properties of a selected two-letter region.
+#[test]
+fn region_projections() {
+    assert_eq!(Code::parse("4").unwrap().as_str(), "004");
+    for bad in ["XX", "0", "USA", " US", "4.0"] {
+        assert!(Code::parse(bad).is_err());
+    }
+    let code = Code::parse("us").unwrap();
+    assert!(code.query(&[Field::Iso2, Field::Iso2]).is_err());
+    let fields = [Field::Iso2, Field::Iso3, Field::CurrencyCode];
+    let region = match code.query(&fields) {
+        Ok(Some(value)) => value,
+        Err(Error::Unavailable) => return,
+        _ => panic!("US region unavailable"),
+    };
+    assert_eq!(region.requested().as_str(), "US");
+    assert_eq!(region.resolved().as_str(), "US");
+    assert_eq!(region.fields().len(), fields.len());
+    assert_eq!(region.value(Field::Iso3).unwrap(), Some("USA"));
+    assert_eq!(region.value(Field::CurrencyCode).unwrap(), Some("USD"));
+    assert_eq!(region.value(Field::DialingCode), Err(Error::Invalid));
+    assert!(Code::parse("ZZ").unwrap().query(&fields).unwrap().is_none());
+}
+
+// Use fixed UTC input, no dependence on a particular local time zone.
+#[test]
+fn named_and_user_formats() {
+    let en = Locale::new("en-US").unwrap();
+    assert_eq!(en.language_id().unwrap(), Some(0x409));
+    assert_eq!(en.region().unwrap().unwrap().as_str(), "US");
+    assert_eq!(en.change_case("RustV", Case::Upper).unwrap(), "RUSTV");
+    assert_eq!(en.description().unwrap().name, "en-US");
+    let formats = en.formats().unwrap();
+    assert_eq!(formats.currency_code, "USD");
+    assert_eq!(formats.table_separator().unwrap(), windows::tables::Separator::Comma);
+    let day = timezone::utc(UNIX_EPOCH).unwrap();
+    assert!(en.date(&day, DateStyle::Long).unwrap().contains("1970"));
+    assert!(!en.time(&day, TimeStyle::NoSeconds).unwrap().is_empty());
+    assert_eq!(en.number("-1234.5", NumberStyle::Decimal).unwrap(), "-1,234.50");
+    assert!(en.number("1e3", NumberStyle::Currency).is_err());
+    assert!(!locale::date(&day, DateStyle::Short).unwrap().is_empty());
+    assert!(!locale::time(&day, TimeStyle::Default).unwrap().is_empty());
+    assert!(!locale::number("14", NumberStyle::Currency).unwrap().is_empty());
+}
+
+// Wine's GetDurationFormatEx stub terminates the process.
+#[test]
+#[ignore = "requires Windows duration formatting"]
+fn native_duration_formats() {
+    let en = Locale::new("en-US").unwrap();
+    let delay = Duration::from_secs(3601);
+    assert!(!locale::duration(delay).unwrap().is_empty());
+    assert!(!en.duration(delay).unwrap().is_empty());
+}
+
+// Match in the original text even when a preceding scalar takes two
+// UTF-16 code units. Sorting and searching have independent case policies.
+#[test]
+fn unicode_and_selection_offsets() {
+    let en = Locale::new("en-US").unwrap();
+    let decomposed = "cafe\u{301}";
+    assert!(!Form::Nfc.is_normalized(decomposed).unwrap());
+    assert_eq!(Form::Nfc.normalize(decomposed).unwrap(), "café");
+    assert_eq!(Form::Nfd.normalize("café").unwrap(), decomposed);
+    assert_eq!(Matching::IgnoreCase.compare(&en, "NAME", "name").unwrap(), Ordering::Equal);
+    let input = "🧪Team / TEAM";
+    let search = Query::new(&en, "team", Matching::IgnoreCase).unwrap();
+    assert_eq!(search.find(input).unwrap(), Some(4..8));
+    assert_eq!(search.find_all(input).unwrap(), [4..8, 11..15]);
+    let hits = search.selections(input).unwrap();
+    assert_eq!(hits[0].units, 2..6);
+    assert_eq!(hits[1].units, 9..13);
+    assert_eq!(&input[hits[1].bytes.clone()], "TEAM");
+    assert!(Query::new(&en, "", Matching::Standard).is_err());
+}
+
+// Keep stable input row IDs even with missing values, secondary columns
+// and hits selected before a different display order was installed.
+#[test]
+fn localized_table_order_and_highlights() {
+    let en = Locale::new("en-US").unwrap();
+    let first = Column { sort: Sort::IgnoreCase, descending: false, missing: Missing::Last };
+    let second = Column { sort: Sort::Natural, ..first };
+    let rows = [[some("beta"), none()], [some("Alpha"), some("Room 10")],
+        [some("ALPHA"), some("Room 2")], [none(), some("Annex")]];
+    let mut index = Index::new(&en, &[first, second], &rows).unwrap();
+    assert!(index.current().unwrap());
+    assert!(index.version() == Version::read(&en).unwrap());
+    assert_eq!(index.order(), [2, 1, 0, 3]);
+    assert_eq!(index.position(2), Some(0));
+    assert_eq!(index.value(1, 1).unwrap(), Some("Room 10"));
+    assert_eq!(index.equivalent(&[Some("alpha")]).unwrap(), [2, 1]);
+    let hits = index.search("ROOM", Matching::IgnoreCase, &[1, 0]).unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(index.selection(&hits[0]).unwrap().units, 0..4);
+    assert!(index.search("ROOM", Matching::IgnoreCase, &[1, 1]).is_err());
+    index.reorder(&en, &[Column { descending: true, ..first }, second]).unwrap();
+    assert_eq!(index.order(), [0, 2, 1, 3]);
+    assert!(index.selection(&hits[0]).is_err());
+}
+
+// Paragraph movement never stops inside a surrogate pair.
+#[test]
+fn script_breaks_and_positions() {
+    let raw = "alpha 🧪 beta";
+    let para = Paragraph::analyze(raw, Direction::LeftToRight).unwrap();
+    assert_eq!(para.source(), raw);
+    let end = raw.encode_utf16().count();
+    assert_eq!(para.boundaries().last().unwrap().unit, end);
+    assert!(para.previous(0, Movement::Character).unwrap().is_none());
+    assert!(para.next(end, Movement::Word).unwrap().is_none());
+    assert!(para.next(7, Movement::Character).is_err());
+    assert_eq!(para.expand(6..8, Movement::Character).unwrap().bytes, 6..10);
+    let word = para.expand(1..3, Movement::Word).unwrap();
+    assert!(raw[word.bytes].starts_with("alpha"));
+}
+
+// Repeated arguments keep separate spans in the localized output.
+#[test]
+fn localized_list_selections() {
+    let en = Locale::new("en-US").unwrap();
+    let formatter = match lists::Formatter::open(&en, lists::Kind::And, lists::Width::Wide) {
+        Ok(value) => value,
+        Err(Error::Unavailable) => return,
+        Err(error) => panic!("list formatter error: {error}"),
+    };
+    assert!(formatter.warning().is_none_or(|code| code < 0));
+    let labels = ["lab", "🧪", "lab"];
+    let list = formatter.format(&labels).unwrap();
+    let owned = labels.map(str::to_owned);
+    assert!(formatter.format_strings(&owned).unwrap() == list);
+    assert_eq!(list.elements().len(), labels.len());
+    for (index, item) in list.elements().iter().enumerate() {
+        assert_eq!(&list.value()[item.bytes.clone()], labels[index]);
+        assert_eq!(list.element_at(item.units.start), Some(index));
+    }
+}

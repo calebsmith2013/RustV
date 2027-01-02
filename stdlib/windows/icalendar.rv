@@ -1,0 +1,348 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! In-memory iCalendar 2.0 exchange for explicit appointments and one
+//! bounded free/busy report. No attendee lookup, delivery or file access.
+
+use super::{Error, filetime, intervals, timezone};
+use super::calendar::Date;
+use super::guid::Guid;
+use super::intervals::{Availability, Interval};
+use std::collections::BTreeSet;
+use std::time::SystemTime;
+
+const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
+const MAX_FIELD: usize = 64 * 1024;
+const HEADER: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//RustV//Windows Calendar//EN\r\n";
+const FOOTER: &str = "END:VCALENDAR\r\n";
+
+/// Keep the same nonzero application GUID across revisions of a component.
+/// The revision timestamp is emitted in UTC, truncated to whole seconds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Revision {
+    pub id: Guid,
+    pub modified: SystemTime,
+}
+
+/// Both forms use an exclusive end. Civil dates have no implied time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Span {
+    Timed(Interval),
+    AllDay { first: Date, end: Date },
+}
+
+/// Only the supplied text is exported. No contact data, reminders or
+/// application links are derived from the meeting or calendar settings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Event<'a> {
+    pub revision: Revision,
+    pub span: Span,
+    pub summary: &'a str,
+    pub location: option<&'a str>,
+    pub description: option<&'a str>,
+    pub transparent: bool,
+}
+
+/// Each reported period has one availability interpretation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind { Free, Busy, Unavailable, Tentative }
+
+/// A UTC interval, with its meaning preserved even when periods overlap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Period {
+    pub interval: Interval,
+    pub kind: Kind,
+}
+
+/// A closed collection of periods for a single, explicitly stated window.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FreeBusy {
+    revision: Revision,
+    window: Interval,
+    periods: Vec<Period>,
+}
+
+// A folded continuation starts with one space. Include that byte in its
+// 75-octet budget and never split a UTF-8 scalar across physical lines.
+fn line(&mut text output, &str content) -> result<(), Error> {
+    let mut used = 0;
+    for character in content.chars() {
+        if used + character.len_utf8() > 75 {
+            output.push_str("\r\n ");
+            used = 1;
+        }
+        output.push(character);
+        used += character.len_utf8();
+    }
+    output.push_str("\r\n");
+    if output.len() > MAX_DOCUMENT { return err(Error::Limit); }
+    ok(())
+}
+
+// The property name is fixed by this module. Encode TEXT before folding
+// so a user-entered line break cannot introduce another property.
+fn property(&mut text output, &str name, &str value) -> result<(), Error> {
+    if value.len() > MAX_FIELD { return err(Error::Limit); }
+    let mut content = format!("{name}:");
+    let mut characters = value.chars().peekable();
+    while let Some(c) = characters.next() {
+        match c {
+            '\\' | ';' | ',' => { content.push('\\'); content.push(c); }
+            '\r' => {
+                if characters.next() != some('\n') { return err(Error::Invalid); }
+                content.push_str("\\n");
+            }
+            '\n' => content.push_str("\\n"),
+            '\t' => content.push(c),
+            _ if c.is_control() => return err(Error::Invalid),
+            _ => content.push(c),
+        }
+    }
+    line(output, &content)
+}
+
+// Event endpoints must survive serialization exactly. Only the revision
+// metadata may discard subsecond precision.
+fn timestamp(SystemTime instant, bool exact) -> result<text, Error> {
+    let fields = timezone::utc(instant)?;
+    if fields.year > 9999 { return err(Error::Invalid); }
+    if exact && (fields.millisecond != 0 || fields.instant()? != instant) {
+        return err(Error::Invalid);
+    }
+    ok(format!("{:04}{:02}{:02}T{:02}{:02}{:02}Z", fields.year, fields.month, fields.day,
+        fields.hour, fields.minute, fields.second))
+}
+
+// Gregorian date values stay independent of the local UTC offset.
+fn civil(Date value) -> result<text, Error> {
+    let (year, month, day) = value.parts();
+    if year > 9999 { return err(Error::Invalid); }
+    ok(format!("{year:04}{month:02}{day:02}"))
+}
+
+impl Revision {
+    // Use a plain UUID without embedding an account or machine name.
+    fn append(self, &mut text output) -> result<(), Error> {
+        if self.id == Guid::NIL { return err(Error::Invalid); }
+        line(output, &format!("UID:{}", self.id))?;
+        line(output, &format!("DTSTAMP:{}", timestamp(self.modified, false)?))
+    }
+}
+
+impl Span {
+    /// Construct a one-day event with an exclusive end on the next date.
+    pub fn day(Date date) -> result<Self, Error> {
+        ok(Self::AllDay { first: date, end: date.add_days(1)? })
+    }
+
+    // All-day boundaries stay dates, even across daylight saving changes.
+    fn append(self, &mut text output) -> result<(), Error> {
+        match self {
+            Self::Timed(interval) => {
+                line(output, &format!("DTSTART:{}", timestamp(interval.start(), true)?))?;
+                line(output, &format!("DTEND:{}", timestamp(interval.end(), true)?))
+            }
+            Self::AllDay { first, end } => {
+                if first >= end { return err(Error::Invalid); }
+                line(output, &format!("DTSTART;VALUE=DATE:{}", civil(first)?))?;
+                line(output, &format!("DTEND;VALUE=DATE:{}", civil(end)?))
+            }
+        }
+    }
+}
+
+/// Export up to 8192 independent events. A recurring schedule can supply
+/// resolved occurrences with individual IDs. Reject duplicate components
+/// and any timed endpoint that cannot be represented at whole seconds.
+pub fn events(&[Event<'_>] selected) -> result<text, Error> {
+    if selected.is_empty() { return err(Error::Invalid); }
+    if selected.len() > intervals::LIMIT { return err(Error::Limit); }
+    let mut ids = BTreeSet::new();
+    let mut output = HEADER.to_owned();
+    for event in selected {
+        if event.summary.is_empty() || !ids.insert(event.revision.id.to_u128()) {
+            return err(Error::Invalid);
+        }
+        line(&mut output, "BEGIN:VEVENT")?;
+        event.revision.append(&mut output)?;
+        event.span.append(&mut output)?;
+        property(&mut output, "SUMMARY", event.summary)?;
+        if let Some(value) = event.location { property(&mut output, "LOCATION", value)?; }
+        if let Some(value) = event.description { property(&mut output, "DESCRIPTION", value)?; }
+        if event.transparent { line(&mut output, "TRANSP:TRANSPARENT")?; }
+        line(&mut output, "END:VEVENT")?;
+    }
+    output.push_str(FOOTER);
+    if output.len() > MAX_DOCUMENT { return err(Error::Limit); }
+    ok(output)
+}
+
+impl Kind {
+    // Emit the type even for the default busy interpretation.
+    fn token(self) -> &'static str {
+        match self {
+            Self::Free => "FREE",
+            Self::Busy => "BUSY",
+            Self::Unavailable => "BUSY-UNAVAILABLE",
+            Self::Tentative => "BUSY-TENTATIVE",
+        }
+    }
+}
+
+impl FreeBusy {
+    /// Use one or more explicitly labeled periods. Reject an out-of-window
+    /// interval instead of silently publishing times outside the selection.
+    pub fn new(Revision revision, Interval window, &[Period] periods) -> result<Self, Error> {
+        if revision.id == Guid::NIL || periods.is_empty() { return err(Error::Invalid); }
+        if periods.len() > intervals::LIMIT { return err(Error::Limit); }
+        if periods.iter().any(|p| p.interval.intersection(window) != some(p.interval)) {
+            return err(Error::Invalid);
+        }
+        let mut periods = periods.to_vec();
+        periods.sort_unstable();
+        periods.dedup();
+        ok(Self { revision, window, periods })
+    }
+
+    /// Restrict selected schedule openings to the supplied window before
+    /// sharing. An empty selection has no free periods to publish.
+    pub fn openings(Revision revision, Interval window, &Availability available) -> result<Self, Error> {
+        let periods: Vec<_> = available.within(window).intervals().iter()
+            .map(|&interval| Period { interval, kind: Kind::Free }).collect();
+        Self::new(revision, window, &periods)
+    }
+
+    /// Return the identity and timestamp without any directory information.
+    pub fn revision(&self) -> Revision { self.revision }
+
+    /// The interval covered by the report.
+    pub fn window(&self) -> Interval { self.window }
+
+    /// Chronologically ordered, exact duplicate periods omitted.
+    pub fn periods(&self) -> &[Period] { &self.periods }
+
+    /// Intersect the caller's hours with explicit free periods, if present.
+    /// Busy and unavailable periods take precedence. The caller decides
+    /// how to handle tentative time. Never add time outside the given hours.
+    pub fn available(&self, &Availability hours, bool exclude_tentative) -> result<Availability, Error> {
+        let mut free = Vec::new();
+        let mut busy = Vec::new();
+        for period in &self.periods {
+            match period.kind {
+                Kind::Free => free.push(period.interval),
+                Kind::Tentative if !exclude_tentative => (),
+                _ => busy.push(period.interval),
+            }
+        }
+        let mut openings = hours.within(self.window);
+        if !free.is_empty() { openings = openings.intersection(&Availability::new(&free)?)?; }
+        openings.excluding(&Availability::new(&busy)?)
+    }
+
+    /// Export times and labels without appointment or contact details.
+    pub fn render(&self) -> result<text, Error> {
+        let mut output = HEADER.to_owned();
+        line(&mut output, "BEGIN:VFREEBUSY")?;
+        self.revision.append(&mut output)?;
+        Span::Timed(self.window).append(&mut output)?;
+        for period in &self.periods {
+            let start = timestamp(period.interval.start(), true)?;
+            let end = timestamp(period.interval.end(), true)?;
+            line(&mut output, &format!("FREEBUSY;FBTYPE={}:{start}/{end}", period.kind.token()))?;
+        }
+        line(&mut output, "END:VFREEBUSY")?;
+        output.push_str(FOOTER);
+        if output.len() > MAX_DOCUMENT { return err(Error::Limit); }
+        ok(output)
+    }
+
+    /// Read a single report with a UUID, explicit UTC window and UTC
+    /// start/end pairs. Unsupported components, time zones, duration forms
+    /// and extra parameters invalidate the whole report. A malformed busy
+    /// period must never silently turn into an available opening.
+    pub fn parse(&str input) -> result<Self, Error> {
+        let lines = unfold(input)?;
+        let mut body = lines.iter().map(String::as_str);
+        if body.next() != some("BEGIN:VCALENDAR") || body.next_back() != some("END:VCALENDAR") {
+            return err(Error::Invalid);
+        }
+        let (mut version, mut product) = (false, false);
+        loop {
+            let item = body.next().ok_or(Error::Invalid)?;
+            match item {
+                "VERSION:2.0" if !version => version = true,
+                "BEGIN:VFREEBUSY" if version && product => break,
+                _ if !product && item.starts_with("PRODID:") && item.len() > 7 => product = true,
+                _ => return err(Error::Invalid),
+            }
+        }
+        if body.next_back() != some("END:VFREEBUSY") { return err(Error::Invalid); }
+        let (mut id, mut modified) = (none(), none());
+        let (mut first, mut end) = (none(), none());
+        let mut periods = Vec::new();
+        for item in body {
+            let (key, value) = item.split_once(':').ok_or(Error::Invalid)?;
+            match key {
+                "UID" if id.is_none() => id = some(Guid::parse(value)?),
+                "DTSTAMP" if modified.is_none() => modified = some(instant(value)?),
+                "DTSTART" if first.is_none() => first = some(instant(value)?),
+                "DTEND" if end.is_none() => end = some(instant(value)?),
+                _ => {
+                    let kind = match key {
+                        "FREEBUSY" | "FREEBUSY;FBTYPE=BUSY" => Kind::Busy,
+                        "FREEBUSY;FBTYPE=BUSY-TENTATIVE" => Kind::Tentative,
+                        "FREEBUSY;FBTYPE=BUSY-UNAVAILABLE" => Kind::Unavailable,
+                        "FREEBUSY;FBTYPE=FREE" => Kind::Free,
+                        _ => return err(Error::Invalid),
+                    };
+                    for pair in value.split(',') {
+                        if periods.len() == intervals::LIMIT { return err(Error::Limit); }
+                        let (a, b) = pair.split_once('/').ok_or(Error::Invalid)?;
+                        let interval = Interval::new(instant(a)?, instant(b)?)?;
+                        periods.push(Period { interval, kind });
+                    }
+                }
+            }
+        }
+        let revision = Revision { id: id.ok_or(Error::Invalid)?, modified: modified.ok_or(Error::Invalid)? };
+        let window = Interval::new(first.ok_or(Error::Invalid)?, end.ok_or(Error::Invalid)?)?;
+        Self::new(revision, window, &periods)
+    }
+}
+
+// Retain a single input document. A continuation removes exactly the first
+// whitespace byte. Bare line endings and orphan continuations are malformed.
+fn unfold(&str input) -> result<Vec<text>, Error> {
+    if input.len() > MAX_DOCUMENT { return err(Error::Limit); }
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let input = input.strip_suffix("\r\n").ok_or(Error::Invalid)?;
+    let mut lines: Vec<text> = Vec::new();
+    for raw in input.split("\r\n") {
+        if raw.is_empty() || raw.chars().any(|c| c != '\t' && c.is_control()) {
+            return err(Error::Invalid);
+        }
+        if let Some(part) = raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t')) {
+            let last = lines.last_mut().ok_or(Error::Invalid)?;
+            if last.len() + part.len() > MAX_FIELD { return err(Error::Limit); }
+            last.push_str(part);
+        } else {
+            if raw.len() > MAX_FIELD || lines.len() >= intervals::LIMIT + 16 { return err(Error::Limit); }
+            lines.push(raw.to_owned());
+        }
+    }
+    ok(lines)
+}
+
+// UTC here is literal. No local time zone, UTC offset or daylight saving
+// policy can affect the meaning of a published opening.
+fn instant(&str value) -> result<SystemTime, Error> {
+    if value.len() != 16 || !value.bytes().enumerate().all(|(i, b)| match i {
+        8 => b == b'T',
+        15 => b == b'Z',
+        _ => b.is_ascii_digit(),
+    }) { return err(Error::Invalid); }
+    let number = |s: &str| s.parse::<u16>().map_err(|_| Error::Invalid);
+    let date = Date::new(number(&value[..4])?, number(&value[4..6])?, number(&value[6..8])?)?;
+    let time = date.at(number(&value[9..11])?, number(&value[11..13])?, number(&value[13..15])?, 0)?;
+    let ticks = u64::try_from(time.ticks()?).map_err(|_| Error::Invalid)?;
+    filetime::to_system_time(ticks).ok_or(Error::Invalid)
+}
