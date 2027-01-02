@@ -217,13 +217,21 @@ No canvas or `use lantern` import is required.
 | Standalone HTML with compiled code | `rustv web --console report.rv -o report.html` | [Console or Lantern component](portable-sdk.md#compile-console-programs-for-the-web) |
 | WebAssembly module | `rustv web --console report.rv -o report.wasm` | [Console or Lantern component](portable-sdk.md#compile-console-programs-for-the-web) and a host for the module |
 
-For a release build with the standalone [console component](portable-sdk.md#compile-console-programs-for-the-web),
-use `rustv web --console -O report.rv -o report.wasm` or choose an `.html`
-output. This enables link-time optimization across your program and the
-console libraries. It takes longer to build and can reduce download size
-and execution time. The memory, stack and input limits stay the same.
-Omit `-O` for `--playground`, for programs using graphics or when only the
-Lantern component is installed.
+The standalone [console component](portable-sdk.md#compile-console-programs-for-the-web) supports these options for both `.wasm` and `.html` output.
+
+| Option | Effect |
+| --- | --- |
+| `-O` | Optimize at link time with a preference for compact output. |
+| `-O3` | Optimize at link time for speed. This can increase download size. |
+| `--simd` | Enable WebAssembly SIMD instructions. Choose this only when the target supports SIMD. |
+
+Choose at most one of `-O` and `-O3`. Either can be combined with `--simd`.
+For example, `rustv web --console -O3 --simd report.rv -o report.wasm`
+builds for a SIMD-capable target. Omit `--simd` for a portable fallback.
+Measure build time, download size and execution time for your application.
+The memory, stack, input and overflow checks stay the same.
+Omit these options for `--playground`, programs using graphics and kits
+with only the Lantern component.
 
 For HTML, arguments after `--` are the initial values. For instance,
 `rustv web --console --playground examples/word_count.rv -o words.html -- "pear apple pear"`
