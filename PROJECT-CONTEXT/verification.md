@@ -4259,6 +4259,9 @@ Run `python3 tools/contracts.py compiler.dispatch compiler.method_index compiler
 While parsing patterns, keep diagnostic sites in source order and pair `map_keys` and `map_values` from the same unchanged field map when emitting a sorted record. Let `pattern_capture` test for `as` once. Test failures from each binding visitor separately and retain a deferred fallback only for a correlated product.
 Run `python3 tools/contracts.py compiler.pattern_tree compiler.match_bindings compiler.match_program --stage 2 --cases 64 --report build/contracts/patternproof37.json` and check both `unobserved` and `example_outcomes` per function.
 
+Exercise incomplete variant defaults, an ignored argument and non-object edit requests. Read optional edit fields before assuming an object, then validate text before the optional boolean. Use a 192-element mismatch to force the type outline even when the conflicting nodes are the outer pair.
+Run `python3 tools/contracts.py compiler.editor_declarations compiler.editor_diagnostics compiler.diagnostic_spans compiler.inference_issues compiler.type_diagnostics compiler.graphs --stage 2 --cases 64 --report build/contracts/editproof37.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block

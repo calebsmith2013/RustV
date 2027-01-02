@@ -427,6 +427,7 @@ fn test_edit_session() -> result<unit> {
         test.equal(edit_state(some(true),never,|| ok(true))?,EditState::Body);
         test.equal(edit_state(some(false),|| true,skip)?,EditState::Saved);
         test.equal(edit_state(some(false),|| false,|| ok(false))?,EditState::Header);
+        test.equal(edit_state(none(),never,|| err("new source")),err("new source"));
         test.equal(edit_state(some(true),never,|| err("asset")),err("asset"));
         let graph = || {
             test.expect(false,"unexpected dependency graph");

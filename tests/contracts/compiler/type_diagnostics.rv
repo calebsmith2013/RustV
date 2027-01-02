@@ -201,6 +201,10 @@ fn test_compiler_term_diagnostics() -> result<unit> {
             return err("lost declaration mismatch");
         };
         if width>191 {
+            test.equal(term_mismatch(h,left,other,none_named),
+                some(("tuple with "+int_text(width)+" elements","bool")));
+            test.equal(term_mismatch(h,item,right,none_named),
+                some(("int","tuple with "+int_text(width)+" elements")));
             test.equal((l,r),("int","bool"));
         } else {
             test.equal(some(l),full);

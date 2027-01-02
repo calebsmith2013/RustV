@@ -150,6 +150,8 @@ fn test_editor_definition_sites() -> result<unit> {
         let item = EditorDefinition(EditorKey::Method(namespace,owner,"call"),"call",2,6,"0..9",docs(0),true,9,["6..8"]);
         test.equal(editor_definitions(uri,namespace,1,method,some(owner),[],|i| words[i],show,docs),
                    [receiver,arg,item]);
+        test.equal(editor_definitions(uri,namespace,1,method,some(owner),[],
+            |i| if i==7 { "_" } else { words[i] },show,docs),[receiver,item]);
         let hidden = n%2==0;
         let record = EditorDeclaration(23,0,9,true,room,9,some(3),[EditorParameter::Field(6,7,8,hidden)]);
         let field = editor_field_definition(namespace,owner,"size",7,9,!hidden,"6..8",docs(6));
@@ -183,6 +185,11 @@ fn test_editor_variants() -> result<unit> {
         test.equal(editor_variant_definitions(ns,"State",stopped,15,visible,|i| words[i],show,docs),[ready]);
         let partial = [VariantSpan(8,12+n%100),VariantSpan(14,14)];
         let cut = EditorDefinition(EditorKey::Variant(ns,"State","Hold"),"Hold",8,22,"8..12",docs(8),visible,12,["10..12"]);
+        let with_default=["Ready","(","int","id","=","make","(","1",",","2",")",")"];
+        let defaults=editor_variant_definitions(ns,"State",[VariantSpan(0,11)],12,
+            visible,|i| with_default[i],show,docs);
+        test.equal(defaults,[EditorDefinition(EditorKey::Variant(ns,"State","Ready"),"Ready",0,
+            22,"0..12",docs(0),visible,12,["2..11"])]);
         test.equal(editor_variant_definitions(ns,"State",partial,12,visible,|i| words[i],show,docs),[field,cut]);
         ok(())
     })

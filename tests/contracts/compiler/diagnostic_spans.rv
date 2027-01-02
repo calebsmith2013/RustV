@@ -112,6 +112,8 @@ fn test_compiler_diagnostic_members() -> result<unit> {
             push(visits,i);
             (i%2==1,i==1,int_text(i))
         });
+        let (silent,output,result)=diagnostic_members(count,|i| (false,false,""));
+        test.expect(!silent && output=="" && is_err(result),"failed members without diagnostic rows");
         test.equal(visits,[for i in 0..count { i }]);
         test.expect(host && is_err(status),"successful member requires host");
         let want = text_join([for i in 0..count if i%2==0 { int_text(i) }],",");
