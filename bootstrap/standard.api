@@ -2518,6 +2518,7 @@ net	udp_close	unit	net.DatagramSocket
 net	udp_receive	result<option<net.Datagram>>	net.DatagramSocket	int
 net	udp_send	result<unit>	net.DatagramSocket	text	bytes	int
 net	ws_accept	result<option<net.WebSocket>>	net.Listener	int
+net	ws_accept_origin	result<option<net.WebSocket>>	net.Listener	int	text
 net	ws_binary	result<unit>	net.WebSocket	bytes	int
 net	ws_close	result<unit>	net.WebSocket	int
 net	ws_connect	result<net.WebSocket>	text	int

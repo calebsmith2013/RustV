@@ -2505,6 +2505,7 @@ args	net.udp_close	socket
 args	net.udp_receive	socket	milliseconds
 args	net.udp_send	socket	peer	data	milliseconds
 args	net.ws_accept	listener	milliseconds
+args	net.ws_accept_origin	listener	milliseconds	allowed_origin
 args	net.ws_binary	socket	data	milliseconds
 args	net.ws_close	socket	milliseconds
 args	net.ws_connect	address	milliseconds

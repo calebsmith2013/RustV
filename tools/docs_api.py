@@ -203,7 +203,7 @@ ADAPTER_SIGNATURES = {
     "test.advance", "test.event",
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",
     "http.listen", "http.serve",
-    "net.ws_connect", "net.ws_accept",
+    "net.ws_connect", "net.ws_accept", "net.ws_accept_origin",
     "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
     "crypto.verify_hmac_sha256",
     "task.deadline", "task.is_cancelled", "task.cancel", "task.cancellation", "task.child", "task.wait_cancelled",

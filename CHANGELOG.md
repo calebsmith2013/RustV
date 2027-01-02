@@ -5,6 +5,7 @@
 ### Security
 
 - `http.get_text` now caps response bodies at 16 MiB, including chunked and close-delimited replies. Oversized downloads return a byte-limit error instead of continuing to buffer data. Use `http.get_public_bytes` with an explicit limit for larger lossy text downloads.
+- `net.ws_accept` now rejects WebSocket handshakes containing an `Origin` header. Browser-facing servers must switch to `net.ws_accept_origin(listener, milliseconds, allowed_origin)` with their exact HTTP(S) page origin. Missing, repeated, malformed and mismatched origins fail before the upgrade reply. Continue to authenticate and authorize clients after acceptance.
 - The [HTTP response reader](docs/api/http_stream.md#read-a-response) now rejects changed progress counters and flags. Pass the returned state unchanged. Resetting `received` could restore a spent body budget and setting `complete` could conceal premature EOF.
 - Newly built full Linux SDKs omit the unused `pdfdetach` executable affected by CVE-2026-131842 in the 0.0.9 bundle. PDF text extraction continues to use `pdftotext`. The bundled Poppler libraries and previously published archives are unchanged. Remove both `engines/usr/bin/pdfdetach` and `engines/bin/pdfdetach` from an existing full SDK if they are not needed.
 - RustV validates XZ blocks in a reusable buffer before reserving the indexed output size, so a forged index cannot directly request the full caller memory budget.

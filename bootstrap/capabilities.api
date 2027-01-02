@@ -2927,6 +2927,7 @@ call	net.udp_close	FP---	-
 call	net.udp_receive	FP---	-
 call	net.udp_send	FP---	-
 call	net.ws_accept	FP---	-
+call	net.ws_accept_origin	FP---	-
 call	net.ws_binary	FP---	-
 call	net.ws_close	FP---	-
 call	net.ws_connect	FP---	-
