@@ -39,11 +39,11 @@ mod buffers {
 
     // The client may replace the allocation whenever the buffer grows.
     #[repr(C)]
-    pub struct Output { *mut u8 data, usize capacity, usize size }
+    pub struct Output { pub *mut u8 data, pub usize capacity, pub usize size }
 
     unsafe extern "C" {
         // Reserve room relative to the current output length.
-        fn git_str_grow_by(*mut Output out, usize extra) -> c_int;
+        fn rustv_git_str_grow_by(*mut Output out, usize extra) -> c_int;
         // Set libgit2's thread-local compression error.
         fn git_error_set_str(c_int class, *const c_char message) -> c_int;
         // Report allocation failures without another allocation.
@@ -54,7 +54,7 @@ mod buffers {
         // The indexer exposes a user-configurable limit on decoded objects.
         static mut git_indexer__max_object_size: usize;
         // Release storage using the same allocator that grew the buffer.
-        fn git_str_dispose(*mut Output out);
+        fn rustv_git_str_dispose(*mut Output out);
         // Read uncompressed header bytes from the current mapped window.
         fn git_packfile_stream_read(*mut std::ffi::c_void stream, *mut u8 bytes, usize size) -> isize;
     }
@@ -120,7 +120,7 @@ mod buffers {
             |i| unsafe { *target.add(i as usize) as u64 },
             |value,count| {
                 let n = (count as usize).max(1);
-                if n>data.capacity-data.size && unsafe { git_str_grow_by(&mut data,n) }!=0 { return false; }
+                if n>data.capacity-data.size && unsafe { rustv_git_str_grow_by(&mut data,n) }!=0 { return false; }
                 unsafe {
                     let dest=data.data.add(data.size);
                     if count==0 { dest.write(value as u8); }
@@ -133,7 +133,7 @@ mod buffers {
             unsafe { *out=data.data; *len=data.size; }
             return 0;
         }
-        unsafe { git_str_dispose(&mut data); }
+        unsafe { rustv_git_str_dispose(&mut data); }
         match status {
             Status::v_Limit => {
                 unsafe { git_error_set_str(1,b"delta would be larger than maximum size\0".as_ptr().cast()); }
@@ -188,13 +188,13 @@ mod buffers {
             return invalid(b"failed to apply delta: overly large object\0");
         }
         let mut data: Output = unsafe { std::mem::zeroed() };
-        if unsafe { git_str_grow_by(&mut data,to as usize+1) }!=0 { return -1; }
+        if unsafe { rustv_git_str_grow_by(&mut data,to as usize+1) }!=0 { return -1; }
         let valid=primitives::rv__git_delta_replay(from,to,start,width as u64,read,|source,at,pos,n| unsafe {
             let bytes=if source { base } else { patch };
             ptr::copy_nonoverlapping(bytes.add(at as usize),data.data.add(pos as usize),n as usize);
         });
         if !valid {
-            unsafe { git_str_dispose(&mut data); }
+            unsafe { rustv_git_str_dispose(&mut data); }
             return invalid(b"failed to apply delta\0");
         }
         unsafe { data.data.add(to as usize).write(0); *out=data.data; *len=to as usize; }
@@ -322,7 +322,7 @@ mod buffers {
         unsafe { rustv_git_zstream_set_input(&mut state,data,size); }
         let mut code = 0;
         let status = primitives::rv__git_z_collect(size as u64,|extra| {
-            code=unsafe { git_str_grow_by(out,extra as usize) };
+            code=unsafe { rustv_git_str_grow_by(out,extra as usize) };
             if code!=0 { return (2,0,0); }
             let target = unsafe { &mut *out };
             let mut written=target.capacity-target.size;
@@ -538,6 +538,22 @@ mod paths {
         fn git__reallocarray(*mut c_void old, usize count, usize width) -> *mut c_void;
         // Record the configured allocator's out-of-memory error.
         fn git_error_set_oom();
+    }
+
+    mod signatures {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_signatures.rs"));
+    }
+
+    mod calendar {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_calendar.rs"));
+    }
+
+    mod strings {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_strings.rs"));
+    }
+
+    mod storage {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_buffers.rs"));
     }
 
     mod oid {

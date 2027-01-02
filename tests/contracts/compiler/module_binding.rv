@@ -284,6 +284,12 @@ fn test_module_edit_limits() -> result<unit> {
         let ok(plan) = module_edits(words, scope, map<text,map<text,bool>>()) else {
             return err("omitted file");
         };
+        let mut tail=set<int>();
+        set_insert(tail,list_len(words)-1);
+        let trimmed=ModuleHeader("",map<text,(text,int)>(),set<text>(),tail,0);
+        let ok(kept)=module_edits(words,ModuleScope(trimmed,tail,set<int>()),map<text,map<text,bool>>())
+            else { return err("omitted tail"); };
+        test.equal(edit_example(words,kept)?,words[..list_len(words)-1]);
         test.equal(edit_example(words, plan)?, list<text>());
         ok(())
     })

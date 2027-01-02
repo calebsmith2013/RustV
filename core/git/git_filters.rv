@@ -46,12 +46,18 @@ fn _git_ident_feed(_GitIdent prior, int size, int count, fn(int) -> int read) ->
     _GitIdent(pos,state,start,end,printable,controls,prefix,suffix,binary)
 }
 
+// Ignore a UTF-8 marker before counting printable bytes. A UTF-16 or
+// UTF-32 marker, or any embedded NUL, already ended the scan.
+fn _git_ident_binary(_GitIdent scan) -> bool {
+    if scan.binary { return true; }
+    let printable = if scan.prefix==0xefbbbf { scan.printable-3 } else { scan.printable };
+    scan.controls>printable/128
+}
+
 // Return the interior byte range and the size after cleaning. A clean
 // working tree scan can skip rewriting an already contracted marker.
 fn _git_ident_edit(_GitIdent scan, int size, bool expand) -> (int,int,int) {
-    if scan.binary || scan.pos!=size { return (0,0,size); }
-    let printable = if scan.prefix==0xefbbbf { scan.printable-3 } else { scan.printable };
-    if scan.controls>printable/128 { return (0,0,size); }
+    if scan.pos!=size || _git_ident_binary(scan) { return (0,0,size); }
     if scan.state==4 && (expand || scan.end>scan.start) {
         return (scan.start-2,scan.end,size-(scan.end-scan.start));
     }
@@ -138,14 +144,14 @@ fn _git_filter_ending(bool windows, bool allow, fn(int) -> option<int> config,
 // Count paired newlines separately. A bare CR, a NUL or more than
 // one control per 128 printable bytes makes an automatic file binary.
 // Ignore only a final DOS end-of-file byte for this classification.
-struct _GitNewlines(int cr, int lf, int pairs, bool binary);
+struct _GitNewlines(int cr, int lf, int pairs, bool binary, int nul, int printable, int controls);
 
 // Begin before the first byte, with no pending carriage return.
 fn _git_newlines(int size, fn(int) -> int read) -> _GitNewlines {
     let mut cr = 0;
     let mut lf = 0;
     let mut pairs = 0;
-    let mut zero = false;
+    let mut zero = 0;
     let mut printable = 0;
     let mut controls = 0;
     let mut previous = 0;
@@ -155,12 +161,12 @@ fn _git_newlines(int size, fn(int) -> int read) -> _GitNewlines {
             lf+=1;
             if previous==13 { pairs+=1; }
         } else if c==13 { cr+=1; }
-        else if c==0 { zero=true; }
+        else if c==0 { zero+=1; controls+=1; }
         else if (c>=32 && c!=127) || (c>=8 && c<=12) || c==27 { printable+=1; }
         else if c!=26 || i+1<size { controls+=1; }
         previous=c;
     }
-    _GitNewlines(cr,lf,pairs,zero || cr!=pairs || controls>printable/128)
+    _GitNewlines(cr,lf,pairs,zero!=0 || cr!=pairs || controls>printable/128,zero,printable,controls)
 }
 
 // A zero size requests pass-through. On the clean path, consult the

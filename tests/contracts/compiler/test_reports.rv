@@ -128,3 +128,44 @@ fn test_report_trace() -> result<unit> {
         ok(())
     })
 }
+
+fn test_report_counters() -> result<unit> {
+    trials(|n| {
+        let first=draw(n,1)%900;
+        let line=2+draw(n,2)%90;
+        let sites=[(line,1),(1,4),(line,7),(line,8),(line,11)];
+        let initial=report_register(report_source(),first,sites,|i| {
+            if i==2 { return some((100,"match",2)); }
+            if i==4 { return some((110,"if",1)); }
+            none()
+        });
+        let extra=report_register(initial,first+5,[(line,7),(line,7),(1,1),(1,8)],|i| {
+            if i==0 { return some((100,"match",0)); }
+            if i==1 { return some((100,"match",2)); }
+            if i==3 { return some((10,"?",0)); }
+            none()
+        });
+        let mut locations=list<(int,int)>();
+        report_locations(extra,|id,row| { push(locations,(row,id-first)); });
+        test.equal(locations,[(1,1),(1,7),(line,0),(line,3)]);
+        let mut trace=list<text>();
+        let hits=[1,0,1,2,0,0,2,0,1];
+        let once=report_collect(extra,true,|i| hits[i-first],some("run"),|| "check.rv",
+            |s| { push(trace,s); });
+        test.equal(trace,["covered  run  check.rv  "+int_text(line),"sampled  run  check.rv  "+int_text(line)]);
+        let no_trace=|s| { test.expect(false,"unexpected trace"); };
+        let twice=report_collect(once,false,|i| 1,none(),|| "unused",no_trace);
+        let done=report_collect(twice,true,|i| 0,some("miss"),|| {
+            test.expect(false,"unexpected filename"); "missing"
+        },no_trace);
+        let (lines,branches)=report_counts(done);
+        test.equal(lines,[(1,1),(line,2)]);
+        test.equal(list_len(branches),3);
+        test.equal(branches[0].kind,"?");
+        test.equal(branches[0].arms,[(2,false)]);
+        test.equal((branches[1].line,branches[1].column,branches[1].kind),(line,7,"match"));
+        test.equal(branches[1].arms,[(1,false),(0,false),(2,true)]);
+        test.equal(branches[2].arms,[(0,false),(1,false)]);
+        ok(())
+    })
+}

@@ -60,7 +60,14 @@ of another. Check the lockfile and notices for the build you distribute.
   of libgit2's parse.c and message.c. We checked the identity filter
   against its ident.c implementation, including the final four-byte marker. Line
   conversion follows crlf.c and the byte classification in str.c. The object-name and
-  abbreviation rules follow oid.c, oid.h and oidarray.c.
+  abbreviation rules follow oid.c, oid.h and oidarray.c. Buffer and
+  string-list behavior follows buf.c, strarray.c and strlist.c. String
+  operations, binary patch encoding and path quoting follow str.c and
+  str.h. The splice operation in str.c credits the Git project. The
+  message trailer rules follow libgit2's trailer.c. The date parser,
+  relative calendar rules and mail formatting follow its date.c. Identity parsing,
+  environment overrides and header formatting follow signature.c. Configuration
+  callbacks and source extents follow config_parse.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

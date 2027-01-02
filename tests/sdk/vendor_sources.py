@@ -62,6 +62,7 @@ with tempfile.TemporaryDirectory() as td:
     git, bundled = prepare_libgit2.prepare(ROOT, build)
     assert prepare_libgit2.fingerprint(git) == prepare_libgit2.TREE
     assert b"unsigned char *storage;" in (git / "libgit2/src/util/zstream.h").read_bytes()
+    assert b"rustv_git_str_format(" in (git / "libgit2/src/util/rustv_git_args.c").read_bytes()
     assert b"rustv_git_index_field(" in (git / "libgit2/src/libgit2/index.c").read_bytes()
     assert (build / "git_engine.id").read_text().strip() == git.name
     assert set(prepare_libgit2.SOURCES) == {"libgit2.tar.xz", "libssh2.tar.xz"}
@@ -82,6 +83,7 @@ with tempfile.TemporaryDirectory() as td:
     assert prepare_libgit2.prepare(ROOT, build, bundle=False) == (git, [])
     assert (git / "libgit2/include/git2.h").stat().st_mtime_ns == stamp
     for file in ("libgit2/src/libgit2/checkout.c", "libgit2/src/libgit2/transports/ssh_libssh2.c",
+                 "libgit2/src/util/rustv_git_args.c",
                  "libgit2/src/util/regexp.c", "libssh2/src/agent.c"):
         old = (git / file).read_bytes()
         (git / file).write_bytes(old + b"changed")

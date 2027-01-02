@@ -157,6 +157,18 @@ fn test_project_traversal_errors() -> result<unit> {
         });
         test.equal(paths,["",key,""]);
         test.equal(result,err("local dependency cycle: app -> lib -> app"));
+        test.equal(project_traverse([key],|step| ok(ProjectReply::Names([]))),
+            err("expected a local dependency target"));
+        for invalid in [false,true] {
+            let problem = project_traverse([key],|step| {
+                if let ProjectStep::Describe(chain) = step {
+                    test.equal(chain,["",""]);
+                    if !invalid { return err("unreadable chain"); }
+                }
+                ok(ProjectReply::Target("",true,false))
+            });
+            test.equal(problem,err(if invalid { "expected dependency cycle paths" } else { "unreadable chain" }));
+        }
         test.equal(project_traverse([key],|step| ok(ProjectReply::Target(key,false,false))),
             err("dependency "+key+" must point to a .rv file or project directory"));
         test.equal(project_traverse([key],|step| err(key)),err(key));

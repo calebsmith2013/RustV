@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub(super) const HITS: &str = "RUSTV_TEST_COVERAGE";
 const HEADER: &str = "TN:RustV\n";
 
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 struct Line {
     probes: Vec<usize>,
@@ -20,6 +21,7 @@ struct Line {
     in_trial: bool,
 }
 
+#[cfg(not(rv_scanner))]
 struct Decision {
     line: usize,
     column: usize,
@@ -40,6 +42,10 @@ impl Decision {
     }
 }
 
+#[cfg(rv_scanner)]
+type Source = Option<super::scanner::rv_ReportSource>;
+
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 struct Source {
     lines: BTreeMap<usize, Line>,
@@ -214,6 +220,28 @@ impl Coverage {
         Ok(())
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn register(
+        &mut self,
+        file: &Path,
+        source: &str,
+        starts: &[usize],
+        positions: Vec<Probe>,
+    ) {
+        use super::scanner;
+        let entry = self.files.get_mut(file).unwrap();
+        let sites = probe_sites(source, starts, &positions);
+        *entry = Some(scanner::rv_report_register(
+            entry.take().unwrap_or_else(scanner::rv_report_source), self.count as u64, sites,
+            |i| {
+                let probe = &positions[i as usize];
+                probe.branch.map(|(kind, arm)| (probe.pos as u64, kind.to_string(), arm as u64))
+            },
+        ));
+        self.count += positions.len();
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn register(
         &mut self,
         file: &Path,
@@ -222,12 +250,7 @@ impl Coverage {
         positions: Vec<Probe>,
     ) {
         let entry = self.files.get_mut(file).unwrap();
-        #[cfg(rv_scanner)]
-        let locations = probe_sites(source, starts, &positions).into_vec().into_iter()
-            .map(|(line, column)| (line as usize, column as usize));
-        #[cfg(not(rv_scanner))]
         let breaks: Vec<_> = source.match_indices('\n').map(|(i, _)| i).collect();
-        #[cfg(not(rv_scanner))]
         let locations = positions.iter().map(|probe| location(source, starts, &breaks, probe));
         for (probe, (line, column)) in positions.iter().zip(locations) {
             let Probe { pos, branch } = *probe;
@@ -270,6 +293,13 @@ impl Coverage {
                 if name.contains(['\r', '\n']) {
                     continue;
                 }
+                #[cfg(rv_scanner)]
+                if let Some(table) = source {
+                    super::scanner::rv_report_locations(table.clone(), |id, number| {
+                        locations[id as usize] = (name, number as usize);
+                    });
+                }
+                #[cfg(not(rv_scanner))]
                 for (&number, line) in &source.lines {
                     for &id in &line.probes {
                         locations[id] = (name, number);
@@ -305,31 +335,14 @@ impl Coverage {
             use super::scanner;
             scanner::rv_report_bitmap(self.count as u64, hits.len() as u64, self.trials,
                                       |i| u64::from(hits[i as usize]))?;
-            let update = |line: &mut Line| {
-                let (tests, sampled, mark) = scanner::rv_report_probe(
-                    line.probes.len() as u64, self.trials, line.tests as u64, line.in_trial,
-                    |i| u64::from(hits[line.probes[i as usize]]),
-                );
-                line.tests = tests as usize;
-                line.in_trial = sampled;
-                mark
-            };
             for (file, source) in &mut self.files {
-                if let Some((name, root)) = trace {
-                    let mut lines = source.lines.iter_mut();
-                    scanner::rv_report_case_hits(
-                        name.into(), || file.strip_prefix(root).unwrap_or(file).display().to_string(),
-                        || lines.next().map(|(&line, probes)| (line as u64, update(probes))),
-                        |row| println!("{row}"),
-                    );
-                } else {
-                    for line in source.lines.values_mut() {
-                        update(line);
-                    }
-                }
-                for arm in source.decisions.values_mut().flat_map(|d| &mut d.arms) {
-                    update(arm);
-                }
+                let Some(table) = source.take() else { continue; };
+                *source = Some(scanner::rv_report_collect(
+                    table, self.trials, |i| u64::from(hits[i as usize]),
+                    trace.map(|(name, _)| name.to_owned()),
+                    || trace.and_then(|(_, root)| file.strip_prefix(root).ok()).unwrap_or(file).display().to_string(),
+                    |row| println!("{row}"),
+                ));
             }
         }
         #[cfg(not(rv_scanner))]
@@ -391,20 +404,16 @@ impl Coverage {
 
     #[cfg(rv_scanner)]
     pub(super) fn report(&self, root: &Path) -> Result<()> {
-        use super::scanner::{self, RvList, rv_TestDecision, rv_TestTotals};
+        use super::scanner::{self, rv_TestTotals};
         let mut report = String::new();
         let mut totals = rv_TestTotals(0, 0, 0, 0);
         println!("RustV line coverage");
         for (file, source) in &self.files {
             let name = file.strip_prefix(root).unwrap_or(file).display().to_string();
-            let lines = source.lines.iter()
-                .map(|(&line, row)| (line as u64, row.tests as u64)).collect();
-            let decisions = source.decisions.values().map(|decision| {
-                let arms = decision.arms.iter().map(|arm| (arm.tests as u64, arm.in_trial)).collect();
-                rv_TestDecision(decision.line as u64, decision.column as u64, decision.kind.into(), RvList::new(arms))
-            }).collect();
+            let Some(table) = source else { continue; };
+            let (lines, decisions) = scanner::rv_report_counts(table.clone());
             totals = scanner::rv_report_coverage_file(
-                totals, name, RvList::new(lines), RvList::new(decisions), self.trials, self.lcov.is_some(),
+                totals, name, lines, decisions, self.trials, self.lcov.is_some(),
                 |line| println!("{line}"),
                 || std::path::absolute(file).map_err(|e| e.to_string())?
                     .into_os_string().into_string().map_err(|_| "LCOV requires single-line UTF-8 source paths".into()),

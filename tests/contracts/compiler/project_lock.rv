@@ -116,3 +116,58 @@ fn test_lock_read_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_lock_inputs() -> result<unit> {
+    trials(|n| {
+        let label="dir "+int_text(n)+"/";
+        let first=label+"a.rv";
+        let second=label+"b.rv";
+        let names=lock_inputs(3,|i| {
+            if i==0 { return ok(none::<text>()); }
+            ok(some(label+"RustV.toml"))
+        },2,|i| (i==1,2),|i,j| {
+            test.equal(i,0);
+            if j==0 { return ok(label+"雪"); }
+            ok(label+"LICENSE")
+        },2,|i| {
+            if i==0 { return ok((second,"embed_text")); }
+            ok((first,"no calls"))
+        },|source| {
+            test.equal(source,"embed_text");
+            ok(["embed_text","(","\"tree/a\"","fixture","(","\"test\"",
+                "embed_bytes","(","\"a.rv\"","embed_text","(","\"tree/b\"",
+                "embed_bytes","(","\"../bad\"","embed_text","("])
+        },|i,path| { test.equal(i,0); ok(label+path) })?;
+        test.equal(names,[label+"LICENSE",label+"RustV.toml",first,second,
+                          label+"tree/a",label+"tree/b",label+"雪"]);
+        ok(())
+    })
+}
+
+fn test_lock_input_errors() -> result<unit> {
+    trials(|n| {
+        let stop=n%5;
+        let inputs=lock_inputs(2,|i| {
+            if stop==0 && i==1 { return err("manifest"); }
+            ok(some("manifest"))
+        },2,|i| (false,2),|i,j| {
+            test.expect(stop>0,"early manifest failure");
+            if stop==1 && i==1 && j==1 { return err("resource"); }
+            ok("resource")
+        },3,|i| {
+            test.expect(stop>1 && i<2,"unexpected source read");
+            if i==0 { return ok(("a","plain")); }
+            if stop==2 { return err("read"); }
+            ok(("b","embed_bytes"))
+        },|source| {
+            test.expect(stop>2 && source=="embed_bytes","unexpected lex");
+            if stop==3 { return err("lex"); }
+            ok(["embed_bytes","(","\"one\"","embed_text","(","\"two\""])
+        },|i,path| {
+            test.equal((i,path),(1,"one"));
+            err("asset")
+        });
+        test.equal(inputs,err(["manifest","resource","read","lex","asset"][stop]));
+        ok(())
+    })
+}

@@ -5,20 +5,9 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-// The section and variable alphabets are ASCII. A dot is special to
-// sections and belongs outside the common key check.
-fn _config_keychar(int c) -> bool {
-    c==45 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122)
-}
-
-// Keep byte offsets throughout. Unicode whitespace is significant.
-fn _config_space(bytes data, mut int at, int end) -> int {
-    while at<end {
-        let c = byte_at(data,at);
-        if c!=32 && (c<9 || c>13) { break; }
-        at+=1;
-    }
-    at
+// Keep the standalone and repository readers on the same byte alphabet.
+fn _config_space(bytes data, int at, int end) -> int {
+    _setting_space(at,end,|i| byte_at(data,i))
 }
 
 // Return the canonical section and the start of any same-line setting.
@@ -58,67 +47,37 @@ fn _config_section(bytes data, int begin) -> result<(bytes,int)> {
 
 // Remove comments before unescaping. Continuations inherit quote state
 // and keep indentation. A complete comment still advances to the next row.
-fn _config_line(bytes data, int begin, mut bool quoted) -> (int,int,bool) {
+fn _config_line(bytes data, int begin, bool quoted) -> (int,int,bool) {
     let stop = option_unwrap_or(buf.find_byte(data,begin,10),buf.len(data));
     let next = if stop==buf.len(data) { stop } else { stop+1 };
-    let mut at = begin;
-    let mut end = begin;
-    let mut slashes = 0;
-    while at<stop {
-        let c = byte_at(data,at);
-        if c==0 || (!quoted && slashes%2==0 && (c==35 || c==59)) { break; }
-        if c==34 && slashes==0 { quoted=!quoted; }
-        if c==92 { slashes+=1; } else { slashes=0; }
-        at+=1;
-        if c!=32 && (c<9 || c>13) { end=at; }
-    }
-    (end,next,quoted)
+    let (end,open) = _setting_line(begin,stop,quoted,|i| byte_at(data,i));
+    (end,next,open)
 }
 
-// Return the decoded bytes and whether a final backslash joins another
-// physical line. Copy ordinary values in one slice, even for binary paths.
+// Keep ordinary values as a single slice. Only escaped or quoted lines
+// require joining multiple pieces.
 fn _config_value(bytes data, int begin, int end) -> result<(bytes,bool)> {
     let mut parts = list<bytes>();
-    let mut at = begin;
-    let mut start = begin;
-    while at<end {
-        let c = byte_at(data,at);
-        if c==34 || c==92 {
-            if at!=start { push(parts,data[start..at]); }
-            if c==92 {
-                at+=1;
-                if at==end { return ok((buf.join(parts,b""),true)); }
-                let value = match byte_at(data,at) {
-                    34 { b"\"" }
-                    92 { b"\\" }
-                    98 { hex"08" }
-                    110 { b"\n" }
-                    116 { b"\t" }
-                    _ { return err("invalid escape in Git configuration"); }
-                };
-                push(parts,value);
-            }
-            start=at+1;
-        }
-        at+=1;
-    }
-    if start==begin { return ok((data[begin..end],false)); }
-    if start!=end { push(parts,data[start..end]); }
-    ok((buf.join(parts,b""),false))
+    let decoded = _setting_decode(begin,end,|i| byte_at(data,i),|a,b,c| {
+        if c==256 { push(parts,data[a..b]); }
+        else { push(parts,option_unwrap_or(buf.from_octets([c]),b"")); }
+        true
+    });
+    let ok(more) = decoded else { return err("invalid escape in Git configuration"); };
+    if list_len(parts)==1 { return ok((parts[0],more)); }
+    ok((buf.join(parts,b""),more))
 }
 
 // A bare key has no value. An explicit empty setting still takes
 // precedence over values in earlier sections or included files.
 fn _config_pair(bytes data, int begin) -> result<(text,option<bytes>,int)> {
     let (end,after,open) = _config_line(data,begin,false);
-    let mut at = begin;
-    while at<end && _config_keychar(byte_at(data,at)) { at+=1; }
-    if at==begin { return err("invalid Git configuration key"); }
+    let some((at,value)) = _setting_key(begin,end,|i| byte_at(data,i)) else {
+        return err("invalid Git configuration key");
+    };
     let name = utf8.ascii_lower(encoding.text(data[begin..at])?);
-    at=_config_space(data,at,end);
-    if at==end { return ok((name,none(),after)); }
-    if byte_at(data,at)!=61 { return err("invalid Git configuration key"); }
-    let (first,more) = _config_value(data,_config_space(data,at+1,end),end)?;
+    let some(begin_value) = value else { return ok((name,none(),after)); };
+    let (first,more) = _config_value(data,begin_value,end)?;
     if !more { return ok((name,some(first),after)); }
     let mut parts = [first];
     let mut quoted = open;

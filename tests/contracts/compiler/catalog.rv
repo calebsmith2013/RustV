@@ -395,7 +395,10 @@ fn test_editor_catalog_row() -> result<unit> {
         let start = utf8.byte_len(base);
         test.equal(editor_catalog_row(base+"Été\t雨",lookup),
                    some(EditorCatalogRow::Enum(name,[(start,start+5),(start+6,start+9)])));
+        test.equal(editor_catalog_row("call\tnoop\tFuture<int",lookup),
+            some(EditorCatalogRow::Call("noop","noop() -> Future<int",list<text>(),"Future<int",false)));
         for invalid in ["# header","unknown\t"+name,"args\tother","args\t"+name+"\tcount",
+                        "record\ta\t noType","record\ta\tint ",
                         "call\tx","enum\tx\t","trait\tReader","trait\tx.","record\ta\tmissing"] {
             test.equal(editor_catalog_row(invalid,lookup),none::<EditorCatalogRow>());
         }

@@ -82,7 +82,7 @@ SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
 # runtime exists. Exercise its branches as direct stdlib.sqlite source tests.
 # The Git startup check is shared by the engine rlib and developer
 # kit. The system fixture reaches both startup errors and success.
-STANDALONE_OUTPUTS = {"host_git_system.rs", "git_oid.rs", "git_filters.rs", "git_lines.rs", "git_vector.rs", "rustv_git.rs", "git_build.rs", "rustv_git_build.rs",
+STANDALONE_OUTPUTS = {"host_git_system.rs", "git_signatures.rs", "git_calendar.rs", "git_strings.rs", "git_buffers.rs", "git_oid.rs", "git_filters.rs", "git_lines.rs", "git_vector.rs", "rustv_git.rs", "git_build.rs", "rustv_git_build.rs",
                       "rustls-pki-types.rs", "pki_alg_id.rs", "pki_containers.rs", "pki_bundle.rs",
                       "pki_server.rs", "pki_names.rs", "pki_pem.rs",
                       "itoa.rs", "integer_digits.rs",

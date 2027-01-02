@@ -19,7 +19,38 @@ fn lock_relative(int parents, list<option<text>> names) -> result<text> {
     ok(text_join(parts,"/"))
 }
 
-// The host enumerates canonical bindings and unique input files in order.
+// Native callbacks retain non-Unicode paths and check filesystem boundaries.
+// Visit dependency declarations before sources so a broken manifest or a
+// missing package file remains the first error. Never sort before validation.
+fn lock_inputs(int manifests, fn(int) -> result<option<text>> manifest,
+               int packages, fn(int) -> (bool,int) package_files,
+               fn(int,int) -> result<text> resource,
+               int sources, fn(int) -> result<(text,text)> read,
+               fn(text) -> result<list<text>> tokenize,
+               fn(int,text) -> result<text> resolve) -> result<list<text>> {
+    let mut names = set<text>();
+    for i in 0..manifests {
+        if let some(name) = manifest(i)? { set_insert(names,name); }
+    }
+    for i in 0..packages {
+        let (root,count) = package_files(i);
+        if root { continue; }
+        for j in 0..count { set_insert(names,resource(i,j)?); }
+    }
+    for i in 0..sources {
+        let (name,source) = read(i)?;
+        set_insert(names,name);
+        if !text_contains(source,"embed_") { continue; }
+        // Resolve every literal, even if two different symlinks currently
+        // point to the same file. Changing either target can change a lock.
+        for (_,path) in watch_inputs(tokenize(source)?,false) {
+            set_insert(names,resolve(i,path)?);
+        }
+    }
+    ok(set_values(names))
+}
+
+// Bindings and unique input files are already in order.
 // Read one dependency at a time and fail before publishing any partial file.
 fn lock_contents(list<(text,text)> bindings, list<text> names,
                  mut fn(text) -> result<text> digest) -> result<text> {

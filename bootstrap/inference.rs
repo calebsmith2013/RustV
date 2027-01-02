@@ -1024,6 +1024,18 @@ impl Graph {
         self.require(pos, ty, Requirement::Call(arity));
     }
 
+    #[cfg(rv_scanner)]
+    pub fn project(&mut self, pos: usize, id: Id, access: Projection) -> Id {
+        let Some(table) = self.terms.0.take() else { return UNKNOWN };
+        let (table, edges, target) = scanner::rv_operand_projection(
+            table, self.edges.take(), pos as u64, id, access,
+        );
+        self.terms.0 = Some(table);
+        self.edges = edges;
+        target
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn project(&mut self, pos: usize, id: Id, access: Projection) -> Id {
         if id == UNKNOWN {
             return UNKNOWN;
@@ -1035,17 +1047,8 @@ impl Graph {
         // The receiver can be the inferred item of an earlier subscript.
         // Preserve source order so the next constraint sees its actual type.
         let target = self.fresh();
-        #[cfg(rv_scanner)]
-        self.apply(pos, Edit::v_Project(target, id, access));
-        #[cfg(not(rv_scanner))]
-        {
-            self.edges.push(Edge {
-                expected: target,
-                actual: id,
-                access,
-            });
-            self.positions.push(pos);
-        }
+        self.edges.push(Edge { expected: target, actual: id, access });
+        self.positions.push(pos);
         target
     }
 
@@ -1242,54 +1245,16 @@ impl Graph {
     }
 
     #[cfg(rv_scanner)]
-    pub(super) fn operand_action(&mut self, action: super::scanner::rv_OperandAction) -> Id {
-        use scanner::rv_OperandAction::*;
-        match action {
-            v_Fresh => self.fresh(),
-            v_Optional(item) => self.term("option", [item]),
-            v_ResultOf(ok, error) => self.term("result", [ok, error]),
-            v_Future(output) => self.term("sdk.Future", [output]),
-            v_Reserve(pos, value) => {
-                self.reserve(pos as usize, value);
-                value
-            }
-            v_Propagate(pos, id, exit, local) => {
-                self.require(pos as usize, id, Test::v_Propagate(exit, local));
-                id
-            }
-            v_Failure(pos, id) => self.project(pos as usize, id, Projection::v_Error),
-            v_Payload(pos, id) => self.project(pos as usize, id, Projection::v_Payload),
-            v_StringType => self.atom("text"),
-            v_IterValue(pos, id, integer, text) => {
-                self.project(pos as usize, id, Projection::v_IterValue(integer, text))
-            }
-            v_IterIndex(pos, id, integer) => self.project(pos as usize, id, Projection::v_IterIndex(integer)),
-            v_Element(pos, id, integer) => self.project(pos as usize, id, Projection::v_Item(integer)),
-            v_TupleField(pos, id, index) => self.project(pos as usize, id, Projection::v_Tuple(index)),
-            v_ArrayIndex(pos, id, index) => {
-                self.require(pos as usize, id, Test::v_At(index));
-                id
-            }
-            v_MarkEmpty(at, slot, value) => {
-                self.demand(at as usize, Demand::v_Empty(slot, value));
-                value
-            }
-            v_Infer(pos, slot, value) => {
-                self.demand(pos as usize, Demand::v_Slot(slot, value));
-                value
-            }
-            v_TakeEmpty(token, id) => self.demand(token as usize, Demand::v_Take(id)),
-            v_Boolean => self.atom("bool"),
-            v_Count => self.atom("int"),
-            v_Expect(pos, expected, actual) => {
-                self.expect(pos as usize, expected, actual);
-                expected
-            }
-            v_Require(pos, id, bound) => {
-                self.require(pos as usize, id, Test::v_Bound(bound));
-                id
-            }
-        }
+    pub(super) fn operand_action(&mut self, action: scanner::rv_OperandAction) -> Id {
+        let (table, edges, needs, id, check) = scanner::rv_apply_operand(
+            self.terms.0.take().unwrap_or_else(scanner::rv_term_table),
+            self.edges.take(), self.inferred.take(), action, |id| self.parameters.contains_key(&id),
+        );
+        self.terms.0 = Some(table);
+        self.edges = edges;
+        self.inferred = needs;
+        if let Some(check) = check { self.requirements.push(check); }
+        id
     }
 
     #[cfg(rv_scanner)]
@@ -1409,12 +1374,9 @@ impl Graph {
 
     #[cfg(rv_scanner)]
     fn require(&mut self, pos: usize, id: Id, request: Test) {
-        let check = scanner::rv_check_operand(
-            pos as u64, id, request, self.parameters.contains_key(&id), self.inferred.is_some(),
-            |id| {
-                let term = self.terms.at(id);
-                (term.name.to_owned(), term.args.len() as u64, term.kind)
-            },
+        let Some(table) = &self.terms.0 else { return };
+        let check = scanner::rv_operand_requirement(
+            table.clone(), pos as u64, id, request, self.parameters.contains_key(&id), self.inferred.is_some(),
         );
         if let Some(check) = check { self.requirements.push(check); }
     }

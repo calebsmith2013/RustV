@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Fixed names use Git's historical offsets, including AST and CAT.
+// Share these rules between the reflog fast path and the general parser.
+fn _git_date_abbreviation(text word) -> option<(bool,int)> {
+    match word {
+        "idlw" | "idl" { some((true,12*3600)) }
+        "nt" { some((true,11*3600)) }
+        "cat" | "hst" { some((true,10*3600)) }
+        "hdt" | "yst" { some((true,9*3600)) }
+        "ydt" | "pst" { some((true,8*3600)) }
+        "pdt" | "mst" { some((true,7*3600)) }
+        "mdt" | "cst" { some((true,6*3600)) }
+        "cdt" | "est" { some((true,5*3600)) }
+        "edt" { some((true,4*3600)) }
+        "ast" { some((true,3*3600)) }
+        "adt" { some((true,2*3600)) }
+        "wat" { some((true,1*3600)) }
+        "gmt" | "utc" | "z" | "wet" { some((false,0)) }
+        "bst" | "cet" | "met" | "mewt" | "mew" | "fwt" { some((false,1*3600)) }
+        "mest" | "mes" | "cest" | "ces" | "mesz" | "fst" | "eet" { some((false,2*3600)) }
+        "eest" | "ees" { some((false,3*3600)) }
+        "wast" | "was" { some((false,7*3600)) }
+        "wadt" | "wad" | "cct" { some((false,8*3600)) }
+        "jst" { some((false,9*3600)) }
+        "east" | "eas" | "gst" { some((false,10*3600)) }
+        "eadt" | "ead" { some((false,11*3600)) }
+        "nzt" | "nzst" | "nzs" | "idle" { some((false,12*3600)) }
+        "nzdt" | "nzd" { some((false,13*3600)) }
+        _ { none() }
+    }
+}
+
+// Reflog offsets in seconds through weeks are fixed durations. Months,
+// years and weekdays need local calendar arithmetic and are handled apart.
+fn _log_duration(text unit) -> option<int> {
+    match unit {
+        "second" | "seconds" { some(1) }
+        "minute" | "minutes" { some(60) }
+        "hour" | "hours" { some(3600) }
+        "day" | "days" { some(86400) }
+        "week" | "weeks" { some(604800) }
+        _ { none() }
+    }
+}
+
+// A weekday may begin with "last" or an English count.
+fn _git_date_count(text name) -> option<int> {
+    if name=="last" { return some(1); }
+    for i, word in ["one","two","three","four","five","six","seven","eight","nine","ten"] {
+        if word==name { return some(i+1); }
+    }
+    none()
+}

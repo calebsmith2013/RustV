@@ -2,9 +2,12 @@
 //! Reproduce the resolved local dependency graph without pinning edits to
 //! the root project. File identities are relative to the root, so the whole
 //! workspace can move between machines, including across drive letters.
-use super::{assets, launch::Work, tokens, workspace, Result};
+use super::{launch::Work, tokens, workspace, Result};
+#[cfg(not(rv_prebuilt))]
+use super::assets;
 #[cfg(not(rv_prebuilt))]
 use super::driver_path;
+#[cfg(any(not(rv_prebuilt), not(rv_scanner)))]
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -45,6 +48,54 @@ pub(super) fn relative(root: &Path, path: &Path) -> Result<String> {
     }
 }
 
+#[cfg(rv_prebuilt)]
+fn inputs(project: &workspace::Project, root: &Path) -> Result<super::scanner::RvList<String>> {
+    use super::scanner::{rv_lock_inputs, RvList};
+    let manifest = project.root.join("RustV.toml");
+    let units: Vec<_> = project.units.iter().collect();
+    let files: Vec<_> = project.dependencies.iter().collect();
+    rv_lock_inputs(
+        project.manifests.len() as u64,
+        |i| {
+            let path = &project.manifests[i as usize];
+            if path == &manifest { return Ok(None); }
+            let file = fs::canonicalize(path).map_err(|e| e.to_string())?;
+            relative(root, &file).map(Some)
+        },
+        units.len() as u64,
+        |i| {
+            let (id, unit) = units[i as usize];
+            let r = &unit.resources;
+            (id == root, (r.assets.len() + r.licenses.len()) as u64)
+        },
+        |i, j| {
+            let unit = units[i as usize].1;
+            let r = &unit.resources;
+            let j = j as usize;
+            let name = r.assets.get(j).unwrap_or_else(|| &r.licenses[j - r.assets.len()]);
+            relative(root, &unit.resource(name)?)
+        },
+        files.len() as u64,
+        |i| {
+            let path = files[i as usize];
+            let name = relative(root, path)?;
+            let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok((name, text))
+        },
+        |text| tokens(&text, &mut vec![]).map(RvList::new),
+        |i, name| {
+            let parent = files[i as usize].parent().ok_or("missing source directory")?;
+            let asset = parent.join(name);
+            let target = asset.canonicalize().map_err(|e| format!("{}: {e}", asset.display()))?;
+            if !target.starts_with(parent) || !target.is_file() {
+                return Err(format!("invalid dependency asset {}", asset.display()));
+            }
+            relative(root, &asset)
+        },
+    )
+}
+
+#[cfg(not(rv_prebuilt))]
 fn inputs(project: &workspace::Project, root: &Path) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     for path in &project.manifests {
@@ -68,7 +119,7 @@ fn inputs(project: &workspace::Project, root: &Path) -> Result<BTreeSet<String>>
         }
         let parent = file.parent().ok_or("missing source directory")?;
         let words = tokens(&text, &mut vec![])?;
-        for name in words.windows(3).filter_map(assets::embedded_path) {
+        for name in assets::embedded_paths(words) {
             let asset = parent.join(name);
             let target = asset
                 .canonicalize()
@@ -105,8 +156,7 @@ pub(super) fn contents(project: &workspace::Project) -> Result<String> {
     for (alias, path) in &project.bindings {
         bindings.push((alias.clone(), relative(&root, path)?));
     }
-    let names = inputs(project, &root)?.into_iter().collect();
-    rv_lock_contents(RvList::new(bindings), RvList::new(names), |name| file_digest(&root, name))
+    rv_lock_contents(RvList::new(bindings), inputs(project, &root)?, |name| file_digest(&root, name))
 }
 
 #[cfg(not(rv_prebuilt))]
