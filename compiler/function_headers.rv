@@ -1,4 +1,60 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// The owner of an inherent method is a type. A requirement uses its
+// trait name, and an implementation uses the concrete receiver type.
+enum FunctionKind { Free, Host, Method(text), Required(text), Implementation(text) }
+eq struct FunctionSite(option<text> owner, text target, text label, bool host, bool receiver);
+
+// Runtime diagnostics display the source path. Signature lookup needs
+// the qualified method key even when diagnostic locations are disabled.
+fn function_site(FunctionKind kind, text name, bool tracing) -> FunctionSite {
+    let (owner,host,required) = match kind {
+        FunctionKind::Free { (none::<text>(),false,false) }
+        FunctionKind::Host { (none::<text>(),true,false) }
+        FunctionKind::Method(ty) { (some(ty),false,false) }
+        FunctionKind::Required(ty) | FunctionKind::Implementation(ty) { (some(ty),false,true) }
+    };
+    let target = match owner {
+        some(ty) { method_key(ty,name) }
+        none() { "rv_"+name }
+    };
+    let label = if tracing {
+        match owner {
+            some(ty) { ty+"."+name }
+            none() { name }
+        }
+    } else { "" };
+    FunctionSite(owner,target,label,host,required)
+}
+
+eq enum FunctionFact { Send, Leaf, Scalar, Callback }
+eq enum FunctionEmission { Host, Send(bool), Declaration, Full(bool,bool), Defaults(bool,bool) }
+
+// Preserve the validation order. Do not request graph facts for host
+// declarations or absent bodies. A defaulted full-arity entry forwards
+// to the helper that actually evaluates the defaults.
+fn function_emission(FunctionKind kind, bool synchronous, bool defaults, bool block,
+                 fn(FunctionFact) -> bool fact) -> result<(text,FunctionEmission)> {
+    let (host,required,member,inherent) = match kind {
+        FunctionKind::Free { (false,false,false,false) }
+        FunctionKind::Host { (true,false,false,false) }
+        FunctionKind::Required(_) { (false,true,true,false) }
+        FunctionKind::Implementation(_) { (false,false,true,false) }
+        FunctionKind::Method(_) { (false,false,false,true) }
+    };
+    let signature = function_signature(host,member,synchronous,defaults)?;
+    if host { return ok((signature,FunctionEmission::Host)); }
+    if required {
+        if !synchronous && fact(FunctionFact::Send) { return ok((signature,FunctionEmission::Send(block))); }
+        if !block { return ok((signature,FunctionEmission::Declaration)); }
+    }
+    let leaf = !synchronous && inherent && fact(FunctionFact::Leaf);
+    if defaults {
+        let relay = !synchronous && fact(FunctionFact::Callback);
+        return ok((signature,FunctionEmission::Defaults(leaf,relay)));
+    }
+    ok((signature,FunctionEmission::Full(leaf,fact(FunctionFact::Scalar))))
+}
+
 // Only free functions can shadow the built-in operations. Methods
 // keep their own namespace, including methods named main or push.
 fn function_rules(text name, bool method, bool host, bool generic, bool exported) -> result<unit> {

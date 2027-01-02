@@ -46,3 +46,58 @@ fn test_compiler_function_headers() -> result<unit> {
         ok(())
     })
 }
+
+// Check the public name, the lookup key and the hidden helper choices
+// together for each kind of declaration.
+fn test_function_emission() -> result<unit> {
+    let ty = "Box";
+    let method = FunctionKind::Method(ty);
+    let implementation = FunctionKind::Implementation(ty);
+    let requirement = FunctionKind::Required("Print");
+    let free = FunctionKind::Free;
+    let host = FunctionKind::Host;
+    test.equal(function_site(free,"read",true),FunctionSite(none(),"rv_read","read",false,false));
+    test.equal(function_site(host,"save",false),FunctionSite(none(),"rv_save","",true,false));
+    test.equal(function_site(method,"run",true),FunctionSite(some(ty),"@Box.run","Box.run",false,false));
+    test.equal(function_site(requirement,"run",false),FunctionSite(some("Print"),"@Print.run","",false,true));
+    test.equal(function_site(implementation,"run",true),FunctionSite(some(ty),"@Box.run","Box.run",false,true));
+    for sync in [false,true] {
+        let ordinary = if sync { "#[inline] pub fn" } else { "pub async fn" };
+        let member = if sync { "fn" } else { "async fn" };
+        let private = if sync { "pub(crate) fn" } else { "pub(crate) async fn" };
+        let yes = |key:FunctionFact| true;
+        let no = |key:FunctionFact| false;
+        test.equal(function_emission(host,sync,false,false,yes),ok((private,FunctionEmission::Host)));
+        test.equal(function_emission(host,sync,true,false,yes),err("host fn cannot declare parameter defaults"));
+        test.equal(function_emission(implementation,sync,true,true,yes),err("trait methods cannot have parameter defaults"));
+        test.equal(function_emission(requirement,sync,true,false,yes),err("trait methods cannot have parameter defaults"));
+        test.equal(function_emission(requirement,sync,false,false,no),ok((member,FunctionEmission::Declaration)));
+        test.equal(function_emission(requirement,sync,false,true,no),ok((member,FunctionEmission::Full(false,false))));
+        test.equal(function_emission(implementation,sync,false,true,yes),ok((member,FunctionEmission::Full(false,true))));
+        for block in [false,true] {
+            let expected = if !sync { FunctionEmission::Send(block) }
+                else if block { FunctionEmission::Full(false,true) } else { FunctionEmission::Declaration };
+            test.equal(function_emission(requirement,sync,false,block,yes),ok((member,expected)));
+        }
+        test.equal(function_emission(method,sync,false,true,yes),ok((ordinary,FunctionEmission::Full(!sync,true))));
+        test.equal(function_emission(method,sync,true,true,yes),ok((ordinary,FunctionEmission::Defaults(!sync,!sync))));
+        test.equal(function_emission(free,sync,true,true,no),ok((ordinary,FunctionEmission::Defaults(false,false))));
+    }
+    trials(|n| {
+        let scalar = n%2==0;
+        let leaf = n%3==0;
+        let relay = n%5==0;
+        let fact = |key:FunctionFact| {
+            match key {
+                FunctionFact::Leaf { leaf }
+                FunctionFact::Scalar { scalar }
+                FunctionFact::Callback { relay }
+                FunctionFact::Send { false }
+            }
+        };
+        test.equal(function_emission(method,false,false,true,fact),ok(("pub async fn",FunctionEmission::Full(leaf,scalar))));
+        test.equal(function_emission(method,false,true,true,fact),ok(("pub async fn",FunctionEmission::Defaults(leaf,relay))));
+        test.equal(function_emission(free,false,false,true,fact),ok(("pub async fn",FunctionEmission::Full(false,scalar))));
+        ok(())
+    })
+}

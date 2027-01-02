@@ -4277,6 +4277,9 @@ Run `python3 tools/contracts.py compiler.trait_binding compiler.shapes compiler.
 Use `compiler.editor_names` for duplicate keys and token positions, nested binding visibility and default methods inherited from other files. Run `python3 tests/compiler/lsp.py build/rustv2 --catalog` to exercise edits and package qualification.
 Run `python3 tools/contracts.py compiler.editor_names compiler.editor_traits --stage 2 --cases 64 --report build/contracts/editorindex41.json` and check both `unobserved` and `example_outcomes` per function.
 
+Check target keys, trait and host visibility, synchronous bodies and default wrappers in `compiler.function_headers` and `tests/stages/{trait_defaults,default_arguments,host_functions}.py`.
+Run `python3 tools/contracts.py compiler.function_headers --stage 2 --cases 64 --report build/contracts/functionforms42.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
