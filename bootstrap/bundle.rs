@@ -421,7 +421,7 @@ impl Stage {
                     assets.push(self.copy_resource(unit, asset, &Path::new(&prefix).join(asset))?);
                 }
                 for notice in library::notices(unit)? {
-                    self.copy_resource(unit, &notice, &Path::new(&directory).join(notice))?;
+                    self.copy_resource(unit, &notice, &Path::new(&directory).join(&notice))?;
                 }
                 Ok(super::scanner::RvList::new(assets))
             },

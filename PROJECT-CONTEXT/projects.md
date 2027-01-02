@@ -488,7 +488,8 @@ than reopening validated pathnames. Its Unix flag table mirrors
 `core/fs/unix_open.rv::_scoped_flags` and must change with that ABI table.
 The `bundle_scope.rs` unit test replaces nested paths and the bundle and
 library Rust tests exercise the caller wiring. `.github/workflows/check.yml`
-compiles the seed and runs a junction test on Windows. Windows in-place
+compiles the seed and runs scoped-open tests on macOS ARM and a junction test
+on Windows. Windows in-place
 reparse conversion under concurrent writes is not proven race-free on older
 hosts by the public NtCreateFile contract; verify that case on a real host
 before claiming full containment. Source `embed_*` still reopens a validated
