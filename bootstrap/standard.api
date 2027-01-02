@@ -133,6 +133,8 @@ avi	Chunk	avi.Chunk	text	int
 avi	Pcm	avi.Pcm	int	int	int	int	int
 avi	Video	avi.Video	text	int	int	int	int
 avi	chunk	result<bytes>	text	bytes
+avi	decode_dib	result<bytes>	avi.Video	bytes
+avi	encode_dib	result<bytes>	avi.Video	bytes
 avi	envelope	result<avi.Envelope>	avi.Video	option<avi.Pcm>	list<avi.Chunk>
 avi	packet	result<avi.Packet>	avi.Header	int	bytes
 avi	parse	result<avi.Header>	bytes	int

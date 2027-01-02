@@ -1377,7 +1377,7 @@ Totals for the reachable files and directories, including the root. `bytes_used`
 
 ### `avi.Video`
 
-A [video stream](api/avi.md) with a rational frame rate and an image codec.
+A [video stream](api/avi.md) with a rational frame rate and an image codec. Uncompressed RGB codecs include the bit depth and row order.
 
 `text codec` · `int width` · `int height` · `int rate` · `int scale`
 

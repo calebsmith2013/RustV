@@ -58,6 +58,8 @@ for stage comparisons so public type aliases are emitted as in the SDK.
 
 The [AVI module](../core/avi/avi.rv) works on file prefixes, packet headers and payload sizes. Keep file I/O in the caller so a writer can spool encoded chunks once. The four-byte `movi` tag counts towards the list length and index offsets. The pad after odd-sized payloads counts towards the following offset and is excluded from the stored payload length. For fixed-size video streams, accept only one sample per nonempty packet; null packets remain repeats. Reject CorePNG `PNG1`, whose delta frames break the independent image contract. Write legacy PCM only for mono or stereo at 8 or 16 bits without extra precision or speaker fields.
 
+For uncompressed `BI_RGB`, derive the required packet size from the DWORD-aligned stride. FFmpeg can omit the pad bytes in `biSizeImage` while including them in every packet. The signed bitmap height selects row order. The main AVI header always carries the positive height. Emit `00db` in both movie and index for `bitmap` chunks and recognize `00dc` from other writers. BGRX padding never supplies alpha.
+
 Run `python3 tools/contracts.py stdlib.avi --stage 2 --cases 256 --sdk-coverage`. The [contracts](../tests/contracts/stdlib/avi.rv) include a two-frame FFmpeg fixture with audio first and check the index against explicit bytes.
 
 ## Application runtime

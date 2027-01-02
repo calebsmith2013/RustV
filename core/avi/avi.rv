@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Classic RIFF AVI with one independent image per video packet.
 // See Microsoft's AVI RIFF File Reference, AVISTREAMHEADER and AVIOLDINDEX.
-// File handles, seeks and image codecs belong to the caller.
+// File handles, seeks and compressed image codecs belong to the caller.
+use std buffer;
 use std bytes as buf;
 use std encoding;
 use std math;
@@ -54,7 +55,94 @@ fn _video(Video v) -> result<bytes> {
     }
     if v.codec=="mjpeg" { return ok(b"MJPG"); }
     if v.codec=="png" { return ok(b"MPNG"); }
-    err("expected mjpeg or png video")
+    if _dib_width(v.codec)!=0 { return ok(b"DIB "); }
+    err("expected MJPEG, PNG or an uncompressed RGB bitmap")
+}
+
+// BI_RGB stores blue first with an unused high byte at 32 bits.
+// The sign of biHeight selects bottom-up or top-down storage.
+fn _dib_width(text codec) -> int {
+    if codec=="bgr24" || codec=="bgr24-top" { return 3; }
+    if codec=="bgrx32" || codec=="bgrx32-top" { return 4; }
+    0
+}
+
+// The parser encodes a negative bitmap height in the codec name.
+fn _top_down(Video v) -> bool {
+    v.codec=="bgr24-top" || v.codec=="bgrx32-top"
+}
+
+// Called after _video has checked the dimensions. Each scanline is
+// independently padded to a four-byte boundary.
+fn _dib_stride(Video v) -> int {
+    ((v.width*_dib_width(v.codec)+3)/4)*4
+}
+
+// Bound the decoded pixel count before computing the padded row length.
+fn _dib_layout(Video v) -> result<(int,int)> {
+    let _ = _video(v)?;
+    let step = _dib_width(v.codec);
+    if step==0 || v.width*v.height>67_108_864 {
+        return err("expected a BI_RGB frame of at most 67108864 pixels");
+    }
+    ok((step,_dib_stride(v)))
+}
+
+// A permitted RGBA frame can exceed the single allocation limit of buffer.fill.
+fn _frame_buffer(int size, int value) -> result<bytes> {
+    if size<=134_217_728 { return buffer.fill(size,value); }
+    let half = size/2;
+    ok(buf.join([buffer.fill(half,value)?,buffer.fill(size-half,value)?],b""))
+}
+
+// Decode one packet payload to top-down RGBA8. Skip padding and supply
+// opaque alpha independently of the reserved byte in a 32-bit bitmap.
+fn decode_dib(Video video, bytes bitmap) -> result<bytes> {
+    let (step,stride) = _dib_layout(video)?;
+    if buf.len(bitmap)!=stride*video.height {
+        return err("expected one complete AVI bitmap");
+    }
+    let top = _top_down(video);
+    let mut pixels = _frame_buffer(video.width*video.height*4,255)?;
+    for y in 0..video.height {
+        let line = if top { y } else { video.height-1-y };
+        let start = stride*line;
+        let base = y*video.width*4;
+        for x in 0..video.width {
+            let source = start+step*x;
+            let target = base+x*4;
+            pixels[target] = bitmap[source+2];
+            pixels[target+1] = bitmap[source+1];
+            pixels[target+2] = bitmap[source];
+        }
+    }
+    ok(pixels)
+}
+
+// Convert opaque top-down RGBA8 into a single AVI bitmap payload.
+// Zero any row padding and fill unused BGRX bytes with 255.
+fn encode_dib(Video video, bytes rgba) -> result<bytes> {
+    let (step,stride) = _dib_layout(video)?;
+    if buf.len(rgba)!=video.width*video.height*4 {
+        return err("expected one complete RGBA frame");
+    }
+    let top = _top_down(video);
+    let fill = if step==3 { 0 } else { 255 };
+    let mut bitmap = _frame_buffer(stride*video.height,fill)?;
+    for y in 0..video.height {
+        let line = if top { y } else { video.height-1-y };
+        let start = stride*line;
+        let base = y*video.width*4;
+        for x in 0..video.width {
+            let source = base+4*x;
+            if rgba[source+3]!=255 { return err("AVI BI_RGB requires opaque pixels"); }
+            let target = start+x*step;
+            bitmap[target] = rgba[source+2];
+            bitmap[target+1] = rgba[source+1];
+            bitmap[target+2] = rgba[source];
+        }
+    }
+    ok(bitmap)
 }
 
 // Compute the size of a complete interleaved PCM sample frame.
@@ -114,13 +202,34 @@ fn _image(_Track track) -> result<Video> {
         return err("invalid AVI bitmap header");
     }
     let id = data[16..20];
-    let codec = if id==b"MJPG" || id==b"mjpg" || id==b"JPEG" {
+    let mut height = _num(data,8,4)?;
+    let codec = if id==hex"00000000" {
+        let bits = _num(data,14,2)?;
+        let name = if bits==24 { "bgr24" } else if bits==32 { "bgrx32" }
+            else { return err("unsupported AVI bitmap depth"); };
+        if height>0x7fffffff {
+            height = 0x100000000-height;
+            name+"-top"
+        } else { name }
+    } else if id==b"MJPG" || id==b"mjpg" || id==b"JPEG" {
         "mjpeg"
     } else if id==b"MPNG" || id==b"png " {
         "png"
     } else { return err("unsupported AVI video codec"); };
-    let v = Video(codec,_num(data,4,4)?,_num(data,8,4)?,track.rate,track.scale);
+    let v = Video(codec,_num(data,4,4)?,height,track.rate,track.scale);
     let _ = _video(v)?;
+    if _dib_width(codec)!=0 {
+        let length = _dib_stride(v)*v.height;
+        let declared = _num(data,20,4)?;
+        // Some muxers omit padding in biSizeImage. The packet itself
+        // must still include all padding, even on the last row.
+        if declared!=0 && declared!=length && declared!=v.width*v.height*_dib_width(codec) {
+            return err("inconsistent AVI bitmap size");
+        }
+        if track.sample_size!=0 && track.sample_size!=length {
+            return err("inconsistent AVI bitmap sample size");
+        }
+    }
     ok(v)
 }
 
@@ -190,6 +299,7 @@ fn _streams(bytes data, _Part hdrl, int start, int end) -> result<Header> {
             _num(main,36,4)? !=v.height || (_num(main,12,4)?&32)!=0 {
         return err("inconsistent or index-dependent AVI header");
     }
+    if _dib_width(v.codec)!=0 { video_sample_size = _dib_stride(v)*v.height; }
     let total = _num(main,16,4)?;
     if frames>0 && total>0 && total!=frames { return err("conflicting AVI frame counts"); }
     if frames==0 { frames = total; }
@@ -288,8 +398,9 @@ fn _chunk(bytes tag, bytes data) -> result<bytes> {
 // Use the writer’s fixed video and audio stream numbers.
 fn _kind(text kind) -> result<bytes> {
     if kind=="video" { return ok(b"00dc"); }
+    if kind=="bitmap" { return ok(b"00db"); }
     if kind=="audio" { return ok(b"01wb"); }
-    err("expected a video or audio packet")
+    err("expected a video, bitmap or audio packet")
 }
 
 // Frame one video image or a block of interleaved PCM samples with
@@ -310,6 +421,14 @@ fn _stream(bytes tag, bytes handler, int scale, int rate, int length,
 
 // Build the compressed video stream and bitmap format chunks.
 fn _bitmap(Video v, bytes id, int frames, int largest) -> result<bytes> {
+    let step = _dib_width(v.codec);
+    if step!=0 {
+        let height = if _top_down(v) { 0x100000000-v.height } else { v.height };
+        let size = _dib_stride(v)*v.height;
+        let format = buf.join([_words([40,v.width,height])?,_short(1)?,_short(step*8)?,
+            _words([0,size,0,0,0,0])?],b"");
+        return _stream(b"vids",id,v.scale,v.rate,frames,size,0,v.width,v.height,format);
+    }
     let bpp = if v.codec=="png" { 32 } else { 24 };
     let format = buf.join([_words([40,v.width,v.height])?,_short(1)?,_short(bpp)?,id,
         _words([v.width*v.height*(bpp/8),0,0,0,0])?],b"");
@@ -341,6 +460,7 @@ fn _wave(Pcm audio, int length, int largest) -> result<bytes> {
 // the entire movie.
 fn envelope(Video video, option<Pcm> audio, list<Chunk> chunks) -> result<Envelope> {
     let handler = _video(video)?;
+    let bitmap_size = _dib_stride(video)*video.height;
     let total = list_len(chunks);
     if total==0 || total>_MAX_PACKETS { return err("invalid AVI packet count"); }
     let mut align = 0;
@@ -366,6 +486,9 @@ fn envelope(Video video, option<Pcm> audio, list<Chunk> chunks) -> result<Envelo
             samples += size/align;
             if size>audio_size { audio_size = size; }
         } else {
+            if (item.kind=="bitmap")!=(bitmap_size!=0) || (bitmap_size!=0 && size!=bitmap_size) {
+                return err("AVI bitmap kind or size mismatch");
+            }
             frames += 1;
             if size>frame_size { frame_size = size; }
         }
