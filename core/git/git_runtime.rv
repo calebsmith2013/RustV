@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The first client runs the initializers in order. Keep its reference
+// even after a failed start so shutdown can release partial state.
+fn _git_runtime_begin(i32 clients, int size, mut fn(int) -> i32 start) -> (i32,i32) {
+    if clients==2147483647i32 { return (clients,-1i32); }
+    let count=clients+1i32;
+    if count==1i32 {
+        for i in 0..size {
+            let status=start(i);
+            if status<0i32 { return (count,-1i32); }
+            if status>0i32 { break; }
+        }
+    }
+    (count,count)
+}
+
+// Only the final owner releases the callbacks. Clear them in reverse
+// registration order to keep dependencies alive through each shutdown.
+fn _git_runtime_end(i32 clients, int hooks, mut fn(int) -> unit release) -> i32 {
+    if clients<=0i32 { return -1i32; }
+    let count=clients-1i32;
+    if count==0i32 {
+        for i in 0..hooks { release(hooks-i-1); }
+    }
+    count
+}

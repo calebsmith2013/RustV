@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_runtime.rv` keeps the first reference even on partial
+startup failure. Balance it with shutdown to run registered cleanup.
+The callback table in `stdlib/git_driver/lifetime.rv` must be accessible
+during initialization. Only the lifetime lock is held while calling a
+hook. Run `stdlib.git_build` for stop order, failure and overflow cases
+and `stdlib.git_exports` for a nested client through the linked archive.
+
 `core/git/git_allocation.rv` checks array products and counted copies
 before `stdlib/git_driver/allocation.rv` calls the configured allocator.
 Startup keeps an existing table. A null setup restores the C runtime.

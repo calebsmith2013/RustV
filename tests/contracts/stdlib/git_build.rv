@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,10 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_runtime_init=rustv_git_runtime_init",
+                     "git_runtime_shutdown=rustv_git_runtime_shutdown",
+                     "git_runtime_init_count=rustv_git_runtime_init_count",
+                     "git_runtime_shutdown_register=rustv_git_runtime_shutdown_register",
                      "git__allocator=rustv_git__allocator",
                      "git_allocator_global_init=rustv_git_allocator_global_init",
                      "git_allocator_setup=rustv_git_allocator_setup",
@@ -1283,6 +1287,39 @@ fn test_git_build_allocations() -> result<unit> {
             i==stop
         });
         test.equal(end,if stop<bound { stop } else { bound });
+        ok(())
+    })
+}
+
+fn test_git_build_lifetime() -> result<unit> {
+    trials(|n| {
+        let size=draw(n,0)%33;
+        let cutoff=draw(n,1)%(size+1);
+        let fail=n%2==0;
+        let mut started=0;
+        let (active,status)=_git_runtime_begin(0i32,size,|i| {
+            test.equal(i,started);
+            started+=1;
+            if i!=cutoff { return 0i32; }
+            if fail { -9i32 } else { 2i32 }
+        });
+        test.equal(active,1i32);
+        test.equal(status,if fail && cutoff<size { -1i32 } else { 1i32 });
+        test.equal(started,if cutoff<size { cutoff+1 } else { size });
+        let hooks=started;
+        let (more,reused)=_git_runtime_begin(active,3,|i| { started+=1; -1i32 });
+        test.equal((more,reused),(2i32,2i32));
+        test.equal(started,hooks);
+        test.equal(_git_runtime_end(more,hooks,|i| { started+=1; }),1i32);
+        test.equal(started,hooks);
+        test.equal(_git_runtime_end(active,hooks,|i| {
+            started-=1;
+            test.equal(started,i);
+        }),0i32);
+        test.equal(started,0);
+        test.equal(_git_runtime_end(0i32,1,|i| { started+=1; }),-1i32);
+        test.equal(_git_runtime_begin(2147483647i32,1,|i| -1i32),(2147483647i32,-1i32));
+        test.equal(started,0);
         ok(())
     })
 }

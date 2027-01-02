@@ -1129,8 +1129,26 @@ unsafe fn check_patterns() {
     }
 }
 
+// A second owner observes the existing runtime and leaves it initialized.
+unsafe fn check_lifetime() {
+    extern "C" {
+        fn rustv_git_runtime_init_count() -> c_int;
+        fn rustv_git_runtime_init(*const c_void table, usize count) -> c_int;
+        fn rustv_git_runtime_shutdown() -> c_int;
+    }
+    unsafe {
+        let before=rustv_git_runtime_init_count();
+        assert!(before>0);
+        assert_eq!(rustv_git_runtime_init(std::ptr::null(),0),before+1);
+        assert_eq!(rustv_git_runtime_init_count(),before+1);
+        assert_eq!(rustv_git_runtime_shutdown(),before);
+        assert_eq!(rustv_git_runtime_init_count(),before);
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
+        check_lifetime();
         check_patterns();
         check_buffer_storage();
         check_raw_names(b"sample");

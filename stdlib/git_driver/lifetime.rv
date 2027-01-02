@@ -1,0 +1,68 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Git startup serializes changes to the reference count. Initializers
+// register callbacks under a separate lock while that count is held.
+use super::primitives;
+use std::ffi::{c_char,c_int};
+use std::sync::Mutex;
+
+type Start = unsafe extern "C" fn() -> c_int;
+type Stop = unsafe extern "C" fn();
+const LIMIT: usize = 32;
+struct Hooks { [Option<Stop>;LIMIT] slots, usize count }
+static CLIENTS: Mutex<c_int> = Mutex::new(0);
+static HOOKS: Mutex<Hooks> = Mutex::new(Hooks { slots: [None;LIMIT], count: 0 });
+
+unsafe extern "C" {
+    // Preserve the client's error class when the shutdown table is full.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+}
+
+// Keep an empty slot for a null hook, just as the C registration API does.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_runtime_shutdown_register(Option<Stop> stop) -> c_int {
+    let Ok(mut hooks)=HOOKS.lock() else { return -1; };
+    let at=hooks.count;
+    if at==LIMIT {
+        drop(hooks);
+        unsafe { git_error_set_str(3,b"too many shutdown callbacks registered\0".as_ptr().cast()); }
+        return -1;
+    }
+    hooks.slots[at]=stop;
+    hooks.count=at+1;
+    0
+}
+
+// Each successful acquisition needs a matching shutdown.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_runtime_init(*const Start callbacks, usize size) -> c_int {
+    let Ok(mut clients)=CLIENTS.lock() else { return -1; };
+    let (next,status)=primitives::rv__git_runtime_begin(*clients,size as u64,|i| {
+        unsafe { (*callbacks.add(i as usize))() }
+    });
+    *clients=next;
+    status
+}
+
+// Observe the published count after any pending startup or shutdown.
+#[no_mangle]
+pub extern "C" fn rustv_git_runtime_init_count() -> c_int {
+    CLIENTS.lock().map(|n| *n).unwrap_or(-1)
+}
+
+// Detach the whole table before invoking client code. A hook must never
+// run with the registration lock held.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_runtime_shutdown() -> c_int {
+    let Ok(mut clients)=CLIENTS.lock() else { return -1; };
+    let mut pending=Hooks { slots: [None;LIMIT], count: 0 };
+    if *clients==1 {
+        let Ok(mut hooks)=HOOKS.lock() else { return -1; };
+        std::mem::swap(&mut *hooks,&mut pending);
+    }
+    let next=primitives::rv__git_runtime_end(*clients,pending.count as u64,|i| {
+        if let Some(stop)=pending.slots[i as usize] { unsafe { stop(); } }
+    });
+    if next>=0 { *clients=next; }
+    next
+}

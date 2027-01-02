@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Runtime ownership](../../core/git/git_runtime.rv) starts the engine
+on the first acquisition and drains callbacks in reverse order on the
+last shutdown. The [callback table](lifetime.rv) has a separate lock
+so initializers can install cleanup functions.
+
 [Allocation sizes](../../core/git/git_allocation.rv) are checked before
 the [client callbacks](allocation.rv) run. Counted ranges keep embedded
 zero bytes. Bounded string copies stop at the first NUL. Startup preserves
