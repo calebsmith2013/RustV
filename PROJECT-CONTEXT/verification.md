@@ -4262,6 +4262,9 @@ Run `python3 tools/contracts.py compiler.pattern_tree compiler.match_bindings co
 Exercise incomplete variant defaults, an ignored argument and non-object edit requests. Read optional edit fields before assuming an object, then validate text before the optional boolean. Use a 192-element mismatch to force the type outline even when the conflicting nodes are the outer pair.
 Run `python3 tools/contracts.py compiler.editor_declarations compiler.editor_diagnostics compiler.diagnostic_spans compiler.inference_issues compiler.type_diagnostics compiler.graphs --stage 2 --cases 64 --report build/contracts/editproof37.json` and check both `unobserved` and `example_outcomes` per function.
 
+`compiler/reference_index.rv` joins visible declarations with the original document and definition positions. Compare both formats with `python3 tests/stages/project_docs.py` and the public snapshot with `python3 tests/stages/api_diff.py`. Test hidden and repeated edges alongside out-of-order rows.
+Run `python3 tools/contracts.py compiler.reference_index compiler.reference_page --stage 2 --cases 64 --report build/contracts/docmodel39.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
