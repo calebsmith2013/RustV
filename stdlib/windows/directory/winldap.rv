@@ -311,6 +311,7 @@ impl Session {
             }
             // SAFETY: the non-null array stays owned until after copying.
             let count = unsafe { ldap_count_values_len(array.0) } as usize;
+            if field == "thumbnailPhoto" && count != 1 { return err(Error::Read); }
             let byte_limit = match list_limits(field) {
                 Some((maximum, units)) => {
                     if count > maximum { return err(Error::Range); }
@@ -321,7 +322,7 @@ impl Session {
                     // Root DSE capability checks inspect more than one value.
                     if count > 128 { return err(Error::Limit); }
                     if count > 1 && field != "supportedCapabilities" { return err(Error::Read); }
-                    16384
+                    if field == "thumbnailPhoto" { super::THUMBNAIL_LIMIT } else { 16384 }
                 }
             };
             let mut values = Vec::with_capacity(count);
@@ -392,7 +393,6 @@ impl Transport for Session {
     fn modify(&mut self, Guid id, &[Replacement] changes) -> result<(), Error> {
         // A single LDAP Modify removes each specific old value (if present)
         // and adds the new one. Do not replace a value that was not read.
-        let object = wide(&format!("<GUID={id}>"));
         let mut parts = Vec::new();
         for change in changes {
             let key = change.key.attribute();
@@ -406,6 +406,34 @@ impl Transport for Session {
         let mods: Vec<_> = parts.iter().zip(&values).map(|(p, v)| Modification {
             operation: p.0, name: p.1.as_ptr(), values: v.as_ptr(),
         }).collect();
+        // SAFETY: names, old and new strings and the value arrays remain
+        // allocated until the synchronous result is handled.
+        unsafe { self.submit(id, &mods) }
+    }
+
+    // LDAP_MOD_BVALUES selects berval** rather than UTF-16 strings in the
+    // WinLDAP union. Delete only an exact observed value. A missing value
+    // permits ADD only, so a concurrent addition is never overwritten.
+    fn modify_thumbnail(&mut self, Guid id, option<&[u8]> before, &[u8] data) -> result<(), Error> {
+        let key = wide("thumbnailPhoto");
+        let parts: Vec<_> = before.into_iter().chain([data])
+            .map(|bytes| Ber { size: bytes.len() as u32, bytes: bytes.as_ptr() }).collect();
+        let values: Vec<_> = parts.iter().map(|p| [p as *const Ber, null()]).collect();
+        let mods: Vec<_> = values.iter().enumerate().map(|(index, value)| Modification {
+            operation: if index + 1 == values.len() { 0x80 } else { 0x81 },
+            name: key.as_ptr(), values: value.as_ptr().cast(),
+        }).collect();
+        // SAFETY: both input slices, the name, bervals and terminated pointer
+        // arrays all outlive the call. Each length fits the thumbnail bound.
+        unsafe { self.submit(id, &mods) }
+    }
+}
+
+impl Session {
+    // SAFETY: each modification must reference live, correctly tagged names
+    // and value arrays for the entire request, including response handling.
+    unsafe fn submit(&mut self, Guid id, &[Modification] mods) -> result<(), Error> {
+        let object = wide(&format!("<GUID={id}>"));
         let pointers: Vec<_> = mods.iter().map(|m| m as *const Modification).chain([null()]).collect();
         let mut request = 0;
         // SAFETY: object and the NUL-terminated pointer graph remain live

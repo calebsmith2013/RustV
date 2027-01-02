@@ -224,6 +224,27 @@ For labels, [LabelTemplate](labels.rv) tracks UTF-16 spans so a preview
 can highlight the source field. Keep exported text private. The
 [round-trip tests](checks_exchange.rv) use fictional contacts.
 
+## Review a directory thumbnail
+
+Call `directory.thumbnail(id)?` for a single eligible GUID. An absent
+account returns `None`. A snapshot with `bytes() == None` means the server
+returned no value. Check `user()` and `version()` alongside the original
+bytes when presenting a change. Routine contact reads omit pictures.
+
+Validate and encode the image in the application before calling
+`directory.replace_thumbnail(&before, &jpeg)?` on a writable connection.
+The SDK accepts 1 to 102400 opaque bytes for
+[`thumbnailPhoto`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-thumbnailphoto).
+It rejects empty and unchanged input. There is no clear operation.
+
+A fresh read must still match the reviewed snapshot, including the scope,
+account and controller-local version. A single Modify deletes the exact
+previous binary value if present and adds the replacement. An absent
+value permits only an add. These value checks protect the photograph
+during submission. Other attributes can still change concurrently.
+Success requires a newer version and an exact read-back. On
+`Error::Unconfirmed`, read again and review before retrying.
+
 ## Apply a reviewed edit
 
 Show both values to the operator first. Limit the review lifetime in the

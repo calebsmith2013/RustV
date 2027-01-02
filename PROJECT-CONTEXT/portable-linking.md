@@ -200,6 +200,10 @@ graphical exports and the complete language fixtures after adding Lantern.
 
 ## Windows directory contacts
 
+Keep thumbnails separate from paged text reads. Bind each binary snapshot
+to its scope, identity and version. Use length-delimited WinLDAP values
+for the conditional update and verify the bytes on the same controller.
+
 See [Native Windows](windows.md) for scoped bookmarks, drafts, contact
 exchange, local domain profiles and the shared Windows source inventory.
 
