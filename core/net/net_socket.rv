@@ -13,8 +13,8 @@ host fn ws_headers(net.WebSocket socket) -> result<text>;
 host fn ws_handshake(net.WebSocket socket, text data) -> result<unit>;
 // Validate the received upgrade headers against the client's expected accept value.
 host fn ws_validate(text response, text expected) -> result<unit>;
-// Construct the server's upgrade response for a checked client request.
-host fn ws_response(text request) -> result<text>;
+// Construct the server's upgrade response under the selected Origin policy.
+host fn ws_response(text request, option<text> allowed_origin) -> result<text>;
 // Format an HTTP rejection for a failed WebSocket upgrade.
 host fn ws_rejection(text reason) -> text;
 // Send a WebSocket message with the selected opcode and supplied text or binary data.
@@ -35,10 +35,20 @@ fn ws_connect(text hostname, int port, bool tls, text authority, text target) ->
     ok(socket)
 }
 
-// Read the client upgrade and send the handshake response or a rejection.
+// A client without a browser Origin can use the default listener.
 fn ws_accept(net.WebSocket socket) -> result<net.WebSocket> {
+    _ws_upgrade(socket, none())
+}
+
+// Require one exact Origin for browser connections.
+fn ws_accept_origin(net.WebSocket socket, text allowed_origin) -> result<net.WebSocket> {
+    _ws_upgrade(socket, some(allowed_origin))
+}
+
+// Read the client upgrade and send the handshake response or a rejection.
+fn _ws_upgrade(net.WebSocket socket, option<text> allowed_origin) -> result<net.WebSocket> {
     let request = ws_headers(socket)?;
-    match ws_response(request) {
+    match ws_response(request, allowed_origin) {
         ok(reply) {
             ws_handshake(socket, reply)?;
             ok(socket)

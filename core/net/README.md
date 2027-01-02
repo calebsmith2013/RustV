@@ -11,7 +11,7 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 | [Accept TLS connections](../../docs/api/net.md#accept-tls-connections) | `net.server_tls`, `net.tcp_server_tls`, `net.replace_tls` |
 | [Require client certificates](../../docs/api/net.md#require-client-certificates) | `net.client_tls`, `net.client_matches`, `net.tcp_client_tls`, `net.server_mtls` |
 | Exchange datagrams | `net.udp_bind`, `net.udp_send`, `net.udp_receive` |
-| Exchange WebSocket messages | `net.ws_connect`, `net.ws_accept`, `net.ws_text` |
+| Exchange WebSocket messages | `net.ws_connect`, `net.ws_accept`, `net.ws_accept_origin`, `net.ws_text` |
 | Exchange complete messages | `net.tcp_send_frame`, `net.tcp_receive_frame`, `net.tcp_read_exact` |
 | Recognize a socket failure | `net.tcp_connect_detailed`, `net.tcp_read_detailed` |
 

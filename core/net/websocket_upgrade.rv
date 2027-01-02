@@ -76,6 +76,51 @@ fn _authority(text value) -> bool {
     !text_contains(value, "@") && !text_contains(value, "#") && !text_contains(value, "?")
 }
 
+// A browser Origin is one serialized HTTP(S) origin, with no credentials,
+// path or opaque `null` value. Match its original spelling exactly.
+fn _origin(text value) -> bool {
+    let mut at = if utf8.starts_with(value, "http://") { 7 }
+        else if utf8.starts_with(value, "https://") { 8 } else { return false; };
+    let size = utf8.byte_len(value);
+    if at == size || size > 512 || !_authority(value[at..]) { return false; }
+    if text_byte_at(value, at) == 91 {
+        at += 1;
+        let mut colon = false;
+        let mut digits = false;
+        while at < size && text_byte_at(value, at) != 93 {
+            let c = text_byte_at(value, at);
+            if c == 58 { colon = true; }
+            else if (c >= 48 && c <= 57) || (c | 32) >= 97 && (c | 32) <= 102 || c == 46 {
+                digits = true;
+            } else { return false; }
+            at += 1;
+        }
+        if !colon || !digits || at == size { return false; }
+        at += 1;
+    } else {
+        let mut start = at;
+        while at < size && text_byte_at(value, at) != 58 {
+            let c = text_byte_at(value, at);
+            if c == 46 {
+                if at == start || text_byte_at(value, at - 1) == 45 { return false; }
+                start = at + 1;
+            } else if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) ||
+                        (c >= 97 && c <= 122) || (c == 45 && at > start)) { return false; }
+            at += 1;
+        }
+        if at == start || text_byte_at(value, at - 1) == 45 { return false; }
+    }
+    if at == size { return true; }
+    if text_byte_at(value, at) != 58 || at + 1 == size || size - at - 1 > 5 { return false; }
+    let mut port = 0;
+    for i in at + 1..size {
+        let c = text_byte_at(value, i);
+        if c < 48 || c > 57 { return false; }
+        port = port * 10 + c - 48;
+    }
+    port > 0 && port <= 65535
+}
+
 // Require a slash-prefixed upgrade target without a fragment identifier.
 fn _target(text value) -> bool {
     text_byte_at(value, 0) == 47 && _visible(value) && !text_contains(value, "#")
@@ -126,7 +171,7 @@ fn _start(text line, bool server) -> bool {
 }
 
 // Validate the upgrade headers and extract the role-specific key or accept value.
-fn _upgrade(text input, bool server) -> result<text> {
+fn _upgrade(text input, bool server, option<text> allowed_origin) -> result<text> {
     let lines = text_split(input, "\r\n");
     let count = list_len(lines);
     if count < 3 || count > MAX_HEADERS+3 || lines[count-1] != "" || lines[count-2] != "" {
@@ -138,6 +183,7 @@ fn _upgrade(text input, bool server) -> result<text> {
     let mut host = false;
     let mut version = false;
     let mut length = false;
+    let mut origin = false;
     let mut challenge: option<text> = none();
     for i in 0..(count-2) {
         let line = lines[i];
@@ -163,6 +209,10 @@ fn _upgrade(text input, bool server) -> result<text> {
         } else if server && name == "host" {
             if host || !_authority(value) { return err("invalid WebSocket host"); }
             host = true;
+        } else if server && name == "origin" {
+            if origin || !is_some(allowed_origin) || !_origin(value) ||
+               some(value) != allowed_origin { return err("invalid WebSocket origin"); }
+            origin = true;
         } else if server && name == "sec-websocket-version" {
             if version || value != "13" { return err("unsupported WebSocket version"); }
             version = true;
@@ -175,23 +225,35 @@ fn _upgrade(text input, bool server) -> result<text> {
     }
     if !connection || !upgrade || (server && !host) { return err("missing WebSocket upgrade header"); }
     if server && !version { return err("unsupported WebSocket version"); }
+    if server && is_some(allowed_origin) && !origin { return err("missing WebSocket origin"); }
     let some(key) = challenge else { return err("missing WebSocket challenge header"); };
     ok(key)
 }
 
 // Require the server's accept field to match the expected response to the client's nonce.
 fn check_response(text data, text expected) -> result<unit> {
-    if _upgrade(data, false)? != expected { return err("invalid WebSocket accept value"); }
+    if _upgrade(data, false, none())? != expected { return err("invalid WebSocket accept value"); }
     ok(())
 }
 
 // Validate a client handshake and render its switching-protocols reply.
-fn response(text data) -> result<text> {
-    let key = _upgrade(data, true)?;
+fn _response(text data, option<text> allowed_origin) -> result<text> {
+    if let some(origin) = allowed_origin {
+        if !_origin(origin) { return err("invalid allowed WebSocket origin"); }
+    }
+    let key = _upgrade(data, true, allowed_origin)?;
     if utf8.byte_len(key) != 24 { return err("invalid WebSocket key length"); }
     let ok(raw) = codec.decode64(key) else { return err("invalid WebSocket key"); };
     if buf.len(raw) != 16 || codec.base64(raw) != key { return err("invalid WebSocket key"); }
     let accept = _accept(key)?;
     ok("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n" +
        f"Upgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n")
+}
+
+// The default server accepts only non-browser clients with no Origin field.
+fn response(text data) -> result<text> { _response(data, none()) }
+
+// Browser clients must send exactly the configured HTTP(S) origin.
+fn response_origin(text data, text allowed_origin) -> result<text> {
+    _response(data, some(allowed_origin))
 }

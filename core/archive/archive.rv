@@ -75,10 +75,13 @@ fn _drive(bytes data) -> bool {
 }
 
 // Reject empty, rooted or parent-traversing member names, an initial dot component and Windows
-// drive prefixes.
+// paths that would be unsafe when the archive is opened on another host.
 fn _relative(bytes data, bool windows_paths) -> bool {
     let size = buf.len(data);
-    if size == 0 || byte_at(data, 0) == 47 || (windows_paths && _drive(data)) { return false; }
+    // _portable already converted native Windows separators. A backslash
+    // supplied on another host could become a separator during extraction.
+    if size == 0 || byte_at(data, 0) == 47 || _drive(data) ||
+       (!windows_paths && buf.find_byte(data, 0, 92) != none()) { return false; }
     let mut start = 0;
     for i in 0..size + 1 {
         if i == size || byte_at(data, i) == 47 {

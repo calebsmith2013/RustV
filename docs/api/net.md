@@ -350,7 +350,7 @@ For several clients, [keep a shared history](webapp.md#resume-a-shared-document)
 and track each connection separately. [Shared Notes](../../examples/web/shared_notes.rv)
 combines `net.ws_text` and `net.ws_receive` with acknowledgments and replay.
 
-Start a local server in a task. The client sends text and the server answers with a binary message. Use a `wss://` endpoint for a TLS connection to a remote server. This local example accepts plain WebSocket connections without origin checks or authentication. Keep it on loopback.
+Start a local server in a task. The client sends text and the server answers with a binary message. Use a `wss://` endpoint for a TLS connection to a remote server. This local example accepts non-browser clients without authentication. Keep it on loopback and authenticate clients before handling privileged messages.
 
 ```rustv
 use std encoding;
@@ -387,7 +387,11 @@ Open a `ws://` or `wss://` URL. The timeout covers name resolution, connection a
 
 ### `net.ws_accept`
 
-Accept one plain WebSocket on a TCP listener. The timeout covers both accepting the connection and completing the handshake. Expiration returns `ok(none())`. A malformed handshake returns an error. Upgrade headers have a 64 KiB limit and up to 124 fields. The server accepts HTTP/1.1 GET requests with an origin-form target and WebSocket version 13. It does not negotiate subprotocols or extensions.
+Accept one plain WebSocket on a TCP listener. The timeout covers both accepting the connection and completing the handshake. Expiration returns `ok(none())`. A malformed handshake returns an error. The default server rejects every request with an `Origin` header, including requests from browser pages on the same machine. Existing applications that accept browsers must use `net.ws_accept_origin` and supply their allowed origin. Upgrade headers have a 64 KiB limit and up to 124 fields. The server accepts HTTP/1.1 GET requests with an origin-form target and WebSocket version 13. It does not negotiate subprotocols or extensions.
+
+### `net.ws_accept_origin`
+
+Accept one browser WebSocket only when it sends exactly one `Origin` header matching `allowed_origin` byte for byte. Supply a serialized HTTP or HTTPS origin such as `https://app.example:8443`, with no path, query, fragment, user information or trailing slash. Missing, duplicate, malformed and mismatched origins receive HTTP 400. Use authentication for user identity and authorization; an origin identifies the page that opened the socket.
 
 ### `net.ws_text`
 

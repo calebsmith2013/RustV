@@ -481,6 +481,15 @@ checksum counts eight spaces. The stream ends with two zero blocks.
 The writer hands the host a list of buffers so the caller's file bytes
 can pass directly to the compressor. A failed member must invalidate the
 shared output even if validation failed before the first write.
+Keep member names portable across extraction hosts: reject drive prefixes
+everywhere and reject backslashes on non-Windows hosts. Windows input
+backslashes are converted to archive slashes before validation; link targets
+retain their existing policy. `core/tar/tar.rv` applies the same member-name
+boundary to both parsing and encoding, and rejects NUL in PAX names,
+links, users and groups so a native file API cannot truncate returned
+text. Check
+`tests/contracts/stdlib/platform.rv`, `tests/contracts/stdlib/tar.rv`,
+`tests/stages/tar.py` and `tests/stages/archive_writer.py` after changes.
 `tests/stages/archive_writer.py` uses the independent zstd executable and
 Python tar reader. The full SDK supplies this module.
 
@@ -1996,6 +2005,8 @@ The companion uses `unicode.normalize(value,"NFC")` for the adapter hook.
 
 Both native clients compile `core/http/http_client.rv`. Keep this source separate from the full server in `core/http/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/stages/http_client.py` to exercise the wire format and a partially consumed stream.
 
+`http.get_text` uses the same bounded response path as other GET calls with a fixed 16 MiB cap. Keep the cap on `_follow` so declared lengths fail during header admission and chunked or close-delimited bodies fail as they cross it. `tests/contracts/stdlib/http_fetch.rv::test_fetch_text_limit` sends only an oversized Content-Length header; `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 1` checks the public call without allocating a large body. Callers needing a larger limit can use `http.get_public_bytes` and decode its result.
+
 In `stdlib/modules/http/http_connection.rv`, move one 16 KiB heap buffer
 from the header exchange to the body reader. Copy only the received bytes
 into the decoder checkpoint. Return only the socket to the idle pool.
@@ -2005,7 +2016,7 @@ An inline buffer enlarges every future that owns the pending read.
 
 `python3 tests/library/net.py` checks each example in `docs/api/net.md` by heading. With OpenSSL installed, two trusted loopback clients check the TLS server on either side of its identity reload. Keep this separate from the untrusted WebSocket fixture. `check_tls_client` builds the client certificate example and checks the argument hint and three 65,536-byte file limits. With OpenSSL it also configures a one-day test identity for `sql.example.org` without connecting to the host.
 
-`stdlib/modules/net/net.rv` owns native sockets. Cloned handles share a RustV `task.Slot` holding the live endpoint. The first successful close clears it and signals the cancellation token to wake outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `core/net/websocket_upgrade.rv` handles the [RFC 6455 handshake](https://www.rfc-editor.org/rfc/rfc6455#section-4) and reuses the RustV SHA-1 and Base64 code. `core/net/websocket_frame.rv` validates the direction, opcode and lengths before reading the body, enforces a 4 MiB aggregate limit and decodes UTF-8 after reassembly. `core/net/websocket_io.rv` resumes queued writes before a new packet, including a cancelled pong. `net_websocket.rv` stores each write offset before suspending again. On upgrade, `_ws_headers` checks queued bytes before waiting on the transport. `handshake_end` scans from three bytes before the prior length and the reader drains only the completed header. A completed peer close is delivered even if the reply fails. `tests/library/websocket_peer.py` exchanges raw frames with both roles through `tests/library/net.py`. TLS clients use the SDK's TLS provider and WebPKI roots. The plain server example is for loopback. Run `python3 tests/library/net.py` for local transport, WebSocket and guide coverage.
+`stdlib/modules/net/net.rv` owns native sockets. Cloned handles share a RustV `task.Slot` holding the live endpoint. The first successful close clears it and signals the cancellation token to wake outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `core/net/websocket_upgrade.rv` handles the [RFC 6455 handshake](https://www.rfc-editor.org/rfc/rfc6455#section-4) and reuses the RustV SHA-1 and Base64 code. The two accept functions in `core/net/net_socket.rv` select the policy for the shared handshake under one listener deadline. The default `net.ws_accept` rejects every `Origin` header because browser pages can connect to local WebSocket listeners. `net.ws_accept_origin` requires one syntactically valid HTTP(S) Origin matching the caller's exact allowed value. The native adapter passes this policy through `core/net/net_socket.rv` before sending the upgrade reply. See `tests/contracts/stdlib/websocket.rv` for direct and live rejection checks. `core/net/websocket_frame.rv` validates the direction, opcode and lengths before reading the body, enforces a 4 MiB aggregate limit and decodes UTF-8 after reassembly. `core/net/websocket_io.rv` resumes queued writes before a new packet, including a cancelled pong. `net_websocket.rv` stores each write offset before suspending again. On upgrade, `_ws_headers` checks queued bytes before waiting on the transport. `handshake_end` scans from three bytes before the prior length and the reader drains only the completed header. A completed peer close is delivered even if the reply fails. `tests/library/websocket_peer.py` exchanges raw frames with both roles through `tests/library/net.py`. TLS clients use the SDK's TLS provider and WebPKI roots. The plain server example is for loopback. Run `python3 tools/contracts.py stdlib.websocket --stage 2` and `python3 tests/library/net.py` for protocol, local transport and guide coverage.
 
 `tests/contracts/stdlib/websocket.rv` calls the production upgrade,
 header and message functions directly. Keep the `native.View` and

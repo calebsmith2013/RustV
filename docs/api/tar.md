@@ -52,7 +52,7 @@ The link to `/proc/mounts` points outside the archive, so `read` returns an erro
 
 ### `tar.parse`
 
-`parse(bytes data) -> result<tar.Archive>` checks every header checksum, number and name and keeps the archive bytes for `read`. The archive ends at the first zero block, at the end of the data or at a final block shorter than 512 bytes. It rejects absolute names, names containing `..`, names or values that are not UTF-8, member data that runs past the end, directories and other non-files that claim data, links without a target, negative base-256 numbers, malformed pax records and sparse, volume-label and unknown member types. The root directory `./` is skipped.
+`parse(bytes data) -> result<tar.Archive>` checks every header checksum, number and name and keeps the archive bytes for `read`. The archive ends at the first zero block, at the end of the data or at a final block shorter than 512 bytes. It rejects absolute names, names containing `..`, backslashes, drive prefixes, NUL bytes in member names, links, user names or group names, names or values that are not UTF-8, member data that runs past the end, directories and other non-files that claim data, links without a target, negative base-256 numbers, malformed pax records and sparse, volume-label and unknown member types. The root directory `./` is skipped.
 
 ### `tar.entries`
 
@@ -104,7 +104,7 @@ GNU tar lists the image with `tar -tvf` and unpacks it, though creating the cons
 
 ### `tar.encode`
 
-`encode(list<tar.Member> members) -> result<bytes>` writes an archive of at most 128 MiB. Directory names get a trailing slash in the header. It rejects empty, absolute or parent-directory names, NUL bytes in any text, mode bits above `0o7777`, a file whose size differs from its data, a non-file with data, a link without a target or a target on a non-link, device numbers on a non-device and unknown kinds.
+`encode(list<tar.Member> members) -> result<bytes>` writes an archive of at most 128 MiB. Directory names get a trailing slash in the header. It rejects empty, absolute, parent-directory, backslash-separated or drive-prefixed names, NUL bytes in any text, mode bits above `0o7777`, a file whose size differs from its data, a non-file with data, a link without a target or a target on a non-link, device numbers on a non-device and unknown kinds. Rename members containing literal backslashes before encoding; `tar` reserves `/` as the separator on every host.
 
 ### `tar.file`
 

@@ -27,7 +27,7 @@ Open a temporary tar.zst writer beside the destination. The path must name a fil
 
 ### `archive.file`
 
-Append a regular file containing the supplied bytes. Use a nonempty relative member name without `..`. Member names and link targets cannot contain a NUL byte. Long UTF-8 names and targets use GNU tar extension records. Only the low nine permission bits of `mode` enter the tar header. An invalid name or write error closes the shared writer.
+Append a regular file containing the supplied bytes. Use a nonempty relative member name without `..` or a drive prefix. On Windows, backslashes in member names become `/`; on other hosts, backslashes are rejected so the archive cannot gain a different path when extracted on Windows. Member names and link targets cannot contain a NUL byte. Long UTF-8 names and targets use GNU tar extension records. Only the low nine permission bits of `mode` enter the tar header. An invalid name or write error closes the shared writer. Use forward slashes in portable member names.
 
 ### `archive.link`
 

@@ -25,6 +25,21 @@ fn test_websocket_upgrade() -> result<unit> {
         test.equal(buf.len(encoding.decode64(setup.accept)?),20);
         let reply = response(setup.data)?;
         check_response(reply,setup.accept)?;
+        let origin = "https://client.example:8443";
+        let browser = text_replace(setup.data,"\r\n\r\n","\r\nOrigin: "+origin+"\r\n\r\n");
+        test.equal(response_origin(browser,origin)?,reply);
+        test.expect(is_err(response(browser)),"default accepts browser Origin");
+        test.expect(is_err(response_origin(setup.data,origin)),"missing browser Origin");
+        test.expect(is_err(response_origin(browser,"https://other.example:8443")),"wrong browser Origin");
+        test.expect(is_err(response_origin(browser,"null")),"invalid allowed Origin");
+        test.expect(is_err(response_origin(text_replace(browser,"\r\n\r\n",
+            "\r\nOrigin: "+origin+"\r\n\r\n"),origin)),"duplicate browser Origin");
+        for bad in ["null","file://client.example","http://user@client.example",
+                    "https://client.example/path","https://client.example:bad",
+                    "https://client.example#part","https://client.example, http://evil.example"] {
+            let wire = text_replace(setup.data,"\r\n\r\n","\r\nOrigin: "+bad+"\r\n\r\n");
+            test.expect(is_err(response_origin(wire,bad)),"malformed browser Origin");
+        }
         test.expect(is_err(check_response(reply,setup.accept+"x")),"accept mismatch");
         let spaced = text_replace(setup.data,"Connection: Upgrade","cOnNection:\tkeep-alive,  uPgRaDe\t");
         test.equal(response(spaced)?,reply);
@@ -91,6 +106,40 @@ fn test_websocket_upgrade_rejections() -> result<unit> {
         test.expect(is_err(response(text_replace(req,"GET ","POST "))) &&
             is_err(response(text_replace(req,"HTTP/1.1","HTTP/1.0"))) &&
             is_err(check_response(text_replace(reply,"101","200"),setup.accept)),"start line");
+        ok(())
+    })
+}
+
+fn test_websocket_origin_accept() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        let origin = "https://client-"+int_text(n)+".example";
+        let err(config) = net.ws_accept_origin(room,0,"null")
+            else { return err("invalid allowed Origin waited"); };
+        test.equal(config,"invalid allowed WebSocket origin");
+        for mode in 0..3 {
+            let raw = net.tcp_connect(room.address,WS_TIMEOUT)?;
+            defer net.tcp_close(raw);
+            let setup = request(room.address,"/browser",b"the sample nonce")?;
+            let wire = text_replace(setup.data,"\r\n\r\n","\r\nOrigin: "+origin+"\r\n\r\n");
+            net.tcp_write(raw,encoding.bytes(wire),WS_TIMEOUT)?;
+            if mode == 0 {
+                test.expect(is_err(net.ws_accept(room,WS_TIMEOUT)),"default browser handshake accepted");
+            } else if mode == 1 {
+                test.expect(is_err(net.ws_accept_origin(room,WS_TIMEOUT,"https://other.example")),
+                    "wrong browser Origin accepted");
+            } else {
+                let some(socket) = net.ws_accept_origin(room,WS_TIMEOUT,origin)?
+                    else { return err("browser handshake timed out"); };
+                test.equal(net.tcp_read_exact(raw,buf.len(encoding.bytes(response_origin(wire,origin)?)),
+                    WS_TIMEOUT)?,some(encoding.bytes(response_origin(wire,origin)?)));
+                net.ws_close(socket,WS_TIMEOUT)?;
+                continue;
+            }
+            let rejected = encoding.bytes(rejection("invalid WebSocket origin"));
+            test.equal(net.tcp_read_exact(raw,buf.len(rejected),WS_TIMEOUT)?,some(rejected));
+        }
         ok(())
     })
 }

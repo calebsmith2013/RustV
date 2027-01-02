@@ -3179,3 +3179,5 @@ Integrity	compiler.match_program	test_match_program_series	compiler.pattern_seri
 Integrity	compiler.module_output	test_module_roots	compiler.module_roots	Retain text for exported runtimes and scan direct and Lantern dependencies before loading bodies
 Integrity	compiler.module_output	test_module_registry	compiler.module_plan	Restore transitive text imports and emit aliases and modules in registry order
 Input	compiler.module_output	test_module_consumer	compiler.module_plan	Check the shared consumer before touching the SDK or inserting any bodies
+Input	stdlib.websocket	test_websocket_origin_accept	net.ws_accept_origin net.ws_accept	Require an explicit matching Origin for browser handshakes on loopback
+Limits	stdlib.http_fetch	test_fetch_text_limit	http.get_text	Check the text response limit on a loopback server

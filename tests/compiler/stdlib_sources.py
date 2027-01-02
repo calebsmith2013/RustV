@@ -322,7 +322,7 @@ def main():
         "net.client_matches", "net.client_tls", "net.server_mtls", "net.tcp_client_tls",
         "net.server_tls", "net.replace_tls", "net.tcp_server_tls",
         "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
-        "net.ws_accept", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
+        "net.ws_accept", "net.ws_accept_origin", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
         "net.resolve", "net.tcp_connect", "net.tcp_connect_detailed", "net.tcp_finish",
         "net.tcp_listen", "net.tcp_read", "net.tcp_read_detailed", "net.tcp_read_exact",
         "net.tcp_receive_frame", "net.tcp_send_frame", "net.tcp_start_tls", "net.tcp_start_tls_pinned", "net.tcp_start_tds_tls", "net.tcp_write",

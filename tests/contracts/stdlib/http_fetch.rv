@@ -437,6 +437,35 @@ fn test_fetch_limit_stops_retries() -> result<unit> {
     })
 }
 
+// The convenience text fetch must reject a declared oversized body before
+// trying to collect it. The peer sends no body, so this checks the admission
+// limit without allocating a large fixture.
+fn test_fetch_text_limit() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        for length in [16777217,16777218+n%65536] {
+            let jobs: task.Group<result<unit>> = task.group();
+            defer task.cancel_group(jobs);
+            task.submit(jobs,room,|site| {
+                let some(peer) = net.tcp_accept(site,10000)? else { return err("missing text fetch"); };
+                defer net.tcp_close(peer);
+                let head = fetch_head(peer)?;
+                test.expect(bytes.starts_with(head,b"GET /oversized HTTP/1.1\r\n"),"text fetch request");
+                let response = "HTTP/1.1 200 OK\r\nContent-Length: "+int_text(length)+"\r\nConnection: close\r\n\r\n";
+                net.tcp_write(peer,encoding.bytes(response),10000)?;
+                net.tcp_finish(peer,10000)
+            });
+            let err(reason) = http.get_text("http://"+room.address+"/oversized")
+                else { return err("oversized text fetch accepted"); };
+            test.expect(text_contains(reason,"limit"),"text fetch limit error");
+            let some(done) = task.next(jobs)? else { return err("text peer stopped"); };
+            done?;
+        }
+        ok(())
+    })
+}
+
 // A delay just past the millisecond conversion limit must fail before
 // sleeping, whether the failure came from opening, reading or a status.
 fn test_fetch_retry_intervals() -> result<unit> {

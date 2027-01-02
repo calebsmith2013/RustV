@@ -26,7 +26,8 @@ fn main() -> result<unit> {
     discard()?;
     if is_ok(archive.create_with_mode(path("previous"), 0o1000)) { return err("bad mode"); }
     let nul = encoding.text(hex"610062")?;
-    for name in ["", ".", "./x", "/x", "..", "ok/../x", nul, t.repeat("x", 103) + nul] {
+    for name in ["", ".", "./x", "/x", "..", "ok/../x", nul, t.repeat("x", 103) + nul,
+        "C:outside", "d:/outside"] {
         reject(name, none())?;
     }
     reject("bad", some(""))?;

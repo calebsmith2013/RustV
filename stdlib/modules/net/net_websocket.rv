@@ -285,19 +285,40 @@ pub async fn rv_ws_connect(text address, int milliseconds) -> result<WebSocket, 
     .await
 }
 
-// Wait on the listener for a server-side WebSocket handshake.
-pub async fn rv_ws_accept(
+// Wait on the listener for a server-side WebSocket handshake under the
+// selected browser Origin policy.
+async fn accept(
     Listener listener,
     int milliseconds,
+    option<text> allowed_origin,
 ) -> result<option<WebSocket>, text> {
     listener
         .inner
         .wait(milliseconds, |inner| async move {
             let tcp = await_rust(super::incoming(&inner)).map_err(error)?;
             let socket = await_rust(WebSocket::new(Box::new(tcp), true, Vec::new()));
-            await_rust(super::protocol::rv_ws_accept(socket))
+            if let some(origin) = allowed_origin {
+                await_rust(super::protocol::rv_ws_accept_origin(socket, origin))
+            } else {
+                await_rust(super::protocol::rv_ws_accept(socket))
+            }
         })
         .await
+}
+
+// Refuse browser handshakes unless the caller selects an exact Origin.
+pub async fn rv_ws_accept(Listener listener, int milliseconds)
+    -> result<option<WebSocket>, text> {
+    accept(listener, milliseconds, none()).await
+}
+
+// Accept a browser handshake only from this serialized HTTP(S) Origin.
+pub async fn rv_ws_accept_origin(Listener listener, int milliseconds, text allowed_origin)
+    -> result<option<WebSocket>, text> {
+    if !protocol::rv__origin(allowed_origin.clone()) {
+        return err("invalid allowed WebSocket origin".into());
+    }
+    accept(listener, milliseconds, some(allowed_origin)).await
 }
 
 // Build the opening request and retain its expected response information.
@@ -361,8 +382,11 @@ pub(super) async fn rv_ws_validate(text response, text expected) -> result<(), t
 }
 
 // Build a server response for a valid upgrade request.
-pub(super) async fn rv_ws_response(text request) -> result<text, text> {
-    protocol::rv_response(request)
+pub(super) async fn rv_ws_response(text request, option<text> allowed_origin) -> result<text, text> {
+    match allowed_origin {
+        some(origin) => protocol::rv_response_origin(request, origin),
+        none() => protocol::rv_response(request),
+    }
 }
 
 // Format the HTTP response for a rejected upgrade.

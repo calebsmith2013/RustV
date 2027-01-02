@@ -11,7 +11,7 @@ fn test_archive_publication() -> result<unit> {
     let file = fs.join(tmp.path, "bundle.tar.zst");
     fs.create_text(file,"old")?;
     test.expect(is_err(a.create_with_mode(file,0o1000)), "invalid permissions");
-    for bad in ["",".","..","/root","a/../b","a\0b"] {
+    for bad in ["",".","..","/root","a/../b","a\0b","C:outside","d:/outside"] {
         let writer = a.create(file)?;
         a.file(writer,"valid",b"data",0o600)?;
         test.expect(is_err(a.file(writer,bad,b"bad",0o600)), "invalid member name");
