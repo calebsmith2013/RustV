@@ -63,7 +63,34 @@ fn check_texture(image frame, int w, int h, bytes expected, int color) -> result
     ok(())
 }
 
+// At a nonzero row, distinguish one full-width span from many short
+// spans with an unaligned RGB origin. Check the untouched rows too.
+fn texture_bands() -> result<unit> {
+    let w = 67;
+    let source = bytes.join([hex"123456ff"; w*7],b"");
+    let frame = decode_png(encode_png(image_rgba(w,7,source)?))?;
+    for (x,width) in [(0,w),(0,w-1),(1,w-1),(2,w-5),(w-1,1)] {
+        for alpha in [0,94,255] {
+            let raw = option_ok_or(bytes.from_octets([0x9a,0xbc,0xde,alpha]),"test color")?;
+            let pixels = bytes.join([raw;3*width],b"");
+            let changed = texture_replace(frame,x,2,width,3,pixels)?;
+            test.equal(texture_tile(changed,x,2,width,3)?,pixels);
+            let all = image_bytes(changed);
+            for j in 0..7 {
+                let start = 4*w*j;
+                let row = if j>=2 && j<5 {
+                    bytes.join([source[..4*x],pixels[..4*width],source[..4*(w-width-x)]],b"")
+                } else { source[..4*w] };
+                test.equal(all[start..start+4*w],row);
+            }
+            test.equal(image_bytes(frame),source);
+        }
+    }
+    ok(())
+}
+
 fn test_texture_planes() -> result<unit> {
+    texture_bands()?;
     trials(|n| {
         texture_limits(n)?;
         let w = 1 + n%9;

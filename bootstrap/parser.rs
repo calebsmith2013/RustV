@@ -3513,7 +3513,7 @@ impl Parser {
                         self.exports.push(format!("c_{name}"));
                         self.declarations.constants[&name].declaration(&name)
                     }
-                    Action::v_Host => self.function(None, false, FunctionKind::Host)?,
+                    Action::v_Host => self.function(None, false, FunctionKind::v_Host)?,
                     Action::v_Alias => self.type_alias()?,
                     Action::v_Implementation => self.implementation()?,
                     Action::v_Trait => self.trait_definition()?,
@@ -3530,7 +3530,7 @@ impl Parser {
                         let borrowed = abi.as_deref().map_or_else(
                             || self.standard.contains("native"), Interface::uses_slices);
                         let saved = if trace { None } else { self.probes.take() };
-                        let result = self.function(abi.as_deref_mut().filter(|_| export), borrowed, FunctionKind::Free);
+                        let result = self.function(abi.as_deref_mut().filter(|_| export), borrowed, FunctionKind::v_Free);
                         if !trace { self.probes = saved; }
                         result?
                     }
@@ -3563,7 +3563,7 @@ impl Parser {
                 if !host_declarations {
                     return Err("host fn requires an embedded module. Use check --fast --lib, emit-sync, emit-module or a Rust host".into());
                 }
-                out.push_str(&self.function(None, false, FunctionKind::Host)?);
+                out.push_str(&self.function(None, false, FunctionKind::v_Host)?);
             } else if self.at("type") {
                 out.push_str(&self.type_alias()?);
             } else if self.at("impl") {
@@ -3601,7 +3601,7 @@ impl Parser {
                     short.starts_with("test_") || short.starts_with("bench_")
                 });
                 let saved = if skipped { self.probes.take() } else { None };
-                out.push_str(&self.function(abi.as_deref_mut().filter(|_| export), borrowed, FunctionKind::Free)?);
+                out.push_str(&self.function(abi.as_deref_mut().filter(|_| export), borrowed, FunctionKind::v_Free)?);
                 if skipped { self.probes = saved; }
             }
             if let Some(trace) = &mut self.trace {
@@ -4811,32 +4811,30 @@ impl Parser {
         }
     }
 
-    fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool, kind: FunctionKind<'_>) -> Result<String> {
+    fn function(&mut self, abi: Option<&mut Interface>, borrowed: bool, kind: FunctionKind) -> Result<String> {
         self.deferred_calls.clear();
-        let owner = kind.owner();
+        use syntax::{rv_FunctionEmission as Emission, rv_FunctionFact as Fact};
         self.expect("fn")?;
         let declaration = self.words.pos;
         let name = self.name()?;
-        if self.runtime_sites.is_some() {
-            let label = owner.map_or_else(|| name.clone(), |ty| format!("{ty}.{name}"));
-            self.runtime_function = super::modules::display(label);
-        }
-        let host = matches!(kind, FunctionKind::Host);
+        let site = syntax::rv_function_site(kind.clone(), name.clone(), self.runtime_sites.is_some());
+        let owner = site.p_owner.as_deref();
+        let target = site.p_target;
+        if self.runtime_sites.is_some() { self.runtime_function = super::modules::display(site.p_label); }
         if let Some(owner) = owner {
             self.declarations.methods.define(owner, &name)?;
         }
-        syntax::rv_function_rules(name.clone(), owner.is_some(), host, self.at("<"), abi.is_some())?;
-        if host {
-            self.host_exports.push(format!("rv_{name}"));
+        syntax::rv_function_rules(name.clone(), owner.is_some(), site.p_host, self.at("<"), abi.is_some())?;
+        if site.p_host {
+            self.host_exports.push(target.clone());
         } else if owner.is_none() {
-            self.exports.push(format!("rv_{name}"));
+            self.exports.push(target.clone());
         }
         let mut parameters = if self.at("<") {
             self.type_parameters(None)?.bounds
         } else {
             Vec::new()
         };
-        let target = owner.map_or_else(|| format!("rv_{name}"), |owner| super::methods::key(owner, &name));
         let interface = self.declarations.typing.interface(&target, None);
         let mut values = Parameters { interface, exported: abi.is_some(), ..Default::default() };
         values.scope.callback_refs = !self.synchronous && self.declarations.callback_body(&target);
@@ -4850,7 +4848,7 @@ impl Parser {
         let (prefix, receiver) = if let Some(owner) = owner {
             let (next, permission, prefix) = syntax::rv_function_receiver(
                 syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64,
-                !matches!(kind, FunctionKind::Method(_)),
+                site.p_receiver,
             ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
             self.words.pos = next as usize;
             if let Some(writable) = permission {
@@ -4871,7 +4869,7 @@ impl Parser {
         #[cfg(not(rv_scanner))]
         let takes_self = super::signatures::receiver_width(self.words.as_slice()) != 0;
         #[cfg(not(rv_scanner))]
-        if let Some(owner) = owner.filter(|_| takes_self || !matches!(kind, FunctionKind::Method(_))) {
+        if let Some(owner) = owner.filter(|_| takes_self || site.p_receiver) {
             let writable = self.at("mut");
             if writable { self.take()?; }
             if self.take()? != "self" {
@@ -4905,8 +4903,15 @@ impl Parser {
         #[cfg(not(rv_scanner))]
         let generics = if parameters.is_empty() { String::new() } else { format!("<{}>", parameters.join(",")) };
         syntax::rv_function_main(name.clone(), owner.is_some(), names.len() as u64, result.clone())?;
-        let member = matches!(kind, FunctionKind::Required(_) | FunctionKind::Implementation(_));
-        let signature = syntax::rv_function_signature(host, member, self.synchronous, !defaults.is_empty())?;
+        let (signature, emission) = syntax::rv_function_emission(
+            kind, self.synchronous, !defaults.is_empty(), self.at("{"),
+            |fact| match fact {
+                Fact::v_Send => self.declarations.contracts.parents.guarantees(owner.unwrap()).any(|b| b == "send"),
+                Fact::v_Leaf => self.declarations.leaf_method(&target),
+                Fact::v_Scalar => self.declarations.scalar_call(&target),
+                Fact::v_Callback => self.declarations.callback_body(&target),
+            },
+        )?;
         let signature = signature.as_str();
         #[cfg(rv_scanner)]
         let (entry, generics, types) = syntax::rv_function_entry(
@@ -4925,7 +4930,7 @@ impl Parser {
             let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0.strip_prefix("const ").unwrap_or(t.0))).collect::<Vec<_>>();
             if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) }
         };
-        if host {
+        if let Emission::v_Host = emission {
             self.expect(";")?;
             // A real wrapper checks the host signature when compiling, even
             // for declarations without a caller. Keep it private to the crate.
@@ -4954,27 +4959,22 @@ impl Parser {
                 signature.into(), entry, result, short.into(), types, args, self.synchronous,
             ));
         }
-        if let FunctionKind::Required(owner) = kind {
-            if !self.synchronous && self.declarations.contracts.parents.guarantees(owner).any(|b| b == "send") {
-                let body = if self.at("{") {
-                    let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
-                    Some(self.framed(declaration, &result, body, false))
-                } else {
-                    self.expect(";")?;
-                    None
-                };
-                return Ok(function_values::send_definition(signature, &entry, &result, body.as_deref()));
-            }
-            if !self.at("{") {
+        if let Emission::v_Send(block) = emission {
+            let body = if block {
+                let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
+                Some(self.framed(declaration, &result, body, false))
+            } else {
                 self.expect(";")?;
-                return Ok(format!("{signature} {entry} -> {result};\n"));
-            }
+                None
+            };
+            return Ok(function_values::send_definition(signature, &entry, &result, body.as_deref()));
         }
-        let leaf = !self.synchronous && matches!(kind, FunctionKind::Method(_))
-            && self.declarations.leaf_method(&target);
-        if defaults.is_empty() {
+        if let Emission::v_Declaration = emission {
+            self.expect(";")?;
+            return Ok(format!("{signature} {entry} -> {result};\n"));
+        }
+        if let Emission::v_Full(leaf, scalar) = emission {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
-            let scalar = self.declarations.scalar_call(&target);
             let body = self.framed(declaration, &result, body, scalar || leaf);
             // A cache hit leaves the local parameter vector empty. Use the
             // public entry's inputs for its hidden implementation too.
@@ -5005,6 +5005,7 @@ impl Parser {
                 &target, signature, &entry, &result, body, &forwarding_types(), inputs,
             );
         }
+        let Emission::v_Defaults(leaf, relay) = emission else { unreachable!() };
         // Keep the full arity entry point for function references, callbacks
         // and synchronous hosts. Omission has its own entry point so even
         // option<T> parameters distinguish a missing value from explicit none().
@@ -5013,8 +5014,7 @@ impl Parser {
         let (required, params, prefix, forward, helper) = {
             let plan = syntax::rv_default_relay(
                 name.clone(), owner.is_some(), receiver.into(), self.synchronous,
-                !self.synchronous && self.declarations.callback_body(&target),
-                generics, types.clone(), prefix, syntax::RvList::new(params),
+                relay, generics, types.clone(), prefix, syntax::RvList::new(params),
                 syntax::RvList::new(names.to_vec()),
                 syntax::RvList::new(defaults.into_iter().map(|(i, value)| (i as u64, value)).collect()),
             )?;
@@ -5044,7 +5044,7 @@ impl Parser {
                 args[i] = format!("Some({})", args[i]);
             }
             let wait = if self.synchronous { "" } else { ".await" };
-            let relay = if !self.synchronous && self.declarations.callback_body(&target) { "__relay_" } else { "" };
+            let relay = if relay { "__relay_" } else { "" };
             let forward = format!("{{ {call_site}{relay}{helper}{types}({}){wait} }}", args.join(","));
             let helper = format!("{helper}{generics}({receiver}{})", params.join(","));
             (required, params, prefix, forward, helper)

@@ -11,6 +11,12 @@ fn main() -> result<unit> {
     let x = tensor.create([1,1],[3f64])?;
     let square = await_rust(compute.matmul_f32(session,x,x))?;
     if tensor.data(square.value)!=[9f64] { return err("unexpected product"); }
+    let graph = await_rust(compute.graph_f32([1,1],
+        [compute.node(0,[compute.matmul(x)]), compute.add(0,1)], [2]))?;
+    let input = await_rust(compute.upload_f32(session,x))?;
+    let batch = await_rust(compute.replay_f32(input,graph))?;
+    let sum = await_rust(compute.download_f32(batch.outputs[0]))?;
+    if !batch.reused_weights || tensor.data(sum.value)!=[12f64] { return err("unexpected graph"); }
     let digest = password_bcrypt.hash("example",4)?;
     if !password_bcrypt.verify("example",digest)? { return err("password check failed"); }
     let key = "test-only-0123456789abcdef0123456789abcdef";

@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Node zero is the caller's resident tensor. A view changes the shape
+// seen by its consumers but has no storage or device instructions.
+eq enum NodeKind { Steps, View, Add }
+struct GraphNode(int source, NodeKind kind, int right, list<int> dims, list<Operand> steps);
+// Only the first pass of a path can take a second input.
+struct Segment(int source, option<int> right, int target, list<Stage> stages);
+struct Tap(int slot, list<int> dims);
+struct Schedule(list<Segment> segments, list<Tap> taps, list<int> capacities, int dispatches);
+
+// Unlike ordinary steps, a graph is recorded before it has an input tensor.
+fn graph_size(list<int> dims) -> result<int> {
+    if list_len(dims) > 32 { return err("tensor rank exceeds 32"); }
+    let mut cells = 1;
+    for d in dims {
+        if d == 0 { return err("tensor dimensions must be positive"); }
+        if d > 16_777_216 / cells { return err("tensor exceeds 16777216 elements"); }
+        cells *= d;
+    }
+    ok(cells)
+}
+
+// Reuse the smallest adequate free slot, otherwise grow the largest one.
+// A producer stays live during its final read, so this never aliases a
+// dispatch's input and output. Slot zero always belongs to the caller.
+fn graph_slot(list<int> sizes, list<bool> free, int cells) -> int {
+    let mut best = 0;
+    for i in 1..list_len(sizes) {
+        if free[i] {
+            if best == 0 || (sizes[best] < cells && sizes[i] > sizes[best]) ||
+               (sizes[i] >= cells && sizes[i] < sizes[best]) {
+                best = i;
+            }
+        }
+    }
+    if best == 0 { return list_len(sizes); }
+    best
+}
+
+// Collapse views to their actual producer. Count physical reads separately
+// from logical references so a view cannot make a shared buffer look dead.
+fn graph_plan(list<int> input, list<GraphNode> nodes, list<int> outputs) -> result<Schedule> {
+    let n = list_len(nodes) + 1;
+    if n < 2 || n > 65 { return err("compute graph expects 1 to 64 nodes"); }
+    if list_len(outputs) == 0 || list_len(outputs) > n {
+        return err("compute graph expects distinct outputs");
+    }
+    let mut cells = [graph_size(input)?];
+    let mut shapes = [input];
+    let mut producer = [0];
+    let mut parents = [0];
+    let mut uses = [0; n];
+    let mut used = [false; n];
+    let mut ends = [false; n];
+    ends[0] = true;
+    let mut passes = [list<Stage>()];
+    let mut dispatches = 0;
+    let mut count = 0;
+    for i, node in nodes {
+        if node.source > i { return err("compute graph source must precede its node"); }
+        used[node.source] = true;
+        let from = producer[node.source];
+        push(parents, from);
+        if node.kind == NodeKind::View {
+            check_reshape(cells[from], node.dims)?;
+            push(shapes, node.dims);
+            push(producer, from);
+            push(cells, cells[from]);
+            push(passes, list<Stage>());
+        } else {
+            let add = node.kind == NodeKind::Add;
+            let length = if add { 1 } else { list_len(node.steps) };
+            if length == 0 || length > 64 - count {
+                return err("compute graph expects nonempty nodes and at most 64 steps");
+            }
+            count += length;
+            let stages = if add {
+                if node.right > i { return err("compute graph source must precede its node"); }
+                if shapes[node.source] != shapes[node.right] {
+                    return err("compute graph add expects identical shapes");
+                }
+                // Both operands must be materialized before the sum. An
+                // alias counts twice and stays live until both reads finish.
+                let other = producer[node.right];
+                used[node.right] = true;
+                uses[other] += 1;
+                ends[from] = true;
+                ends[other] = true;
+                [Stage(pointwise(shapes[node.source]), 0, 0, 0, false, cells[from], false)]
+            } else {
+                plan(shapes[node.source], node.steps)?
+            };
+            let last = stages[list_len(stages) - 1];
+            push(shapes, last.shape.dims);
+            push(cells, last.cells);
+            push(producer, i + 1);
+            uses[from] += 1;
+            dispatches += list_len(stages);
+            push(passes, stages);
+        }
+    }
+    if count == 0 { return err("compute graph needs at least one operation"); }
+    let mut selected = [false; n];
+    let mut keep = [false; n];
+    for id in outputs {
+        if id >= n { return err("compute graph output is out of range"); }
+        if selected[id] { return err("compute graph expects distinct outputs"); }
+        used[id] = true;
+        selected[id] = true;
+        keep[producer[id]] = true;
+    }
+    for i in 1..n {
+        if !used[i] { return err("compute graph contains an unused node"); }
+        if producer[i] == i && (keep[i] || uses[i] > 1) { ends[i] = true; }
+    }
+
+    // Emit each path exactly once, at its last node. No operation moves
+    // across an explicit step boundary, even when paths are concatenated.
+    let mut slots = [0; n];
+    let mut sizes = [0];
+    let mut free = [false];
+    let mut total = 0;
+    let mut segments = list<Segment>();
+    for i in 1..n {
+        if ends[i] {
+            let mut path = [i];
+            let mut parent = parents[i];
+            while !ends[parent] {
+                push(path, parent);
+                parent = parents[parent];
+            }
+            let mut stages = list<Stage>();
+            for j in 0..list_len(path) {
+                list_extend(stages, passes[path[list_len(path) - 1 - j]]);
+            }
+            let to = graph_slot(sizes, free, cells[i]);
+            if to == list_len(sizes) {
+                push(sizes, 0);
+                push(free, false);
+            }
+            free[to] = false;
+            if sizes[to] < cells[i] {
+                total += cells[i] - sizes[to];
+                if total > 67_108_864 {
+                    return err("compute graph branch storage exceeds 67108864 elements");
+                }
+                sizes[to] = cells[i];
+            }
+            slots[i] = to;
+            let first = nodes[path[list_len(path) - 1] - 1];
+            let mut reads = [parent];
+            let right: option<int> = if first.kind == NodeKind::Add {
+                let other = producer[first.right];
+                push(reads, other);
+                some(slots[other])
+            } else { none() };
+            push(segments, Segment(slots[parent], right, to, stages));
+            for source in reads {
+                uses[source] -= 1;
+                if source != 0 && uses[source] == 0 && !keep[source] {
+                    free[slots[source]] = true;
+                }
+            }
+        }
+    }
+    let taps = [for id in outputs { Tap(slots[producer[id]], shapes[id]) }];
+    ok(Schedule(segments, taps, sizes[1..list_len(sizes)], dispatches))
+}

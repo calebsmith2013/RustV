@@ -61,11 +61,19 @@ for devices in ([], ["opencl-cpu"], ["vulkan"], ["opencl", "vulkan"]):
     assert ("stdlib/compute/geometry.rv/dispatch_grid" in hits) == bool(devices)
     for name in ("buffers", "pair"):
         assert (f"stdlib/compute/lib.rv/{name}" in hits) == bool(devices)
-    for name in ("upload_f32", "apply_f32", "download_f32", "shape", "reshape", "Allocation.drop"):
+    for name in ("upload_f32", "apply_f32", "download_f32", "shape", "reshape", "Allocation.drop",
+                 "node", "view", "add", "graph_f32", "replay_f32"):
         assert f"stdlib/compute/lib.rv/{name}" in hits
+    for name in ("graph_size", "graph_slot", "graph_plan"):
+        assert f"stdlib/compute/graph.rv/{name}" in hits
+    for name in ("record", "submit_graph", "replay"):
+        assert f"stdlib/compute/replay.rv/{name}" in hits
+    assert ("stdlib/compute/vulkan.rv/Gpu.encode" in hits) == ("vulkan" in devices)
+    assert ("stdlib/compute/opencl.rv/Device.enqueue" in hits) == any(d.startswith("opencl") for d in devices)
     assert ("stdlib/compute/geometry.rv/buffer_sizes" in hits) == bool(devices)
     assert "stdlib/compute/geometry.rv/plan" in hits
     assert "stdlib/compute/cpu_rows.rv/cpu_finish" in hits
+    assert "stdlib/compute/cpu_rows.rv/cpu_add" in hits
     for name in ("run", "upload", "download", "retire"):
         assert (f"stdlib/compute/vulkan.rv/Gpu.{name}" in hits) == ("vulkan" in devices)
         assert (f"stdlib/compute/opencl.rv/Device.{name}" in hits) == any(d.startswith("opencl") for d in devices)
@@ -638,7 +646,9 @@ assert {"Ipv4Addr.From.u8.4.from", "Ipv4Addr.From.net.Ipv4Addr.from",
 assert outputs["aws-lc-sys.rs"] == ["stdlib/aws_lc_driver/lib.rv"]
 assert outputs["aws-lc-sys_build.rs"] == ["tools/aws_lc_build.rv"]
 assert {"aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
-assert {"git_build.rs", "rustv_git.rs", "rustv_git_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert {"git_build.rs", "rustv_git_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert "rustv_git.rs" not in contract_coverage.STANDALONE_OUTPUTS
+assert "rustv_git/contract-probes" in contract_coverage.PROBE_FEATURES
 assert {"native_archive.rs", "rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
@@ -2621,7 +2631,8 @@ impl<T: Writer> Writer for Buffer<T> {
     check_source.write_bytes(calls + b"\n")
     assert contract_winldap.catalog(extra_copy)["source_id"] != ldap_kit["source_id"]
     check_source.write_bytes(calls)
-    for path in ("tests/programs/compute/chains.rv", "examples/ai/compute_loupe.rv",
+    for path in ("tests/programs/compute/chains.rv", "tests/programs/compute/graphs.rv",
+                 "examples/ai/compute_graph.rv", "examples/ai/compute_loupe.rv",
                  "examples/ai/loupe.safetensors"):
         fixture = extra_copy / path
         original = fixture.read_bytes()

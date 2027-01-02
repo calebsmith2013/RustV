@@ -5,23 +5,7 @@
 use super::super::methods::Lookup;
 use super::{ArgumentContext, Arguments, Parser, Result, Scope, Value};
 
-#[derive(Clone, Copy)]
-pub(super) enum FunctionKind<'a> {
-    Free,
-    Host,
-    Method(&'a str),
-    Required(&'a str),
-    Implementation(&'a str),
-}
-
-impl<'a> FunctionKind<'a> {
-    pub(super) fn owner(self) -> Option<&'a str> {
-        match self {
-            Self::Free | Self::Host => None,
-            Self::Method(name) | Self::Required(name) | Self::Implementation(name) => Some(name),
-        }
-    }
-}
+pub(super) use super::syntax::rv_FunctionKind as FunctionKind;
 
 impl Parser {
     #[cfg(rv_scanner)]
@@ -177,7 +161,7 @@ impl Parser {
     #[cfg(rv_scanner)]
     fn read_member(
         &mut self, generics: &super::TypeParameters, params: std::ops::Range<usize>,
-        kind: FunctionKind<'_>, step: super::syntax::rv_MemberRead,
+        kind: &FunctionKind, step: super::syntax::rv_MemberRead,
     ) -> Result<(u64, String, super::syntax::RvList<String>)> {
         use super::syntax::{rv_MemberRead as Read, RvList};
         let mut labels = Vec::new();
@@ -211,12 +195,12 @@ impl Parser {
                 self.declarations.typing.member_bounds(first, &contract, &name, id);
                 ty
             }
-            Read::v_Required => self.function(None, false, kind)?,
+            Read::v_Required => self.function(None, false, kind.clone())?,
             Read::v_Method(public) => {
                 let start = self.words.pos;
                 if public { self.take()?; }
-                let method = self.function(None, self.standard.contains("native"), kind)?;
-                if let FunctionKind::Implementation(owner) = kind {
+                let method = self.function(None, self.standard.contains("native"), kind.clone())?;
+                if let FunctionKind::v_Implementation(owner) = kind {
                     let key = super::super::methods::key(owner, &self.words.all[start + 1]);
                     labels = self.declarations.parameter_names(&key).unwrap_or_default().to_vec();
                 }
@@ -254,10 +238,11 @@ impl Parser {
         {
             use super::syntax::{rv_member_body, rv_MemberOwner};
             let words = self.words.all.clone();
+            let kind = FunctionKind::v_Required(name.clone());
             let body = rv_member_body(
                 rv_MemberOwner::v_Trait(name.clone(), bounds), generics.declaration(), String::new(),
                 self.words.pos as u64, |at| words.get(at as usize).cloned().unwrap_or_default(),
-                |step| self.read_member(&generics, 0..0, FunctionKind::Required(&name), step),
+                |step| self.read_member(&generics, 0..0, &kind, step),
             )?;
             self.expect("}")?;
             Ok(body.p_code)
@@ -292,7 +277,7 @@ impl Parser {
                     self.expect(";")?;
                     code.push_str(&format!("type rv_{member}: Clone{bounds};\n"));
                 } else {
-                    code.push_str(&self.function(None, false, FunctionKind::Required(&name))?);
+                    code.push_str(&self.function(None, false, FunctionKind::v_Required(name.clone()))?);
                 }
             }
             self.expect("}")?;
@@ -342,14 +327,14 @@ impl Parser {
             let (source, kind) = match &contract {
                 Some(name) => (
                     rv_MemberOwner::v_Contract(name.clone(), arguments),
-                    FunctionKind::Implementation(&owner),
+                    FunctionKind::v_Implementation(owner.clone()),
                 ),
-                None => (rv_MemberOwner::v_Inherent, FunctionKind::Method(&owner)),
+                None => (rv_MemberOwner::v_Inherent, FunctionKind::v_Method(owner.clone())),
             };
             let body = rv_member_body(
                 source, generics.declaration(), target, self.words.pos as u64,
                 |at| words.get(at as usize).cloned().unwrap_or_default(),
-                |step| self.read_member(&generics, params.clone(), kind, step),
+                |step| self.read_member(&generics, params.clone(), &kind, step),
             )?;
             let code = body.p_code.clone();
             if let Some(name) = &contract {
@@ -406,10 +391,10 @@ impl Parser {
                 }
                 let start = self.words.pos;
                 let kind = if contract.is_some() {
-                    FunctionKind::Implementation(&owner)
+                    FunctionKind::v_Implementation(owner.clone())
                 } else {
                     if self.at("pub") { self.take()?; }
-                    FunctionKind::Method(&owner)
+                    FunctionKind::v_Method(owner.clone())
                 };
                 let method = self.function(None, self.standard.contains("native"), kind)?;
                 if contract.is_some() {

@@ -10,6 +10,9 @@ Keep the three uniform vectors in sync with `grid` in [lib.rv](../lib.rv).
 output buffers, read from one packed parameter buffer and use a fourth
 buffer to flag nonfinite intermediate values. Resident calls bind saved
 buffers at the endpoints and keep the status word with the result.
+For a graph sum, `post.w = 2` selects a second resident source on the
+weights binding. Read its trailing status word as integer bits and merge
+it with the left status. Subsequent passes bind the packed weights again.
 When `kernel_size.w` is nonzero it holds the total sample count. Each
 group handles 64 consecutive elements for bias, ReLU or a filter with
 fewer than eight columns or eight rows across all planes. Restore the

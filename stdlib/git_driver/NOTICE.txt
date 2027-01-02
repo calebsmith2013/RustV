@@ -1,23 +1,24 @@
 Native components of the RustV Git driver
 
 The SDK includes the unmodified native sources for libgit2 1.9.7 and
-libssh2 1.11.2_DEV. The RustV build applies seven patches to a verified
+libssh2 1.11.2_DEV. The RustV build applies eight patches to a verified
 copy of libgit2. They preserve file permissions during checkout, check
 the SSH host key against known hosts, bound index name fields and select
 the RustV HTTP and regex adapters. The remaining patches adapt the
-zstream layout and pass variadic arguments to RustV. See the notices in each
+zstream layout, pass variadic arguments to RustV and expose the private
+configuration cache. See the notices in each
 archive, including libgit2's bundled components. The build scripts and
 Rust language bindings of the earlier Cargo packages are excluded.
 The build uses RustV for zlib streams, pack CRCs, HTTP response framing,
 pack deltas, rename scoring, path text, wildcards, index varints, queues,
-index entry maps, startup, shutdown, allocation callbacks and pools, vector operations, stable sorting, line parsing, dates, signatures, configuration, refspecs, mailmaps, message cleanup and trailers,
+configuration lists, snapshots, in-memory sources and defaults, proxy and trace setup, index entry maps, startup, shutdown, allocation callbacks and pools, vector operations, stable sorting, line parsing, dates, signatures, configuration, refspecs, mailmaps, message cleanup and trailers,
 identity expansion, line endings, object names, abbreviations, object
 arrays, public buffers, string lists, path quoting, byte encodings and
 regular expressions. It skips the bundled compression,
 utf8.c, varint.c, tsort.c, pqueue.c, zstream.c, delta.c, hashsig.c, vector.c,
 parse.c, message.c, ident.c, crlf.c, oid.c, oidarray.c, buf.c, strlist.c,
 strarray.c, str.c, trailer.c, date.c, signature.c, config_parse.c, refspec.c, mailmap.c, pool.c, alloc.c, allocators/failalloc.c,
-allocators/stdalloc.c, runtime.c, index_map.c, wildmatch.c, llhttp and PCRE2 sources.
+allocators/stdalloc.c, runtime.c, index_map.c, config_cache.c, config_list.c, config_mem.c, config_snapshot.c, proxy.c, trace.c, wildmatch.c, llhttp and PCRE2 sources.
 
 Each archive below comes from a previously locked local source archive.
 The SHA-256 on the first line of each pair identifies that input and the

@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A graph is immutable and device-independent. Every replay owns its
+// outputs independently of the plan and of later work on the session.
+use sdk compute;
+use std math;
+use std task;
+use std tensor as t;
+
+fn reject(list<int> shape, list<compute.Node> nodes, list<int> outputs) -> result<unit> {
+    if is_ok(await_rust(compute.graph_f32(shape, nodes, outputs))) {
+        return err("recorded an invalid graph");
+    }
+    ok(())
+}
+
+fn invalid() -> result<unit> {
+    let steps = [compute.relu()];
+    let first = compute.node(0, steps);
+    let second = compute.node(1, steps);
+    for dims in [[0], [1; 33], [4096, 4097], [2, 18446744073709551615]] {
+        reject(dims, [first], [1])?;
+    }
+    reject([], list<compute.Node>(), [0])?;
+    reject([], [first; 65], [1])?;
+    reject([], [first, compute.node(1, [compute.relu(); 64])], [2])?;
+    reject([], [second], [1])?;
+    reject([], [compute.add(0, 1)], [1])?;
+    reject([], [compute.add(1, 0)], [1])?;
+    reject([1, 2], [compute.view(0, [2, 1]), compute.add(1, 0)], [2])?;
+    reject([], [compute.node(0, [compute.relu(); 64]), compute.add(0, 1)], [2])?;
+    reject([], [compute.node(2, steps), first], [1])?;
+    reject([], [compute.node(0, list<compute.Step>())], [1])?;
+    reject([], [first, first], [1])?;
+    reject([], [first, compute.view(1, [1]), second], [3])?;
+    reject([], [compute.view(0, [1])], [1])?;
+    reject([], [first, compute.view(1, [2])], [2])?;
+    reject([], [first], list<int>())?;
+    reject([], [first], [1, 1])?;
+    reject([], [first], [2])?;
+    reject([], [first, compute.node(1, [compute.bias(t.filled([], 1e40f64)?)])], [2])?;
+    let mul = compute.matmul(t.filled([2, 1], 1f64)?);
+    reject([1, 2], [compute.node(0, [mul]), compute.node(1, [mul])], [2])?;
+    ok(())
+}
+
+fn counts(compute.Replay batch, bool cpu, int passes, int weights, bool reuse) -> result<unit> {
+    let up = if cpu { 0 } else { weights * 4 };
+    if batch.dispatches != passes || batch.uploaded_bytes != up ||
+       batch.downloaded_bytes != 0 || batch.reused_weights != reuse {
+        return err(f"replay passes {batch.dispatches}, bytes {batch.uploaded_bytes}/{batch.downloaded_bytes}, reused {batch.reused_weights}");
+    }
+    for x in batch.outputs {
+        if x.uploaded_bytes != 0 || x.downloaded_bytes != 0 || x.reused_weights ||
+           x.dispatches != 0 || x.elapsed_us != 0 { return err("duplicated batch counters"); }
+    }
+    ok(())
+}
+
+fn expect(compute.Resident x, t.Tensor value) -> result<unit> {
+    if compute.shape(x) != t.shape(value) { return err("wrong output shape"); }
+    let out = await_rust(compute.download_f32(x))?;
+    if t.shape(out.value) != t.shape(value) || t.data(out.value) != t.data(value) {
+        return err("wrong graph result");
+    }
+    ok(())
+}
+
+// New views of the same tensor share the parameter allocation. All three
+// paths use the same pair of elements. Two outputs share a single slot.
+fn aliases(compute.Session session, bool cpu) -> result<unit> {
+    let data = t.create([1, 2], [2f64, -3f64])?;
+    let column = t.reshape(data, [2, 1])?;
+    let row = t.reshape(data, [2])?;
+    let graph = await_rust(compute.graph_f32([1, 2], [
+        compute.node(0, [compute.matmul(column)]),
+        compute.view(1, []),
+        compute.node(1, [compute.matmul(data), compute.bias(row), compute.relu()]),
+        compute.view(0, [2]),
+        compute.node(4, [compute.bias(row)]),
+        compute.node(2, [compute.relu()])
+    ], [5, 2, 6, 3, 0, 4, 1]))?;
+    if graph.output_shapes != [[2], [], [], [1, 2], [1, 2], [2], [1, 1]] ||
+       graph.slots != 4 || graph.dispatches != 4 { return err("alias schedule"); }
+    let x = await_rust(compute.upload_f32(session, data))?;
+    let batch = await_rust(compute.replay_f32(x, graph))?;
+    counts(batch, cpu, 4, 2, false)?;
+    if is_ok(await_rust(compute.replay_f32(compute.reshape(x, [2])?, graph))) {
+        return err("accepted the wrong input shape");
+    }
+    invalid()?;
+    let warm = await_rust(compute.replay_f32(x, graph))?;
+    counts(warm, cpu, 4, 0, true)?;
+    let out = batch.outputs;
+    expect(out[0], t.create([2], [4f64, -6f64])?)?;
+    expect(out[1], t.filled([], 13f64)?)?;
+    expect(out[2], t.filled([], 13f64)?)?;
+    expect(out[3], t.create([1, 2], [28f64, 0f64])?)?;
+    expect(out[4], data)?;
+    expect(out[5], row)?;
+    expect(out[6], t.filled([1, 1], 13f64)?)?;
+    let again = await_rust(compute.replay_f32(out[3], graph))?;
+    counts(again, cpu, 4, 0, true)?;
+    expect(again.outputs[1], t.filled([], 56f64)?)
+}
+
+// Keep two weights in place, replace a bias in the middle, then reuse the
+// whole table between conventional and recorded calls in both directions.
+fn cache(compute.Session session, bool cpu) -> result<unit> {
+    let host = t.filled([2, 3, 5], 2f64)?;
+    let x = await_rust(compute.upload_f32(session, host))?;
+    let a = compute.matmul(t.filled([5, 37], 1f64)?);
+    let b = compute.bias(t.filled([37], 1f64)?);
+    let c = compute.matmul(t.filled([37, 2], 1f64)?);
+    let end = compute.node(1, [c]);
+    let shape = t.shape(host);
+    let graph = await_rust(compute.graph_f32(shape, [
+        compute.node(0, [a, b, compute.relu()]), end
+    ], [2]))?;
+    let changed = await_rust(compute.graph_f32(shape, [
+        compute.node(0, [a, compute.bias(t.filled([37], 2f64)?), compute.relu()]), end
+    ], [2]))?;
+    if graph.slots != 1 || graph.dispatches != 2 { return err("linear path"); }
+    let batch = await_rust(compute.replay_f32(x, graph))?;
+    counts(batch, cpu, 2, 296, false)?;
+    let steps = [a, b, compute.relu(), c];
+    let shared = await_rust(compute.apply_f32(x, steps))?;
+    if !shared.reused_weights { return err("missed shared parameter table"); }
+    let edited = await_rust(compute.replay_f32(x, changed))?;
+    counts(edited, cpu, 2, 37, false)?;
+    let single = await_rust(compute.run_f32(session, host, steps))?;
+    if single.reused_weights || t.data(single.value)[0] != 407f64 { return err("stale bias"); }
+    let back = await_rust(compute.replay_f32(x, graph))?;
+    counts(back, cpu, 2, 0, true)?;
+    expect(edited.outputs[0], t.filled([2, 3, 2], 444f64)?)?;
+    let expected = t.filled([2, 3, 2], 407f64)?;
+    for value in [shared, batch.outputs[0], back.outputs[0]] { expect(value, expected)?; }
+    ok(())
+}
+
+// The first fork's slot is reused by a much wider output. Both users of
+// that fork must still read the old status word at its original offset.
+fn recycle(compute.Session session, bool cpu) -> result<unit> {
+    let host = t.filled([2, 1], 2f64)?;
+    let x = await_rust(compute.upload_f32(session, host))?;
+    let graph = await_rust(compute.graph_f32([2, 1], [
+        compute.node(0, [compute.relu()]),
+        compute.node(1, [compute.bias(t.filled([], -7f64)?)]),
+        compute.node(1, [compute.matmul(t.filled([1, 3], 2f64)?)]),
+        compute.node(3, [compute.matmul(t.filled([3, 131], 1f64)?)]),
+        compute.node(3, [compute.relu()])
+    ], [4, 5, 2]))?;
+    if graph.slots != 4 { return err("fork did not reuse a dead slot"); }
+    let mut saved = x;
+    for i in 0..8 {
+        let batch = await_rust(compute.replay_f32(x, graph))?;
+        counts(batch, cpu, 5, if i == 0 { 397 } else { 0 }, i > 0)?;
+        if i == 0 { saved = batch.outputs[0]; }
+        expect(batch.outputs[0], t.filled([2, 131], 12f64)?)?;
+        expect(batch.outputs[1], t.filled([2, 3], 4f64)?)?;
+        expect(batch.outputs[2], t.filled([2, 1], -5f64)?)?;
+    }
+    expect(saved, t.filled([2, 131], 12f64)?)?;
+    expect(x, host)
+}
+
+// Join two branches, then use the sum in a longer path, a skip
+// connection and a self-add. The row width crosses a workgroup boundary.
+fn joins(compute.Session session, bool cpu) -> result<unit> {
+    let host = t.create([3, 67], [for i in 0..201 { math.real(i % 15) - 7f64 }])?;
+    let x = await_rust(compute.upload_f32(session, host))?;
+    let shift = t.filled([], 1f64)?;
+    let bias = t.create([67], [for i in 0..67 { math.real(i) / 4f64 }])?;
+    let graph = await_rust(compute.graph_f32([3, 67], [
+        compute.node(0, [compute.bias(shift)]),
+        compute.node(1, [compute.bias(bias)]),
+        compute.node(1, [compute.relu()]),
+        compute.add(3, 2),
+        compute.node(4, [compute.bias(shift)]),
+        compute.add(5, 0),
+        compute.view(6, [201]),
+        compute.add(7, 7)
+    ], [8, 3, 6, 0]))?;
+    let level = t.add(host, shift)?;
+    let positive = t.map_values(level, |v| if v < 0f64 { 0f64 } else { v })?;
+    let sum = t.add(positive, t.add(level, bias)?)?;
+    let residual = t.add(t.add(sum, shift)?, host)?;
+    for i in 0..2 {
+        let batch = await_rust(compute.replay_f32(x, graph))?;
+        counts(batch, cpu, 7, if i == 0 { 68 } else { 0 }, i > 0)?;
+        expect(batch.outputs[0], t.reshape(t.add(residual, residual)?, [201])?)?;
+        expect(batch.outputs[1], positive)?;
+        expect(batch.outputs[2], residual)?;
+        expect(batch.outputs[3], host)?;
+    }
+    let twice = await_rust(compute.graph_f32([], [compute.add(0, 0)], [1]))?;
+    let small = await_rust(compute.upload_f32(session, shift))?;
+    let doubled = await_rust(compute.replay_f32(small, twice))?;
+    counts(doubled, cpu, 1, 0, false)?;
+    expect(doubled.outputs[0], t.filled([], 2f64)?)?;
+    let large = await_rust(compute.upload_f32(session, t.filled([], 2e38f64)?))?;
+    let overflow = await_rust(compute.replay_f32(large, twice))?;
+    if is_ok(await_rust(compute.download_f32(overflow.outputs[0]))) {
+        return err("lost overflow in graph add");
+    }
+    ok(())
+}
+
+// ReLU would hide a negative overflow. Carry the error through the path,
+// its aliases and descendants, keeping an independent sibling readable.
+fn faults(compute.Session session) -> result<unit> {
+    let negative = t.filled([1, 1], -1e20f64)?;
+    let x = await_rust(compute.upload_f32(session, negative))?;
+    let mul = compute.matmul(t.filled([1, 1], 1e20f64)?);
+    let graph = await_rust(compute.graph_f32([1, 1], [
+        compute.node(0, [mul, compute.relu()]),
+        compute.view(1, []),
+        compute.node(2, [compute.relu()]),
+        compute.node(0, [compute.relu()]),
+        compute.node(1, [compute.relu(), compute.relu()]),
+        compute.add(4, 1),
+        compute.add(1, 4)
+    ], [3, 4, 5, 1, 2, 6, 7]))?;
+    let batch = await_rust(compute.replay_f32(x, graph))?;
+    let out = batch.outputs;
+    let carried = await_rust(compute.replay_f32(out[3], graph))?;
+    for bad in [out[0], out[2], out[3], out[4], out[5], out[6], carried.outputs[1]] {
+        let err(why) = await_rust(compute.download_f32(bad)) else { return err("lost fault"); };
+        if why != "compute produced a nonfinite f32 value in a resident operation" { return err(why); }
+    }
+    let zero = t.filled([1, 1], 0f64)?;
+    let good = await_rust(compute.replay_f32(out[1], graph))?;
+    expect(good.outputs[3], zero)?;
+    expect(out[1], zero)
+}
+
+// Stress the full set of 64 destinations. Replacing a replay releases
+// more buffers than the spare cache can keep. Preserve one old output
+// across the eviction and read it again from a different graph.
+fn fanout(compute.Session session, bool cpu) -> result<unit> {
+    let x = await_rust(compute.upload_f32(session, t.filled([65], 1f64)?))?;
+    let mut nodes = list<compute.Node>();
+    for i in 0..64 {
+        let shift = t.filled([], math.real(i))?;
+        push(nodes, compute.node(0, [compute.bias(shift)]));
+    }
+    let graph = await_rust(compute.graph_f32([65], nodes, [for i in 0..65 { 64 - i }]))?;
+    if graph.slots != 64 { return err("lost destination"); }
+    let mut saved = x;
+    for i in 0..3 {
+        let batch = await_rust(compute.replay_f32(x, graph))?;
+        counts(batch, cpu, 64, if i == 0 { 64 } else { 0 }, i > 0)?;
+        if list_len(batch.outputs) != 65 { return err("lost graph output"); }
+        if i == 0 { saved = batch.outputs[32]; }
+        for j in [0, 1, 31, 32, 62, 63, 64] {
+            let value = if j == 64 { 1f64 } else { math.real(64 - j) };
+            expect(batch.outputs[j], t.filled([65], value)?)?;
+        }
+    }
+    let twice = await_rust(compute.graph_f32([65], [compute.add(0, 0)], [1]))?;
+    let result = await_rust(compute.replay_f32(saved, twice))?;
+    expect(result.outputs[0], t.filled([65], 64f64)?)
+}
+
+// Generate overlapping paths with repeated joins. Every node feeds the
+// next one, and also reads an earlier result or receives a scalar bias.
+// Bounded integers let the f64 reference check every f32 sample exactly.
+fn networks(compute.Session session) -> result<unit> {
+    let mut seed = 84407;
+    let host = t.create([3, 23], [for i in 0..69 { math.real(i % 11) - 5f64 }])?;
+    let x = await_rust(compute.upload_f32(session, host))?;
+    for trial in 0..12 {
+        let mut values = [host];
+        let mut nodes = list<compute.Node>();
+        for i in 0..28 {
+            seed = seed * 48271 % 2147483647;
+            if i % 3 == 0 {
+                let b = t.filled([], math.real(seed % 13) - 6f64)?;
+                push(nodes, compute.node(i, [compute.bias(b)]));
+                push(values, t.add(values[i], b)?);
+            } else {
+                let other = seed % (i + 1);
+                let left = if seed % 2 == 0 { i } else { other };
+                let right = if seed % 2 == 0 { other } else { i };
+                push(nodes, compute.add(left, right));
+                push(values, t.add(values[left], values[right])?);
+            }
+        }
+        let outputs = [28, 1 + trial, 15 + trial];
+        let graph = await_rust(compute.graph_f32(t.shape(host), nodes, outputs))?;
+        let batch = await_rust(compute.replay_f32(x, graph))?;
+        for i, id in outputs { expect(batch.outputs[i], values[id])?; }
+    }
+    ok(())
+}
+
+struct Request(compute.Resident input, compute.Graph graph);
+
+fn run(Request job) -> result<compute.Replay> {
+    await_rust(compute.replay_f32(job.input, job.graph))
+}
+
+fn independent(text backend, int id) -> result<compute.Resident> {
+    let session = compute.open(backend)?;
+    await_rust(compute.upload_f32(session, t.filled([7, 3], math.real(id))?))
+}
+
+// Reuse the same graph from several tasks and two sessions. A cancelled
+// task must never return its storage to the pool before its worker exits.
+fn concurrent(text backend) -> result<unit> {
+    let step = compute.bias(t.filled([], 1f64)?);
+    let graph = await_rust(compute.graph_f32([7, 3], [
+        compute.node(0, [step]), compute.view(1, [21]), compute.node(1, [step])
+    ], [1, 2, 3]))?;
+    let a = independent(backend, 1)?;
+    let b = independent("cpu", 2)?;
+    let jobs: task.Group<result<compute.Replay>> = task.group();
+    for i in 0..12 { task.submit(jobs, Request(if i % 2 == 0 { a } else { b }, graph), run); }
+    let outputs = task.gather(jobs)?;
+    let pending: task.Group<result<compute.Replay>> = task.group();
+    for i in 0..8 { task.submit(pending, Request(a, graph), run); }
+    task.cancel_group(pending);
+    let kept = run(Request(a, graph))?;
+    let mut hits = 0;
+    for result in outputs {
+        let batch = result?;
+        let out = batch.outputs;
+        let first = await_rust(compute.download_f32(out[0]))?;
+        let value = t.data(first.value)[0];
+        if value == 2f64 { hits += 1; }
+        else if value != 3f64 { return err("invalid concurrent result"); }
+        expect(out[1], t.filled([21], value)?)?;
+        expect(out[2], t.filled([7, 3], value + 1f64)?)?;
+    }
+    if hits != 6 || list_len(outputs) != 12 { return err("lost concurrent outputs"); }
+    expect(kept.outputs[2], t.filled([7, 3], 3f64)?)?;
+    expect(a, t.filled([7, 3], 1f64)?)
+}
+
+// Return just one view of a computed slot. Dropping the batch and session
+// must leave the view alive and able to serve as a new graph input.
+fn detached(text backend) -> result<compute.Resident> {
+    let steps = [compute.bias(t.filled([], 0.25f64)?)];
+    let mut all = [for i in 0..63 { compute.node(i, steps) }];
+    push(all, compute.view(63, [3, 7]));
+    let graph = await_rust(compute.graph_f32([7, 3], all, [63, 64]))?;
+    let batch = await_rust(compute.replay_f32(independent(backend, 1)?, graph))?;
+    ok(batch.outputs[1])
+}
+
+fn main() -> result<unit> {
+    let backend = path_text(args()[0])?;
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    let cpu = device.backend == "cpu";
+    aliases(session, cpu)?;
+    cache(session, cpu)?;
+    recycle(session, cpu)?;
+    joins(session, cpu)?;
+    faults(session)?;
+    fanout(session, cpu)?;
+    networks(session)?;
+    concurrent(backend)?;
+    let x = detached(backend)?;
+    let max = await_rust(compute.graph_f32([3, 7],
+        [for i in 0..64 { compute.node(i, [compute.relu()]) }], [64]))?;
+    let batch = await_rust(compute.replay_f32(x, max))?;
+    counts(batch, cpu, 64, 0, false)?;
+    expect(batch.outputs[0], t.filled([3, 7], 16.75f64)?)?;
+    print(f"passed graphs on {device.backend} ({device.name})");
+    ok(())
+}

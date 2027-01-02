@@ -218,7 +218,10 @@ impl Model {
             }
             Action::v_Instantiate => {
                 let (data, shape) = selected.expect("one associated type implementation");
-                let slots = super::trait_types::instance_slots(&data.target, source, graph, data.parameters);
+                let signature = &data.signature;
+                let slots = super::trait_types::instance_slots(
+                    &signature.p_target, source, graph, signature.p_parameters as usize,
+                );
                 shape.instance(graph, self, &slots)
             }
         })

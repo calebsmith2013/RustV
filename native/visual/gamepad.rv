@@ -192,11 +192,13 @@ mod tests {
         let mut audio = Audio::new(44100, 1.0);
         let mut app = App {
             adaptive: false,
+            preedit: false,
             input: crate::replay::Stream::Live,
             elapsed: 0.0,
             state: some(0u64),
             callback: |_: rv_Frame, event: rv_Input, step: int| async move {
                 assert_eq!(step, event.p_frame);
+                assert!(!event.p_preedit_enabled && !event.p_preedit_changed);
                 let motion = await_rust(rv_movement(event.clone()));
                 let held = |name: &str| Gamepad::button(event.pad.down, name);
                 match step {

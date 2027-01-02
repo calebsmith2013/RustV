@@ -23,6 +23,11 @@ def assertions(source):
             yield f"{name.split(':')[0].split()[-1]} == {number}"
         if line.startswith("assert!("):
             body = line.removeprefix("assert!(").removesuffix(");")
+            body = re.sub(r"\bBackend\b", "git_config_backend", body)
+            body = re.sub(r"\bMemoryOptions\b", "git_config_backend_memory_options", body)
+            body = re.sub(r"\bEntry\b", "git_config_entry", body)
+            body = re.sub(r"\bRow\b", "git_config_backend_entry", body)
+            body = re.sub(r"\bIterator\b", "git_config_iterator", body)
             body = re.sub(r"\bFilter\b", "git_filter", body)
             body = re.sub(r"\bOidArray\b", "git_oidarray", body)
             body = re.sub(r"\bSignature\b", "git_signature", body)
@@ -57,10 +62,12 @@ def main():
     source += (ROOT / "stdlib/git_driver/oid.rv").read_text(encoding="utf-8")
     source += (ROOT / "stdlib/git_driver/signatures.rv").read_text(encoding="utf-8")
     source += (ROOT / "stdlib/git_driver/buffers.rv").read_text(encoding="utf-8")
+    source += (ROOT / "stdlib/git_driver/values.rv").read_text(encoding="utf-8")
+    source += (ROOT / "stdlib/git_driver/backend.rv").read_text(encoding="utf-8")
     checks = list(assertions(source))
     if len(checks) < 60:
         raise ValueError("expected the Git adapter's constants and layout assertions")
-    program = "#include <stddef.h>\n#include <git2.h>\n#include <git2/sys/filter.h>\n" + "".join(
+    program = "#include <stddef.h>\n#include <git2.h>\n#include <git2/sys/filter.h>\n#include <git2/sys/config.h>\n" + "".join(
         f'_Static_assert({expr}, "{expr}");\n' for expr in checks)
     subprocess.run([*shlex.split(args.cc), "-I", include, "-std=c11", "-fsyntax-only", "-x", "c", "-"],
                    text=True, input=program, check=True)

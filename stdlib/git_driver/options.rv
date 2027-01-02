@@ -1,0 +1,165 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The configuration and repository own the entries and cache slots.
+// Keep their private layouts on the client side of the boundary.
+use super::{git__allocator,allocation::rustv_git__strdup,primitives};
+use super::super::engine::{git_proxy_options,git_repository};
+use std::ffi::{c_char,c_int,c_uint,c_void,CStr};
+use std::ptr;
+use std::sync::atomic::{AtomicIsize,Ordering,fence};
+
+use super::values::Entry;
+
+unsafe extern "C" {
+    // The entry stays live until the caller releases it.
+    fn git_config__lookup_entry(*mut *mut Entry out, *const c_void config,
+                                *const c_char key, bool quiet) -> c_int;
+    // Release a retained backend row after resolving its value.
+    fn git_config_entry_free(*mut Entry entry);
+    // Parse both Boolean literals and numeric flags.
+    fn git_config_parse_bool(*mut c_int out, *const c_char raw) -> c_int;
+    // Read signed abbreviation widths with Git's scale suffixes.
+    fn git_config_parse_int32(*mut i32 out, *const c_char raw) -> c_int;
+    // Report a failed mapping through the client's error channel.
+    fn git_config_lookup_map_value(*mut c_int out, *const c_void maps, usize count, *const c_char raw) -> c_int;
+    // Borrow the live configuration for an uncached setting.
+    fn git_repository_config__weakptr(*mut *mut c_void out, *mut git_repository repo) -> c_int;
+    // Locate the slot array without copying the private repository layout.
+    fn rustv_git_config_slots(*mut git_repository repo) -> *mut isize;
+    // Keep the original error class on an invalid option.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+}
+
+// A missing entry uses the per-key default. A present key with no
+// value is a Boolean flag and must still pass through the parser.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config__configmap_lookup(*mut c_int out, *const c_void config, c_int item) -> c_int {
+    let (name,fallback)=primitives::rv__git_option_key(item as u64,cfg!(windows));
+    if name.is_empty() { return -1; }
+    let mut entry=ptr::null_mut();
+    let status=unsafe { git_config__lookup_entry(&mut entry,config,name.as_ptr().cast(),false) };
+    if status<0 { return status; }
+    if entry.is_null() {
+        unsafe { *out=fallback; }
+        return 0;
+    }
+    let raw=unsafe { (*entry).value };
+    let (value,unmapped)=primitives::rv__git_option_value(item as u64,fallback,|number| {
+        let mut value=0;
+        let status=unsafe {
+            if number { git_config_parse_int32(&mut value,raw) }
+            else { git_config_parse_bool(&mut value,raw) }
+        };
+        (status==0).then_some(value)
+    },|word| {
+        !raw.is_null() && unsafe { CStr::from_ptr(raw) }.to_bytes().eq_ignore_ascii_case(word.as_bytes())
+    });
+    unsafe {
+        let status=if let Some(value)=value {
+            *out=value;
+            0
+        } else if unmapped {
+            // An empty table raises the original client's mapping error.
+            git_config_lookup_map_value(out,ptr::null(),0,raw)
+        } else { -1 };
+        git_config_entry_free(entry);
+        status
+    }
+}
+
+// All slot access is atomic, including invalidation during a read.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_repository__configmap_lookup(*mut c_int out, *mut git_repository repo, c_int item) -> c_int {
+    if !(0..15).contains(&item) { return -1; }
+    let slot=unsafe { AtomicIsize::from_ptr(rustv_git_config_slots(repo).add(item as usize)) };
+    let cached=slot.load(Ordering::Acquire);
+    let (status,result)=primitives::rv__git_option_cached(cached as i32,|| {
+        let mut config=ptr::null_mut();
+        let status=unsafe { git_repository_config__weakptr(&mut config,repo) };
+        if status<0 { return (status,0); }
+        let mut value=0;
+        let code=unsafe { rustv_git_config__configmap_lookup(&mut value,config,item) };
+        (code,value)
+    },|value| {
+        let _=slot.compare_exchange(cached,value as isize,Ordering::AcqRel,Ordering::Acquire);
+    });
+    unsafe { *out=result; }
+    status
+}
+
+// The target's private header supplies the base of the slot array.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_repository__configmap_lookup_cache_clear(*mut git_repository repo) {
+    let slots=unsafe { rustv_git_config_slots(repo) };
+    primitives::rv__git_option_clear(|i,value| unsafe {
+        AtomicIsize::from_ptr(slots.add(i as usize)).store(value as isize,Ordering::Release);
+    });
+}
+
+// The inline C trace writer reads this pair directly.
+type TraceFn = unsafe extern "C" fn(c_int,*const c_char);
+#[repr(C)]
+pub struct Trace { c_int level, Option<TraceFn> callback }
+
+#[no_mangle]
+pub static mut rustv_git_trace__data: Trace=Trace { level: 0,callback: None };
+
+// Install a callback before starting work on the client.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_trace_set(c_int level, Option<TraceFn> callback) -> c_int {
+    unsafe {
+        if !primitives::rv__git_trace_allowed(level,callback.is_some()) {
+            git_error_set_str(3,b"invalid argument: 'level == 0 || callback != NULL'\0".as_ptr().cast());
+            return -1;
+        }
+        rustv_git_trace__data=Trace {level,callback};
+    }
+    fence(Ordering::SeqCst);
+    0
+}
+
+// Zero every optional field and install the supported version.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_proxy_options_init(*mut git_proxy_options out, c_uint version) -> c_int {
+    if !primitives::rv__git_proxy_version(version as u64) {
+        let error=format!("invalid version {} on git_proxy_options\0",version as i32);
+        unsafe { git_error_set_str(3,error.as_ptr().cast()); }
+        return -1;
+    }
+    unsafe {
+        ptr::write_bytes(out,0,1);
+        (*out).version=version;
+    }
+    0
+}
+
+// The legacy name accepts the same version.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_proxy_init_options(*mut git_proxy_options out, c_uint version) -> c_int {
+    unsafe { rustv_git_proxy_options_init(out,version) }
+}
+
+// Callbacks and payload are borrowed. Only the URL changes ownership.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_proxy_options_dup(*mut git_proxy_options out, *const git_proxy_options source) -> c_int {
+    if source.is_null() { return unsafe { rustv_git_proxy_options_init(out,1) }; }
+    unsafe {
+        ptr::copy(source,out,1);
+        let url=(*source).url;
+        if !url.is_null() {
+            (*out).url=rustv_git__strdup(url);
+            if (*out).url.is_null() { return -1; }
+        }
+    }
+    0
+}
+
+// Clear the slot so a second disposal is harmless.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_proxy_options_dispose(*mut git_proxy_options options) {
+    if options.is_null() { return; }
+    unsafe {
+        (git__allocator.free)((*options).url.cast_mut().cast());
+        (*options).url=ptr::null();
+    }
+}

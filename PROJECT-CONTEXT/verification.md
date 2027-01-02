@@ -4271,6 +4271,15 @@ Run `python3 tools/contracts.py compiler.catalog --stage 2 --cases 64 --report b
 Use `compiler.shapes` for the order of local and enclosing parameters, receiver visibility and applied trait arguments in source signatures. Also run `python3 tests/stages/generic_traits.py` and `python3 tests/stages/receiver_types.py`.
 Run `python3 tools/contracts.py compiler.shapes compiler.generics --stage 2 --cases 64 --report build/contracts/sourcesignatures40.json` and check both `unobserved` and `example_outcomes` per function.
 
+Check `compiler.trait_binding` for offset parameter slots, nested receiver arguments, associated bindings and source-order projections. Follow with `python3 tests/stages/associated_types.py` and `python3 tests/stages/generic_traits.py`.
+Run `python3 tools/contracts.py compiler.trait_binding compiler.shapes compiler.shape_inputs --stage 2 --cases 64 --report build/contracts/traitinstances41.json` and check both `unobserved` and `example_outcomes` per function.
+
+Use `compiler.editor_names` for duplicate keys and token positions, nested binding visibility and default methods inherited from other files. Run `python3 tests/compiler/lsp.py build/rustv2 --catalog` to exercise edits and package qualification.
+Run `python3 tools/contracts.py compiler.editor_names compiler.editor_traits --stage 2 --cases 64 --report build/contracts/editorindex41.json` and check both `unobserved` and `example_outcomes` per function.
+
+Check target keys, trait and host visibility, synchronous bodies and default wrappers in `compiler.function_headers` and `tests/stages/{trait_defaults,default_arguments,host_functions}.py`.
+Run `python3 tools/contracts.py compiler.function_headers --stage 2 --cases 64 --report build/contracts/functionforms42.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
@@ -4429,6 +4438,13 @@ checkout in `stdlib.git_exports` and `tests/library/git_http.py`. The
 fixture is lowered separately and links the SDK's own Git library.
 Run `python3 tools/contracts.py stdlib.git_exports --sdk-coverage --stage 2`
 and inspect `library.untouched` in the report.
+
+Run `python3 tests/contract_runner.py` to check the probe inventory and
+the names shared by suites linked into one program. HTTP stream helpers,
+byte search and regex share that namespace. Give private helpers distinct
+names and keep the Git revision callback `find_tree_entry` distinct from
+the regex function `find`. Check the combined program with
+`python3 tools/contracts.py stdlib.adapters stdlib.cert_policy stdlib.git stdlib.git_build stdlib.http_listener stdlib.http_retry stdlib.matching_bytes stdlib.regex_budget stdlib.time --stage 2 --cases 8 --timeout 3600`.
 
 In `test_git_local_fast_forward` copy the fixture for each input. Fetch
 changes the remote-tracking reference, so sharing a checkout would lose

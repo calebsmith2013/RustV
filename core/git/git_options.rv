@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Slots follow git_configmap_item. Keep the terminator with the key so
+// that a cache miss can pass the name directly to the client's lookup.
+fn _git_option_key(int item, bool windows) -> (text,i32) {
+    match item {
+        0 { ("core.autocrlf\0",0i32) }
+        1 { ("core.eol\0",if windows { 1i32 } else { 2i32 }) }
+        2 { ("core.symlinks\0",1i32) }
+        3 { ("core.ignorecase\0",0i32) }
+        4 { ("core.filemode\0",1i32) }
+        5 { ("core.ignorestat\0",0i32) }
+        6 { ("core.trustctime\0",1i32) }
+        7 { ("core.abbrev\0",7i32) }
+        8 { ("core.precomposeunicode\0",0i32) }
+        9 { ("core.safecrlf\0",0i32) }
+        10 { ("core.logallrefupdates\0",2i32) }
+        11 { ("core.protecthfs\0",0i32) }
+        12 { ("core.protectntfs\0",1i32) }
+        13 { ("core.fsyncobjectfiles\0",0i32) }
+        14 { ("core.longpaths\0",0i32) }
+        _ { ("",-1i32) }
+    }
+}
+
+// Integers have priority for core.abbrev. A literal zero and the
+// Boolean false therefore mean different things. Keep parse errors on
+// ordinary Boolean keys distinct from errors in a list of alternatives.
+fn _git_option_value(int item, i32 fallback, mut fn(bool) -> option<i32> parse,
+                     fn(text) -> bool equals) -> (option<i32>,bool) {
+    if item==7 {
+        if let some(width)=parse(true) { return (some(width),false); }
+    }
+    let flag=parse(false);
+    if item==1 {
+        if flag==some(0i32) { return (flag,false); }
+        if equals("lf") { return (some(2i32),false); }
+        if equals("crlf") { return (some(1i32),false); }
+        if equals("native") { return (some(fallback),false); }
+    } else if item==7 {
+        if flag==some(0i32) { return (some(40i32),false); }
+        if equals("auto") { return (some(fallback),false); }
+    } else if item==0 || item==9 || item==10 {
+        if is_some(flag) { return (flag,false); }
+        if item==0 && equals("input") { return (some(2i32),false); }
+        if item==9 && equals("warn") { return (some(2i32),false); }
+        if item==10 && equals("always") { return (some(3i32),false); }
+    } else {
+        return (flag,false);
+    }
+    (none::<i32>(),true)
+}
+
+// A second reader can publish a value while the first reads the
+// configuration. Each caller still receives its own result.
+fn _git_option_cached(i32 cached, mut fn() -> (i32,i32) read, mut fn(i32) -> unit publish) -> (i32,i32) {
+    if cached!= -1i32 { return (0i32,cached); }
+    let (status,value)=read();
+    if status<0i32 { return (status,-1i32); }
+    publish(value);
+    (0i32,value)
+}
+
+// All fifteen slots share the same uncached marker.
+fn _git_option_clear(mut fn(int,i32) -> unit reset) {
+    for i in 0..15 { reset(i,-1i32); }
+}
+
+// Only a disabled trace level permits an empty callback.
+fn _git_trace_allowed(i32 level, bool callback) -> bool {
+    level==0i32 || callback
+}
+
+// The bundled client's proxy options currently accept version one.
+fn _git_proxy_version(int version) -> bool {
+    version==1
+}

@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Take an owned copy of in-memory input. Snapshot rows are read from an
+// existing backend through an iterator when the new backend opens.
+eq enum _GitConfigData { Document(bytes), Pairs(list<bytes>), Snapshot }
+eq enum _GitConfigStep {
+    Parse(bytes), Store(bytes,option<bytes>), EmptyKey, Iterator, Next, Copy
+}
+
+// Fold the variable only. The reader has already normalized the section,
+// including the case-sensitive text of any quoted subsection.
+fn _git_config_name(option<bytes> section, bytes variable) -> bytes {
+    let letters=[for i in 0..buf.len(variable) { _wild_fold(variable[i],true) }];
+    let key=option_unwrap_or(buf.from_octets(letters),b"");
+    if let some(prefix)=section { return buf.join([prefix,b".",key,b"\0"],b""); }
+    buf.concat(key,b"\0")
+}
+
+// A single separator belongs to the key. Further equals signs are part
+// of the value. A flag without an equals sign has no value at all.
+fn _git_config_pair(bytes row) -> _GitConfigStep {
+    let end=buf.len(row);
+    let split=option_unwrap_or(buf.find_byte(row,0,61),end);
+    if split==0 { return _GitConfigStep::EmptyKey; }
+    let key=buf.concat(row[..split],b"\0");
+    if split==end { return _GitConfigStep::Store(key,none()); }
+    _GitConfigStep::Store(key,some(buf.concat(row[split+1..],b"\0")))
+}
+
+// Publish only complete snapshots. End-of-iteration is normal only when
+// advancing the source, never when copying a row or opening a cursor.
+fn _git_config_open(_GitConfigData input, mut fn(_GitConfigStep) -> i32 work) -> i32 {
+    match input {
+        _GitConfigData::Document(data) {
+            if buf.len(data)!=0 && work(_GitConfigStep::Parse(data))<0i32 { return -1i32; }
+        }
+        _GitConfigData::Pairs(rows) {
+            for row in rows {
+                if work(_git_config_pair(row))<0i32 { return -1i32; }
+            }
+        }
+        _GitConfigData::Snapshot {
+            let init=work(_GitConfigStep::Iterator);
+            if init<0i32 { return init; }
+            loop {
+                let next=work(_GitConfigStep::Next);
+                if next== -31i32 { break; }
+                if next!=0i32 { return next; }
+                let status=work(_GitConfigStep::Copy);
+                if status<0i32 { return status; }
+            }
+        }
+    }
+    0i32
+}

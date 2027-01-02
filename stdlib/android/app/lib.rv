@@ -1,0 +1,14 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The app and its UI helpers are ordinary, synchronous RustV.
+#![allow(dead_code, unused_imports)]
+#[allow(unused_parens)]
+mod controller;
+mod bridge;
+
+enum Error {
+    Unavailable,
+    Transport,
+    Invalid,
+    Limit,
+}

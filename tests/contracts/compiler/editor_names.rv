@@ -4,12 +4,16 @@ use std text as utf8;
 
 fn test_editor_binding_at() -> result<unit> {
     trials(|n| {
-        let rows = [(13,true),(13,false),(13,true),(6,true)];
-        let candidate = |i| rows[i];
-        test.equal(editor_binding_at(4,candidate,|i| i!=2),some(0));
-        test.equal(editor_binding_at(4,candidate,|i| true),some(2));
-        test.equal(editor_binding_at(4,candidate,|i| false),none::<int>());
-        test.equal(editor_binding_at(0,candidate,|i| true),none::<int>());
+        let alias="item"+int_text(n);
+        let names = [alias,"other",alias,alias];
+        let scope=editor_directory(4,|i| {
+            (EditorKey::Binding("file",i),i,if i==3 {6} else {13},names[i])
+        },|i| false);
+        test.equal(editor_binding_at(scope,alias,|i| i!=2),some(0));
+        test.equal(editor_binding_at(scope,alias,|i| true),some(2));
+        test.equal(editor_binding_at(scope,alias,|i| false),none::<int>());
+        test.equal(editor_binding_at(scope,"unknown",|i| true),none::<int>());
+        test.equal(editor_binding_at(scope,"other",|i| true),some(1));
         let tokens = ["fn","make"+int_text(n),"<","T",">","(","self",")"];
         let word = |i| tokens[i];
         test.equal(editor_associated(6,1,8,word,|start| if start==6 { 0 } else { 1 }),true);
@@ -126,8 +130,29 @@ fn test_editor_method_choices() -> result<unit> {
         test.equal(editor_member_key("ns","S",name,false,method,|k| false),inherited);
         let members = [("z",true),("a",true),("z",true),(name,true),("a",false),
                        ("q",false),("b",true),("z",true),("f",true)];
-        test.equal(editor_inherited(9,|i| members[i],|s| s==name),[1,6,8]);
-        test.equal(editor_inherited(0,|i| members[i],|s| false),list<int>());
+        let methods=editor_directory(9,|i| {
+            let (label,_)=members[i];
+            (EditorKey::Method("other","T",label),i,6,label)
+        },|i| { let (_,body)=members[i]; body });
+        let extra=editor_directory(2,|i| {
+            let label=if i==0 { "b" } else { "d" };
+            (EditorKey::Method("other","T",label),i,6,label)
+        },|i| true);
+        let empty=editor_directory(0,|i| (field,i,1,""),|i| false);
+        let file=|i: int| if i==0 { ("ns",4) } else { ("other",0) };
+        let implementation=|i: int,j: int| (if j==1 { "Other" } else { "S" },j);
+        let resolve=|i: int,j: int| {
+            if j==2 { return none(); }
+            some(EditorKey::Item("other",if j==3 { "Missing" } else { "T" }))
+        };
+        let directory=|i: int| if i==1 { methods } else if i==2 { extra } else { empty };
+        test.equal(editor_inherited("ns","S",2,file,implementation,resolve,directory,|s| s==name),
+                   [(1,1),(1,6),(1,8)]);
+        test.equal(editor_inherited("ns","S",3,file,implementation,resolve,directory,|s| s==name),
+                   [(1,1),(2,1),(1,8)]);
+        test.equal(editor_inherited("ns","S",0,file,implementation,resolve,directory,|s| false),
+                   list<(int,int)>());
+        test.equal(editor_declaration_slot(methods,EditorKey::Method("other","T","z")),some(0));
         ok(())
     })
 }
@@ -196,8 +221,14 @@ fn test_editor_reference_slots() -> result<unit> {
         let rows = [1,4,5,6,7,8,9];
         let count = list_len(rows);
         let hidden = n%count;
-        test.equal(editor_declaration_slot(count,|i| i==hidden),some(hidden));
-        test.equal(editor_declaration_slot(count,|i| false),none::<int>());
+        let table=editor_directory(count,|i| {
+            (EditorKey::Binding("caller",i),if i==count-1 { rows[0] } else { rows[i] },13,"p")
+        },|i| false);
+        test.equal(editor_declaration_slot(table,EditorKey::Binding("caller",hidden)),some(hidden));
+        test.equal(editor_declaration_slot(table,EditorKey::Binding("other",hidden)),none::<int>());
+        test.equal(editor_token_slot(table,rows[0]),some(0));
+        test.equal(editor_token_slot(table,rows[3]),some(3));
+        test.equal(editor_token_slot(table,rows[count-1]),none::<int>());
         let lookup = |kind,first| editor_named_reference(kind,4,8,count,|i| rows[i],|i| i>=first);
         test.equal(lookup(6,0),some(2));
         test.equal(lookup(12,3),some(3));

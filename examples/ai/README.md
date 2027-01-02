@@ -12,6 +12,13 @@ separate host calls, resident tensors and a single chain for eight passes
 on three image sizes. See [keeping a tensor across calls](../../docs/toolchain.md#keep-a-tensor-across-calls)
 for the commands and when to check arithmetic errors.
 
+[Record a signal graph](compute_graph.rv) once and replay it on two
+inputs. One branch smooths the signal twice. The other adds the peaks
+back to the first pass. The example prepares the next input while a RustV
+task runs the first replay. The [graph benchmark](compute_graph_bench.rv)
+compares eight separate calls, three chains and one replay with both
+outputs kept resident. See [recording and replaying a graph](../../docs/toolchain.md#record-and-replay-a-compute-graph).
+
 Try the [template classifier](compute_marks.rv) with [Ink's four shapes](ink.rv).
 It scores the 64 clean templates and every possible single-pixel change.
 The second batch reuses both matrices and the bias. The device returns

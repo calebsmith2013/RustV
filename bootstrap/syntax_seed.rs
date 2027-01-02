@@ -2251,6 +2251,70 @@ pub(super) fn record_finish(
     Ok(())
 }
 
+#[derive(Clone)]
+pub(super) enum rv_FunctionKind {
+    v_Free,
+    v_Host,
+    v_Method(String),
+    v_Required(String),
+    v_Implementation(String),
+}
+
+pub(super) struct rv_FunctionSite {
+    pub p_owner: Option<String>,
+    pub p_target: String,
+    pub p_label: String,
+    pub p_host: bool,
+    pub p_receiver: bool,
+}
+
+pub(super) fn rv_function_site(kind: rv_FunctionKind, name: String, tracing: bool) -> rv_FunctionSite {
+    use rv_FunctionKind::*;
+    let required = matches!(kind, v_Required(_) | v_Implementation(_));
+    let host = matches!(kind, v_Host);
+    let owner = match kind {
+        v_Free | v_Host => None,
+        v_Method(ty) | v_Required(ty) | v_Implementation(ty) => Some(ty),
+    };
+    let target = owner.as_deref().map_or_else(|| format!("rv_{name}"), |ty| format!("@{ty}.{name}"));
+    let label = if tracing {
+        owner.as_ref().map_or_else(|| name.clone(), |ty| format!("{ty}.{name}"))
+    } else { String::new() };
+    rv_FunctionSite { p_owner: owner, p_target: target, p_label: label, p_host: host, p_receiver: required }
+}
+
+pub(super) enum rv_FunctionFact { v_Send, v_Leaf, v_Scalar, v_Callback }
+pub(super) enum rv_FunctionEmission {
+    v_Host,
+    v_Send(bool),
+    v_Declaration,
+    v_Full(bool, bool),
+    v_Defaults(bool, bool),
+}
+
+pub(super) fn rv_function_emission(
+    kind: rv_FunctionKind, synchronous: bool, defaults: bool, block: bool,
+    fact: impl Fn(rv_FunctionFact) -> bool,
+) -> Result<(String, rv_FunctionEmission), String> {
+    use rv_FunctionEmission as Body;
+    use rv_FunctionFact as Fact;
+    use rv_FunctionKind as Kind;
+    let host = matches!(kind, Kind::v_Host);
+    let member = matches!(kind, Kind::v_Required(_) | Kind::v_Implementation(_));
+    let signature = rv_function_signature(host, member, synchronous, defaults)?;
+    if host { return Ok((signature, Body::v_Host)); }
+    if let Kind::v_Required(_) = kind {
+        if !synchronous && fact(Fact::v_Send) { return Ok((signature, Body::v_Send(block))); }
+        if !block { return Ok((signature, Body::v_Declaration)); }
+    }
+    let leaf = !synchronous && matches!(kind, Kind::v_Method(_)) && fact(Fact::v_Leaf);
+    Ok((signature, if defaults {
+        Body::v_Defaults(leaf, !synchronous && fact(Fact::v_Callback))
+    } else {
+        Body::v_Full(leaf, fact(Fact::v_Scalar))
+    }))
+}
+
 pub(super) fn rv_function_rules(
     name: String, method: bool, host: bool, generic: bool, exported: bool,
 ) -> Result<(), String> {

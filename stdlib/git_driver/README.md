@@ -43,6 +43,22 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Read-only configuration](../../core/git/git_backend.rv) accepts a
+configuration document or individual key and value pairs. Snapshots
+read the source iterator once, preserving included rows and duplicates.
+The [backend](backend.rv) publishes the list only after a successful read.
+
+[Configuration lists](../../core/git/git_values.rv) retain every value
+in file order. Reads select the last value. A write requires a single
+entry from the file being edited. The [list adapter](values.rv) keeps
+keys and source paths alive while any entry or iterator refers to them.
+
+[Repository settings](../../core/git/git_options.rv) resolve the fifteen
+cached keys, including platform line endings and abbreviation lengths.
+The [adapter](options.rv) keeps the configured allocator for proxy URLs
+and uses the [private accessor](../../tools/patches/libgit2-rustv-options.patch)
+for the target's atomic cache slots.
+
 [Index lookup](../../core/git/git_index_map.rv) folds raw path bytes
 for the hash and compares the stage before consulting the case mode.
 The [entry table](index_map.rv) borrows the index's entries. Its arrays

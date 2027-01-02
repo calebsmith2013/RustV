@@ -3,11 +3,14 @@
 // SPIR-V environments have different entry points and binding conventions.
 // extent = (planes * rows, columns, inner, rows)
 // kernel_size = (height, width, parameter offset, linear count)
-// post = (bias offset, bias length, ReLU, intermediate)
+// post = (bias offset, bias length, ReLU, status mode)
+// Mode 0 returns directly to the host. Modes 1 and 2 check intermediate
+// results. Mode 2 binds another resident tensor in the weights slot.
 #ifdef __OPENCL_C_VERSION__
 #define VEC4(type, a, b, c, d) (type)(a, b, c, d)
 #define FINISH(value) finish_value(value, col, post, weights, fault)
 #define MARK_FAILURE() atomic_or(fault, 1u)
+#define STATUS_BITS(x) as_uint(x)
 static inline float finish_value(float value, uint col, uint4 post,
                                  __global const float *weights, volatile __global uint *fault) {
 #else
@@ -22,6 +25,7 @@ layout(std430, set = 1, binding = 1) buffer Fault { uint failed; };
 layout(std140, set = 2, binding = 0) uniform Shape { uvec4 extent; uvec4 kernel_size; uvec4 post; };
 #define FINISH(value) finish_value(value, col)
 #define MARK_FAILURE() atomicOr(failed, 1u)
+#define STATUS_BITS(x) floatBitsToUint(x)
 float finish_value(float value, uint col) {
 #endif
     if (post.y != 0u) { value += weights[post.x + (post.y == 1u ? 0u : col)]; }
@@ -110,7 +114,14 @@ void main() {
         if (index >= kernel_size.w) { return; }
         if (kernel_size.x == 0u) {
             col = post.y > 1u ? index % columns : 0u;
-            output_data[index] = FINISH(input_data[index]);
+            float value = input_data[index];
+            if (post.w == 2u) {
+                // The left flag has already been copied to fault. The
+                // right flag follows its samples and is an integer word.
+                if (index == 0u && STATUS_BITS(weights[kernel_size.w]) != 0u) { MARK_FAILURE(); }
+                value += weights[index];
+            }
+            output_data[index] = FINISH(value);
             return;
         }
         row = index / columns;

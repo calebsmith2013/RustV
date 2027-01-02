@@ -1,0 +1,62 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! The Java declaration accepts byte arrays. Pass UTF-8 unchanged in either
+//! direction and promote only the reply out of this call's local frame.
+use super::Error;
+include!("frame.rs");
+
+const EVENT_LIMIT: usize = 128;
+const VALUE_LIMIT: usize = 65536;
+const REPLY_LIMIT: usize = 262144;
+
+impl Frame {
+    // Bound the byte array before copying it and reject invalid UTF-8.
+    fn input(&self, Raw array, usize limit) -> Answer<text> {
+        if array.is_null() { return err(Error::Invalid); }
+        let size = unsafe { (self.api().array_length)(self.env, array) };
+        self.check()?;
+        if size < 0 || (size as usize) > limit { return err(Error::Limit); }
+        let mut bytes = vec![0u8; size as usize];
+        if size > 0 {
+            unsafe { (self.api().get_bytes)(self.env, array, 0, size, bytes.as_mut_ptr().cast()) };
+            self.check()?;
+        }
+        String::from_utf8(bytes).map_err(|_| Error::Invalid)
+    }
+
+    // Promote the response out of the current local JNI frame.
+    fn reply(mut self, &[u8] bytes) -> Answer<Raw> {
+        if bytes.len() > REPLY_LIMIT { return err(Error::Limit); }
+        let size = bytes.len() as i32;
+        let data = self.required(unsafe { (self.api().new_bytes)(self.env, size) })?;
+        if size > 0 {
+            unsafe { (self.api().set_bytes)(self.env, data, 0, size, bytes.as_ptr().cast()) };
+            self.check()?;
+        }
+        // PopLocalFrame returns the promoted local reference to the caller.
+        // Do not let Drop pop the parent frame on either path.
+        self.entered = false;
+        let promoted = unsafe { (self.api().pop)(self.env, data) };
+        self.required(promoted)
+    }
+}
+
+// Decode the two event fields before invoking the RustV controller.
+fn dispatch(Frame frame, Raw event, Raw value) -> Answer<Raw> {
+    let name = frame.input(event, EVENT_LIMIT)?;
+    let payload = frame.input(value, VALUE_LIMIT)?;
+    let reply = super::controller::rv_android_event(name, payload);
+    frame.reply(reply.as_bytes())
+}
+
+/// Safety requires the current JNI environment and the two Java byte arrays
+/// declared by Bridge. No thread or Java object is retained between calls.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_org_rustv_android_Bridge_event(
+    Raw env, Raw _class, Raw event, Raw value,
+) -> Raw {
+    std::panic::catch_unwind(|| {
+        let frame = unsafe { Frame::enter(env) }?;
+        dispatch(frame, event, value)
+    }).ok().and_then(|reply| reply.ok()).unwrap_or(null_mut())
+}

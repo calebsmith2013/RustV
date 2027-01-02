@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A single response is either a native screen or an operation for the host.
+// Escape every field, including labels supplied by the application.
+fn android_field(text value) -> text {
+    let escaped = text_replace(value, "%", "%25");
+    let tabs = text_replace(escaped, "\t", "%09");
+    return text_replace(text_replace(tabs, "\r", "%0D"), "\n", "%0A");
+}
+
+// Encode one record with four tab-separated fields and a newline.
+fn android_line(text kind, text key, text label, text detail) -> text {
+    return text_join([kind, "\t", android_field(key), "\t", android_field(label), "\t", android_field(detail), "\n"], "");
+}
+
+// Begin a screen with the state sent back on navigation and its visible caption.
+fn android_screen(text state, text caption) -> text {
+    android_line("screen", state, caption, "")
+}
+
+// Display the main heading in the current screen.
+fn android_heading(text title) -> text {
+    android_line("heading", "", title, "")
+}
+
+// Display a paragraph in the current screen.
+fn android_text(text body) -> text {
+    android_line("text", "", body, "")
+}
+
+// Label the next group of controls.
+fn android_section(text label) -> text {
+    android_line("section", "", label, "")
+}
+
+// Pair a short title with explanatory text.
+fn android_note(text title, text detail) -> text {
+    android_line("note", "", title, detail)
+}
+
+// Pair a label with a value for the adaptive metric layout.
+fn android_metric(text label, text value) -> text {
+    android_line("metric", "", label, value)
+}
+
+// Display literal text in a fixed-width font.
+fn android_code(text code) -> text {
+    android_line("code", "", code, "")
+}
+
+// Set the label and initial value of the screen's single input field.
+fn android_input(text label, text initial) -> text {
+    android_line("input", "", label, initial)
+}
+
+// Send a named action from the primary button.
+fn android_button(text action, text label) -> text {
+    android_line("button", action, label, "")
+}
+
+// Send a named action from a secondary button.
+fn android_secondary(text action, text label) -> text {
+    android_line("secondary", action, label, "")
+}
+
+// Make a title and detail line selectable as a single action.
+fn android_row(text action, text title, text detail) -> text {
+    android_line("row", action, title, detail)
+}
+
+// Label an indeterminate progress indicator.
+fn android_progress(text label) -> text {
+    android_line("progress", "", label, "")
+}
+
+// Return an operation for the activity as a complete reply.
+fn android_effect(text action, text argument) -> text {
+    android_line("effect", action, argument, "")
+}

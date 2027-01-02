@@ -76,7 +76,10 @@ of another. Check the lockfile and notices for the build you distribute.
   allocators/failalloc.c and allocators/stdalloc.c. Startup, shutdown
   and registration follow runtime.c. Index entry lookup follows index_map.c
   and the probing and resize behavior in util/hashmap.h, derived from khash by Attractive Chaos. See
-  the [MIT notice](stdlib/git_driver/NOTICE.txt).
+  the [MIT notice](stdlib/git_driver/NOTICE.txt). Repository options and callbacks
+  follow config_cache.c, proxy.c and trace.c. Configuration lists use the
+  read, write and snapshot rules from config_list.c. Read-only backends
+  follow config_mem.c and config_snapshot.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

@@ -27,7 +27,7 @@ assert any(Path(entry).name == "librustv_git.rlib" for entry in FILES)
 assert not any(Path(entry).name.startswith(("liblibgit2_sys", "liblibssh2_sys", "liblibz_sys", "libopenssl_sys"))
                for entry in FILES)
 for file in ("libgit2.tar.xz", "libssh2.tar.xz", "zlib.h", "libgit2-worktree-mode.patch",
-             "libgit2-rustv-index.patch", "libgit2-rustv-zstream.patch", "libgit2-rustv-args.patch",
+             "libgit2-rustv-index.patch", "libgit2-rustv-options.patch", "libgit2-rustv-zstream.patch", "libgit2-rustv-args.patch",
              "rustv_git_regex.h", "libgit2-rustv-regex.patch",
              "rustv_git_http.h", "libgit2-rustv-http.patch", "libgit2-known-hosts.patch",
              "libgit2-COPYING", "libssh2-COPYING", "NOTICE.txt", "SHA256SUMS"):

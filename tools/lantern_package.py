@@ -28,18 +28,50 @@ def platform_http_inputs(root=None):
     return files
 
 
+def android_app_inputs(root=None):
+    """The relocatable app kit reuses the JNI frame without pulling in SDL."""
+    root = root or LICENSE.parent
+    source = root / "stdlib/android/app"
+    names = ("README.md", "build.py", "lib.rv", "bridge.rv", "ui.rv",
+             "java/org/rustv/android/Bridge.java", "java/org/rustv/android/RustVActivity.java",
+             "example/AndroidManifest.xml", "example/main.rv", "example/checks/navigation.rv",
+             "test.py", "test/AndroidManifest.xml", "test/Runner.java", "test/steps.rv")
+    files = {name: source / name for name in names}
+    files["frame.rv"] = source.parent / "frame.rv"
+    for path in ("example/README.md", "example/checks/README.md", "test/README.md",
+                 "java/README.md",
+                 "java/org/README.md", "java/org/rustv/README.md",
+                 "java/org/rustv/android/README.md",):
+        files[path] = source / path
+    for name in ("RUNTIME-EXCEPTION.md", "CREDITS.md"):
+        files[name] = root / name
+    files["LICENSE"] = root / "LICENSE"
+    return files
+
+
+def android_app_sources(folder, *, stage=False, root=None):
+    return _checked_sources(folder, android_app_inputs(root), "android-app", "Android application", stage)
+
+
 def platform_http_sources(folder, *, stage=False, root=None):
+    return _checked_sources(folder, platform_http_inputs(root), "winhttp", "platform HTTP client", stage)
+
+
+def _checked_sources(folder, inputs, prefix, label, stage):
     """Copy only explicit source inputs and verify each packaged byte before export."""
     paths = {}
-    for name, source in platform_http_inputs(root).items():
+    if folder.is_symlink():
+        raise ValueError(f"unexpected {label} source directory")
+    for name, source in inputs.items():
         file = folder / name
+        if file.is_symlink() or file.resolve() != folder.resolve() / name:
+            raise ValueError(f"unexpected {label} source path: {name}")
         if stage:
             file.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, file)
-        if (file.is_symlink() or not file.is_file() or file.resolve() != folder.resolve() / name
-                or file.read_bytes() != source.read_bytes()):
-            raise ValueError(f"platform HTTP client input changed: {name}. Rebuild the Lantern SDK.")
-        paths["sources/winhttp/" + name] = file
+        if not file.is_file() or file.read_bytes() != source.read_bytes():
+            raise ValueError(f"{label} input changed: {name}. Rebuild the Lantern SDK.")
+        paths[f"sources/{prefix}/{name}"] = file
     return paths
 
 

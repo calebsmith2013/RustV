@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,29 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_config__configmap_lookup=rustv_git_config__configmap_lookup",
+                     "git_repository__configmap_lookup=rustv_git_repository__configmap_lookup",
+                     "git_repository__configmap_lookup_cache_clear=rustv_git_repository__configmap_lookup_cache_clear",
+                     "git_proxy_options_init=rustv_git_proxy_options_init",
+                     "git_proxy_init_options=rustv_git_proxy_init_options",
+                     "git_proxy_options_dup=rustv_git_proxy_options_dup",
+                     "git_proxy_options_dispose=rustv_git_proxy_options_dispose",
+                     "git_trace_set=rustv_git_trace_set",
+                     "git_trace__data=rustv_git_trace__data",
+                     "git_config_list_new=rustv_git_config_list_new",
+                     "git_config_list_dup_entry=rustv_git_config_list_dup_entry",
+                     "git_config_list_dup=rustv_git_config_list_dup",
+                     "git_config_list_incref=rustv_git_config_list_incref",
+                     "git_config_list_free=rustv_git_config_list_free",
+                     "git_config_list_append=rustv_git_config_list_append",
+                     "git_config_list_get=rustv_git_config_list_get",
+                     "git_config_list_get_unique=rustv_git_config_list_get_unique",
+                     "git_config_list_iterator_new=rustv_git_config_list_iterator_new",
+                     "git_config_list_entry_free=rustv_git_config_list_entry_free",
+                     "git_config_list_add_string=rustv_git_config_list_add_string",
+                     "git_config_backend_from_string=rustv_git_config_backend_from_string",
+                     "git_config_backend_from_values=rustv_git_config_backend_from_values",
+                     "git_config_backend_snapshot=rustv_git_config_backend_snapshot",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1371,6 +1394,158 @@ fn test_git_build_index_map() -> result<unit> {
             none::<int>()
         });
         test.equal(visits,[(0,false),(next,true),(third,true),(1,false)]);
+        ok(())
+    })
+}
+
+fn test_git_build_repository_settings() -> result<unit> {
+    let keys=["autocrlf","eol","symlinks","ignorecase","filemode","ignorestat","trustctime",
+              "abbrev","precomposeunicode","safecrlf","logallrefupdates","protecthfs",
+              "protectntfs","fsyncobjectfiles","longpaths"];
+    let regular=[0i32,2i32,1i32,0i32,1i32,0i32,1i32,7i32,0i32,0i32,2i32,0i32,1i32,0i32,0i32];
+    let mut cleared=list<int>();
+    _git_option_clear(|item,marker| {
+        test.equal(marker,-1i32);
+        push(cleared,item);
+    });
+    test.equal(list_len(cleared),15);
+    for i in 0..15 {
+        test.equal(cleared[i],i);
+        for windows in [true,false] {
+            let expected=if i==1 && windows { 1i32 } else { regular[i] };
+            test.equal(_git_option_key(i,windows),("core."+keys[i]+"\0",expected));
+        }
+        for bit in [0i32,1i32] {
+            let (value,invalid)=_git_option_value(i,regular[i],
+                    |number| if number { none::<i32>() } else { some(bit) },|word| false);
+            if i==1 || i==7 {
+                test.equal(invalid,bit==1i32);
+                if bit==1i32 { test.equal(value,none()); }
+                else { test.equal(value,some(if i==1 { 0i32 } else { 40i32 })); }
+            } else {
+                test.equal((value,invalid),(some(bit),false));
+            }
+        }
+        let mapped=i==0 || i==1 || i==7 || i==9 || i==10;
+        test.equal(_git_option_value(i,regular[i],|number| none(),|word| false),(none(),mapped));
+    }
+    test.equal(_git_option_key(MAX_INT,false),("",-1i32));
+    let special=[(0,"input",2i32),(9,"warn",2i32),(10,"always",3i32),(1,"lf",2i32),(1,"crlf",1i32),
+                 (7,"auto",7i32),(1,"native",2i32)];
+    for (item,expected,value) in special {
+        test.equal(_git_option_value(item,regular[item],|num| none(),|word| word==expected),(some(value),false));
+    }
+    test.equal(_git_option_value(1,1i32,|num| none(),|word| word=="native"),(some(1i32),false));
+    test.equal(_git_option_value(7,7i32,|num| some(0i32),|word| false),(some(0i32),false));
+    test.equal(_git_trace_allowed(0i32,false),true);
+    test.equal(_git_trace_allowed(1i32,false),false);
+    test.equal(_git_trace_allowed(6i32,true),true);
+    for version in [0,1,2,MAX_INT] { test.equal(_git_proxy_version(version),version==1); }
+    trials(|n| {
+        let mut seen=list<i32>();
+        let mut hits=0;
+        let input=if n%2==0 { -1i32 } else { 0i32 };
+        let status=if n%3==0 { -9i32 } else { 0i32 };
+        let (err,result)=_git_option_cached(input,|| {
+            hits+=1;
+            (status,7i32)
+        },|value| { push(seen,value); });
+        if input==0i32 {
+            test.equal((err,result,hits),(0i32,0i32,0));
+        } else if status<0i32 {
+            test.equal((err,result,hits),(status,-1i32,1));
+        } else {
+            test.equal((err,result,hits),(0i32,7i32,1));
+        }
+        test.equal(seen,if result==7i32 { [7i32] } else { list<i32>() });
+        ok(())
+    })
+}
+
+fn test_git_build_value_lists() -> result<unit> {
+    trials(|n| {
+        let index=_git_value_index();
+        let key=if n%2==0 { b"core.filemode" } else { hex"61622eff" };
+        test.equal(_git_value_lookup(index,key,false),(-3i32,0));
+        let (first,prior)=_git_value_append(index,key,false);
+        test.equal(prior,none());
+        test.equal(_git_value_lookup(first,key,true),(0i32,0));
+        let (second,absent)=_git_value_append(first,b"Core.filemode",true);
+        test.equal(absent,none());
+        test.equal(_git_value_lookup(second,b"Core.filemode",false),(0i32,1));
+        test.equal(_git_value_lookup(second,b"Core.filemode",true),(-1i32,1));
+        let (third,one)=_git_value_append(second,key,true);
+        let (last,two)=_git_value_append(third,key,n%3==0);
+        test.equal((one,two),(some(0),some(2)));
+        test.equal(_git_value_lookup(last,key,true),(-1i32,0));
+        test.equal(_git_value_lookup(last,key,false),(0i32,3));
+        test.equal(_git_value_lookup(third,key,true),(-1i32,0));
+        test.equal(_git_value_lookup(second,key,true),(0i32,0));
+        test.equal(last.count,4);
+        let length=draw(n,2)%36;
+        let fail=draw(n,1)%(length+2);
+        let mut calls=0;
+        let status=_git_value_copy(length,|i| {
+            test.equal(_git_value_next(length,i),(0i32,i+1));
+            test.equal(i,calls);
+            calls+=1;
+            if i==fail { -5i32 } else { 0i32 }
+        });
+        test.equal((status,calls),if fail<length { (-5i32,fail+1) } else { (0i32,length) });
+        test.equal(_git_value_next(length,length),(-31i32,length));
+        test.equal(_git_value_next(length,MAX_INT),(-31i32,MAX_INT));
+        ok(())
+    })
+}
+
+fn test_git_build_config_backends() -> result<unit> {
+    test.equal(_git_config_name(none(),b"Name"),b"name\0");
+    test.equal(_git_config_name(some(b"remote.Origin"),b"Fetch"),b"remote.Origin.fetch\0");
+    test.equal(_git_config_name(some(hex"61ff"),hex"41ff"),hex"61ff2e61ff00");
+    test.equal(_git_config_pair(b""),_GitConfigStep::EmptyKey);
+    test.equal(_git_config_pair(b"=value"),_GitConfigStep::EmptyKey);
+    test.equal(_git_config_pair(b"flag"),_GitConfigStep::Store(b"flag\0",none()));
+    test.equal(_git_config_pair(b"X="),_GitConfigStep::Store(b"X\0",some(b"\0")));
+    test.equal(_git_config_pair(b"a.b=x=y"),_GitConfigStep::Store(b"a.b\0",some(b"x=y\0")));
+    let mut steps=list<_GitConfigStep>();
+    test.equal(_git_config_open(_GitConfigData::Document(b""),|step| {push(steps,step);0i32}),0i32);
+    test.equal(list_len(steps),0);
+    for status in [0i32,-4i32] {
+        let expected=if status<0i32 { -1i32 } else { 0i32 };
+        test.equal(_git_config_open(_GitConfigData::Document(b"text"),|step| {
+            test.equal(step,_GitConfigStep::Parse(b"text"));
+            status
+        }),expected);
+        test.equal(_git_config_open(_GitConfigData::Pairs([b"one",b"two"]),|step| {
+            push(steps,step);
+            status
+        }),expected);
+    }
+    test.equal(steps,[_git_config_pair(b"one"),_git_config_pair(b"two"),_git_config_pair(b"one")]);
+    let snapshot=_GitConfigData::Snapshot;
+    test.equal(_git_config_open(snapshot,|step| -31i32),-31i32);
+    test.equal(_git_config_open(snapshot,|step| if step==_GitConfigStep::Next { -5i32 } else { 0i32 }),-5i32);
+    test.equal(_git_config_open(snapshot,|step| if step==_GitConfigStep::Copy { -31i32 } else { 0i32 }),-31i32);
+    trials(|n| {
+        let count=draw(n,3)%25;
+        let mut copied=0;
+        let mut need=0;
+        test.equal(_git_config_open(snapshot,|step| {
+            if need==0 {
+                test.equal(step,_GitConfigStep::Iterator);
+                need=1;
+            } else if need==1 {
+                test.equal(step,_GitConfigStep::Next);
+                if copied==count { return -31i32; }
+                need=2;
+            } else {
+                test.equal(step,_GitConfigStep::Copy);
+                copied+=1;
+                need=1;
+            }
+            0i32
+        }),0i32);
+        test.equal(copied,count);
         ok(())
     })
 }

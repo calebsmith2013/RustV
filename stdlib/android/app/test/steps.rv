@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run a sequence against the Android views of a disposable controller host.
+
+// Check the state identifier reported by the host.
+fn expect_screen(text state) { print(android_line("screen", state, "", "")); }
+
+// Match a visible label exactly.
+fn expect_text(text label) { print(android_line("label", "", label, "")); }
+
+// Set the current input field before a button press.
+fn enter_text(text value) { print(android_line("input", "", value, "")); }
+
+// Activate the first matching control or its clickable row.
+fn tap_text(text label) { print(android_line("tap", "", label, "")); }
+
+// Run the controller's Back action.
+fn press_back() { print(android_line("back", "", "", "")); }
+
+// Deliver an event without calling an external service.
+fn send_event(text name, text value) { print(android_line("send", name, value, "")); }
+
+// Check and consume the last recorded platform operation.
+fn expect_effect(text name, text value) { print(android_line("effect", name, value, "")); }

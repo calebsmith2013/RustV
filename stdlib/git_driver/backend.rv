@@ -1,0 +1,253 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Git opens and populates a read-only backend before publishing it. A
+// reader may retain entries and cursors after the backend is released.
+use super::super::{engine::git_repository,lines};
+use super::{allocation::rustv_git__calloc,git__allocator,git_error_set_oom,primitives,values::*};
+use primitives::{rv__GitConfigData as Data,rv__GitConfigStep as Step,RvList};
+use std::ffi::{c_char,c_int,c_uint,c_void,CStr};
+use std::mem::{offset_of,size_of,MaybeUninit};
+use std::ptr::{self,null,null_mut};
+use std::sync::Arc;
+
+type Open = unsafe extern "C" fn(*mut Backend,c_int,*const git_repository) -> c_int;
+type Get = unsafe extern "C" fn(*mut Backend,*const c_char,*mut *mut Row) -> c_int;
+type Set = unsafe extern "C" fn(*mut Backend,*const c_char,*const c_char) -> c_int;
+type Multi = unsafe extern "C" fn(*mut Backend,*const c_char,*const c_char,*const c_char) -> c_int;
+type Delete = unsafe extern "C" fn(*mut Backend,*const c_char) -> c_int;
+type Iterate = unsafe extern "C" fn(*mut *mut c_void,*mut Backend) -> c_int;
+type Snapshot = unsafe extern "C" fn(*mut *mut Backend,*mut Backend) -> c_int;
+type Lock = unsafe extern "C" fn(*mut Backend) -> c_int;
+type Unlock = unsafe extern "C" fn(*mut Backend,c_int) -> c_int;
+
+#[repr(C)]
+pub struct Backend {
+    c_uint version,
+    c_int readonly,
+    *mut c_void cfg,
+    Open open,
+    Get get,
+    Set set,
+    Multi set_multivar,
+    Delete del,
+    Set del_multivar,
+    Iterate iterator,
+    Snapshot snapshot,
+    Lock lock,
+    Unlock unlock,
+    unsafe extern "C" fn(*mut Backend) free,
+}
+#[repr(C)]
+pub struct MemoryOptions {
+    c_uint version,
+    *const c_char backend_type,
+    *const c_char origin_path,
+}
+#[repr(C)]
+struct Reader {
+    Backend base,
+    *mut Values list,
+    Data input,
+    *mut Backend source,
+    Arc<[u8]> backend,
+    Option<Arc<[u8]>> origin,
+}
+
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<Backend>() == 104);
+    assert!(offset_of!(Backend, cfg) == 8);
+    assert!(offset_of!(Backend, open) == 16);
+    assert!(offset_of!(Backend, get) == 24);
+    assert!(offset_of!(Backend, set_multivar) == 40);
+    assert!(offset_of!(Backend, del) == 48);
+    assert!(offset_of!(Backend, iterator) == 64);
+    assert!(offset_of!(Backend, snapshot) == 72);
+    assert!(offset_of!(Backend, lock) == 80);
+    assert!(offset_of!(Backend, unlock) == 88);
+    assert!(offset_of!(Backend, free) == 96);
+    assert!(size_of::<MemoryOptions>() == 24);
+    assert!(offset_of!(MemoryOptions, backend_type) == 8);
+    assert!(offset_of!(MemoryOptions, origin_path) == 16);
+};
+
+unsafe extern "C" {
+    // A snapshot's source may be a file or a caller-defined backend.
+    fn git_config_next(*mut *mut Entry out, *mut c_void cursor) -> c_int;
+    // Release an iterator acquired from an arbitrary backend.
+    fn git_config_iterator_free(*mut c_void cursor);
+    // Report an empty input key or a rejected write.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+}
+
+// A parsed variable's section and value are borrowed until return.
+unsafe extern "C" fn variable(*mut lines::ConfigReader _parser,*const u8 section,*const u8 variable,
+     *const u8 value,*const u8 _line,usize _length,*mut c_void user) -> c_int {
+    unsafe {
+        let (raw,entry)=&mut *user.cast::<(*mut Values,Entry)>();
+        let prefix=(!section.is_null()).then(|| Arc::from(CStr::from_ptr(section.cast()).to_bytes()));
+        let name=Arc::from(CStr::from_ptr(variable.cast()).to_bytes());
+        let key=primitives::rv__git_config_name(prefix,name);
+        let row=Entry { name:key.as_ptr().cast(),value:value.cast(),..*entry };
+        rustv_git_config_list_dup_entry(*raw,&row)
+    }
+}
+
+// Use the same checked parser as disk-backed configuration.
+unsafe fn parse(*mut Values list, Entry base, &[u8] bytes) -> c_int {
+    unsafe {
+        let mut parser=MaybeUninit::<lines::ConfigReader>::uninit();
+        let parser=parser.as_mut_ptr();
+        let mut context=(list,base);
+        let init=lines::rustv_git_config_parser_init(parser,b"in-memory\0".as_ptr(),bytes.as_ptr(),bytes.len());
+        if init<0 { return init; }
+        let status=lines::rustv_git_config_parse(parser,None,Some(variable),None,None,
+            ptr::addr_of_mut!(context).cast());
+        lines::rustv_git_config_parser_dispose(parser);
+        status
+    }
+}
+
+// Build a complete private list before exposing any entries. On a
+// source error, keep the previous list and close any acquired cursor.
+unsafe extern "C" fn open(*mut Backend backend,c_int level,*const git_repository _repo) -> c_int {
+    unsafe {
+        let state=&mut *backend.cast::<Reader>();
+        let mut list=null_mut();
+        if rustv_git_config_list_new(&mut list)<0 { return -1; }
+        let mut cursor=null_mut();
+        let mut current=null_mut();
+        let base=Entry {name:null(),value:null(),backend_type:state.backend.as_ptr().cast(),
+            origin_path:state.origin.as_ref().map_or(null(),|s| s.as_ptr().cast()),include_depth:0,level};
+        let result=primitives::rv__git_config_open(state.input.clone(),|step| match step {
+            Step::v_Parse(data) => parse(list,base,&data),
+            Step::v_Store(key,value) => {
+                let row=Entry {name:key.as_ptr().cast(),value:value.as_ref().map_or(null(),|s| s.as_ptr().cast()),..base};
+                rustv_git_config_list_dup_entry(list,&row)
+            }
+            Step::v_EmptyKey => {
+                git_error_set_str(7,b"empty config key\0".as_ptr().cast());
+                -1
+            }
+            Step::v_Iterator => ((*state.source).iterator)(&mut cursor,state.source),
+            Step::v_Next => git_config_next(&mut current,cursor),
+            Step::v_Copy => rustv_git_config_list_dup_entry(list,current),
+        });
+        if !cursor.is_null() { git_config_iterator_free(cursor); }
+        if result==0 { std::mem::swap(&mut list,&mut state.list); }
+        rustv_git_config_list_free(list);
+        result
+    }
+}
+
+// The public entry release hook drops exactly this reference.
+unsafe extern "C" fn get(*mut Backend raw,*const c_char key,*mut *mut Row out) -> c_int {
+    unsafe {
+        let list=(*raw.cast::<Reader>()).list;
+        let status=rustv_git_config_list_get(out,list,key);
+        if status==0 { rustv_git_config_list_incref(list); }
+        status
+    }
+}
+
+// Iterators can outlive the backend, including a snapshot's source.
+unsafe extern "C" fn iterate(*mut *mut c_void out,*mut Backend raw) -> c_int {
+    unsafe {
+        let mut copy=null_mut();
+        let status=rustv_git_config_list_dup(&mut copy,(*raw.cast::<Reader>()).list);
+        if status<0 { return status; }
+        let result=rustv_git_config_list_iterator_new(out.cast(),copy);
+        rustv_git_config_list_free(copy);
+        result
+    }
+}
+
+// Both backend kinds reject edits and write transactions.
+unsafe extern "C" fn readonly(*mut Backend _backend) -> c_int {
+    unsafe { git_error_set_str(7,b"this backend is read-only\0".as_ptr().cast()); }
+    -1
+}
+
+// Reject a single-key add, update or multivar deletion.
+unsafe extern "C" fn set(*mut Backend raw,*const c_char _key,*const c_char _value) -> c_int {
+    unsafe { readonly(raw) }
+}
+
+// Reject a pattern-specific write.
+unsafe extern "C" fn multi(*mut Backend raw,*const c_char _key,*const c_char _pattern,*const c_char _value) -> c_int {
+    unsafe { readonly(raw) }
+}
+
+// Reject a single-key deletion.
+unsafe extern "C" fn delete(*mut Backend raw,*const c_char _key) -> c_int {
+    unsafe { readonly(raw) }
+}
+
+// Reject both rollback and commit.
+unsafe extern "C" fn unlock(*mut Backend raw,c_int _success) -> c_int {
+    unsafe { readonly(raw) }
+}
+
+// A snapshot borrows its source only while opening.
+unsafe extern "C" fn dispose(*mut Backend raw) {
+    if raw.is_null() { return; }
+    unsafe {
+        let state=raw.cast::<Reader>();
+        rustv_git_config_list_free((*state).list);
+        ptr::drop_in_place(state);
+        (git__allocator.free)(raw.cast());
+    }
+}
+
+// Initialize the common callback table and retain private inputs.
+unsafe fn create(*mut *mut Backend out,Data input,*mut Backend source,*const MemoryOptions options) -> c_int {
+    unsafe {
+        let raw=rustv_git__calloc(1,size_of::<Reader>()).cast::<Reader>();
+        if raw.is_null() { return -1; }
+        let mut list=null_mut();
+        if rustv_git_config_list_new(&mut list)<0 { (git__allocator.free)(raw.cast()); return -1; }
+        let backend=if options.is_null() || (*options).backend_type.is_null() {
+            Arc::from(b"in-memory\0".as_slice())
+        } else { Arc::from(CStr::from_ptr((*options).backend_type).to_bytes_with_nul()) };
+        let origin=if options.is_null() || (*options).origin_path.is_null() { None }
+            else { Some(Arc::from(CStr::from_ptr((*options).origin_path).to_bytes_with_nul())) };
+        let base=Backend {version:1,readonly:1,cfg:null_mut(),open,get,set,set_multivar:multi,del:delete,
+            del_multivar:set,iterator:iterate,snapshot:rustv_git_config_backend_snapshot,lock:readonly,unlock,free:dispose};
+        raw.write(Reader {base,list,input,source,backend,origin});
+        *out=raw.cast();
+    }
+    0
+}
+
+// The caller can release the input buffer before opening the backend.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_backend_from_string(*mut *mut Backend out,*const u8 data,
+    usize length,*const MemoryOptions options) -> c_int {
+    if length>isize::MAX as usize || (length!=0 && data.is_null()) { return -1; }
+    let bytes=if length==0 { &[] } else { unsafe { std::slice::from_raw_parts(data,length) } };
+    unsafe { create(out,Data::v_Document(Arc::from(bytes)),null_mut(),options) }
+}
+
+// Copy the array as counted byte strings. Splitting waits until open.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_backend_from_values(*mut *mut Backend out,*const *const c_char values,
+    usize count,*const MemoryOptions options) -> c_int {
+    if count!=0 && values.is_null() { return -1; }
+    let mut rows=Vec::new();
+    if rows.try_reserve_exact(count).is_err() { unsafe { git_error_set_oom(); } return -1; }
+    unsafe {
+        for i in 0..count {
+            let key=*values.add(i);
+            if key.is_null() { return -1; }
+            rows.push(Arc::from(CStr::from_ptr(key).to_bytes()));
+        }
+        create(out,Data::v_Pairs(RvList::new(rows)),null_mut(),options)
+    }
+}
+
+// Snapshot creation defers iteration until the client's open callback.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_backend_snapshot(*mut *mut Backend out,*mut Backend source) -> c_int {
+    if source.is_null() { return -1; }
+    unsafe { create(out,Data::v_Snapshot,source,null()) }
+}

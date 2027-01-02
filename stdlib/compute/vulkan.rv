@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Offscreen Vulkan through the same RustV-SDL bindings as Lantern.
-use super::{Link, Location, Pool, Stage, Update};
+use super::{Location, Pool, Run, Update};
 use sdl3_sys::everything::*;
 use std::ffi::{CStr, c_void};
 use std::ptr::{copy_nonoverlapping, null, null_mut};
@@ -156,22 +156,23 @@ impl Gpu {
     }
 
     // The session owns the device and every buffer in its pool.
-    pub(super) fn claim(&mut self) -> usize {
-        self.resident.claim(Slot::empty)
+    pub(super) fn claim(&mut self, usize bytes) -> usize {
+        self.resident.claim(bytes, Slot::empty)
     }
 
-    // Replace the spare only after all references and pending jobs are gone.
-    pub(super) fn retire(&mut self, usize slot) {
-        if let Some(buffer) = self.resident.retire(slot, Slot::empty()) {
+    // Release evicted buffers only after all references and jobs are gone.
+    pub(super) fn retire(&mut self, usize slot, usize limit) {
+        let bytes = self.resident.slots[slot].bytes as usize;
+        self.resident.retire(slot, bytes, limit, Slot::empty, |buffer| {
             if !buffer.ptr.is_null() { unsafe { SDL_ReleaseGPUBuffer(self.device, buffer.ptr); } }
-        }
+        });
     }
 
     // Reserve independent storage for the result and its error word.
     fn destination(&mut self, Location target) -> result<*mut SDL_GPUBuffer, text> {
         let buffer = &mut self.resident.slots[target.slot];
         let usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
-        buffer.reserve(self.device, 4 * (target.cells as u32 + 1), usage)?;
+        buffer.reserve(self.device, 4 * (target.capacity as u32 + 1), usage)?;
         ok(buffer.ptr)
     }
 
@@ -261,31 +262,50 @@ impl Gpu {
         self.collect(values)
     }
 
-    // Stage host data and keep all dependent passes in one command buffer.
-    pub(super) fn run(&mut self, &[Stage] stages, &[f32] input, &[f32] weights, &[Update] updates,
-                      &mut [f32] output, option<Link> link) -> result<(), text> {
+    // Reserve every destination before recording. A slot may grow between
+    // paths, which would invalidate a buffer already bound in the command.
+    pub(super) fn run(&mut self, &[Run<'_>] runs, &[f32] input, &[f32] weights, &[Update] updates,
+                      &mut [f32] output) -> result<(), text> {
         if self.failed { return err("Vulkan session failed, open a new session".into()); }
         let a = std::mem::size_of_val(input) as u32;
         let b = std::mem::size_of_val(weights) as u32;
         let n = std::mem::size_of_val(output) as u32;
-        let control = if stages.len() > 1 { 4 } else { 0 };
         let device = self.device;
-        let sizes = super::buffers(stages, input.len(), output.len(), link.is_some());
+        let sizes = super::buffers(runs, input.len(), output.len());
         let usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
         self.input.reserve(device, sizes[0] as u32, usage)?;
         self.output.reserve(device, sizes[1] as u32, usage)?;
         self.fault.reserve(device, 4, usage)?;
         self.weights.reserve(device, b.max(4), SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ)?;
+        for run in runs {
+            if let Some(route) = run.link { self.destination(route.target)?; }
+        }
+        if runs[0].link.is_none() {
+            self.down.reserve_transfer(device, n, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD)?;
+        }
+        self.stage(input, weights, updates)?;
+        let cmd = unsafe { Command(require(SDL_AcquireGPUCommandBuffer(device), "command allocation")?) };
+        for (i, run) in runs.iter().enumerate() {
+            self.encode(&cmd, run, a, n, if i == 0 { updates } else { &[] })?;
+        }
+        self.submit(cmd)?;
+        if runs[0].link.is_none() { self.collect(output)?; }
+        ok(())
+    }
+
+    // A new path restores its own parent's status before any kernels run.
+    // Copy the result status back before the next path can overwrite it.
+    fn encode(&self, &Command cmd, &Run<'_> run, u32 a, u32 n, &[Update] updates) -> result<(), text> {
+        let stages = run.stages;
+        let link = run.link;
         let slots = [self.input.ptr, self.output.ptr];
         let (first, last) = if let Some(route) = link {
-            (self.resident.slots[route.source.slot].ptr, self.destination(route.target)?)
+            (self.resident.slots[route.source.slot].ptr, self.resident.slots[route.target.slot].ptr)
         } else {
-            self.down.reserve_transfer(device, n, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD)?;
             (slots[0], slots[stages.len()%2])
         };
-        self.stage(input, weights, updates)?;
+        let control = if stages.len() > 1 { 4 } else { 0 };
         unsafe {
-            let cmd = Command(require(SDL_AcquireGPUCommandBuffer(device), "command allocation")?);
             let copy = require(SDL_BeginGPUCopyPass(cmd.0), "upload pass")?;
             if let Some(route) = link {
                 SDL_CopyGPUBufferToBuffer(copy,
@@ -315,14 +335,16 @@ impl Gpu {
             // compute passes. Keep them in one command buffer and fence once.
             for (index, stage) in stages.iter().enumerate() {
                 let (source, target) = super::pair(slots, first, last, index, stages.len());
-                let (args, x, y) = super::grid(stage, link.is_some() || index + 1 < stages.len());
+                let right = link.and_then(|s| s.right).filter(|_| index == 0);
+                let weights = right.map_or(self.weights.ptr, |r| self.resident.slots[r.slot].ptr);
+                let (args, x, y) = super::grid(stage, link.is_some() || index + 1 < stages.len(), right.is_some());
                 let dest = [
                     SDL_GPUStorageBufferReadWriteBinding { buffer: target, ..Default::default() },
                     SDL_GPUStorageBufferReadWriteBinding { buffer: self.fault.ptr, ..Default::default() },
                 ];
                 let pass = require(SDL_BeginGPUComputePass(cmd.0, null(), 0, dest.as_ptr(), 2), "compute pass")?;
                 SDL_BindGPUComputePipeline(pass, self.pipeline);
-                SDL_BindGPUComputeStorageBuffers(pass, 0, [source, self.weights.ptr].as_ptr(), 2);
+                SDL_BindGPUComputeStorageBuffers(pass, 0, [source, weights].as_ptr(), 2);
                 SDL_PushGPUComputeUniformData(cmd.0, 0, args.as_ptr().cast(), std::mem::size_of_val(&args) as u32);
                 SDL_DispatchGPUCompute(pass, x, y, 1);
                 SDL_EndGPUComputePass(pass);
@@ -343,9 +365,7 @@ impl Gpu {
                 }
             }
             SDL_EndGPUCopyPass(read);
-            self.submit(cmd)?;
         }
-        if link.is_none() { self.collect(output)?; }
         ok(())
     }
 }
