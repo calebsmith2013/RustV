@@ -298,6 +298,19 @@ fn test_raster_png() -> result<unit> {
     test.equal(noisy_png[43]&7,3);
     test.equal(image_bytes(raster.decode(noisy_png)?),image_bytes(noisy));
     trials(|n| {
+        // Cross the 16 KiB cutoff with a full-width run and with low
+        // contrast noise. Check the pixels independently of block choice.
+        if n%16==0 {
+            let width=85+draw(n,2)%9;
+            let height=65+draw(n,3)%5;
+            let shade=((draw(n,4)&0xffffff)<<8)|255;
+            let field = [for i in 0..(width*height) {
+                if n%32==0 { shade } else { shade^((draw(n,i)&0x010101)<<8) }
+            }];
+            let large=image_from_pixels(width,height,field)?;
+            let packed=raster.encode(large,"png-rgb")?;
+            test.equal(image_bytes(raster.decode(packed)?),image_bytes(large));
+        }
         let w = 1 + n % 13;
         let h = 1 + draw(n,1) % 11;
         let data = sample_bytes(n,w*h*4);

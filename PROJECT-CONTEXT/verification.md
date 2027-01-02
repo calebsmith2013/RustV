@@ -4393,6 +4393,13 @@ functions in `core/git/git_update.rv` run. Inputs divisible by 64
 also exercise these functions on an independent clean checkout.
 Run `python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
 
+Run `python3 tools/contracts.py stdlib.git_exports kernel.git_zlib stdlib.raster --stage 2 --cases 64`.
+A zero-depth ancestor with more than 4096 bytes exercises provider object
+ownership. Keep the incomplete gzip header result in `gzip_read.rv`.
+The standalone Git zlib kernel checks short and preset dictionary headers
+without linking gzip. Include RGB residuals over 16 KiB in generated trials
+as well as the fixed compression examples.
+
 In `test_git_local_fast_forward` copy the fixture for each input. Fetch
 changes the remote-tracking reference, so sharing a checkout would lose
 the first observation of a missing upstream. In `test_git_unborn_branch`
