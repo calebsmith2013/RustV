@@ -255,7 +255,10 @@ probe in `tests/programs/lantern/device/contacts_device.rv` sends an edit,
 keeps it for an extra frame, checks the scaled SDL area and injects a
 different commit during playback. The recording format stays unchanged.
 It can include committed text and physical keys. The browser owns its
-preview in the text box.
+preview in the text box. The controller fixture in
+`native/visual/gamepad.rv` keeps the default disabled and checks every
+callback for unexpected preview events. Run `make check-lantern` with
+the pinned engine and SDL sources to compile and exercise the fixture.
 
 `native/lantern/panel.rv` measures the row in local coordinates before
 clipping to a placement. Project both the visible rectangle and its
