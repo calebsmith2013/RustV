@@ -217,6 +217,14 @@ No canvas or `use lantern` import is required.
 | Standalone HTML with compiled code | `rustv web --console report.rv -o report.html` | [Console or Lantern component](portable-sdk.md#compile-console-programs-for-the-web) |
 | WebAssembly module | `rustv web --console report.rv -o report.wasm` | [Console or Lantern component](portable-sdk.md#compile-console-programs-for-the-web) and a host for the module |
 
+For a release build with the standalone [console component](portable-sdk.md#compile-console-programs-for-the-web),
+use `rustv web --console -O report.rv -o report.wasm` or choose an `.html`
+output. This enables link-time optimization across your program and the
+console libraries. It takes longer to build and can reduce download size
+and execution time. The memory, stack and input limits stay the same.
+Omit `-O` for `--playground`, for programs using graphics or when only the
+Lantern component is installed.
+
 For HTML, arguments after `--` are the initial values. For instance,
 `rustv web --console --playground examples/word_count.rv -o words.html -- "pear apple pear"`
 preserves the phrase as one argument. The [word counter](../examples/word_count.rv)
@@ -265,6 +273,46 @@ file can contain up to 8 MiB of UTF-8 text. Arguments still have a separate
 message, including JSON escapes, must fit in 12 MiB plus 64 KiB. A string
 `stdin` still shares 32 KiB with the arguments. The HTML input boxes,
 playground and game protocol keep their existing limits.
+
+### Read binary input in a compiled console
+
+Pass a file to a raw `.wasm` console without converting its bytes to text.
+The following program offers up to 8 MiB for download.
+
+```rustv
+use std io;
+
+fn main() -> result<unit> {
+    let data = io.read_stdin(8388608)?;
+    io.save_file(path("copy.bin"), data)
+}
+```
+
+Write the UTF-8 options and the file into a single reservation. Put the first
+file byte immediately after the closing JSON delimiter. Every byte counts,
+including spaces, NUL and line endings. Only the console accepts this form.
+
+```js
+const wasm = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports
+const data = new Uint8Array(await selectedFile.arrayBuffer())
+if (data.length > 8388608) throw new Error("Input exceeds 8 MiB")
+const header = new TextEncoder().encode(JSON.stringify({stdin: {bytes: data.length}}))
+const size = header.length + data.length
+const offset = wasm.reserve(size)
+if (!offset) throw new Error("Input too large")
+const input = new Uint8Array(wasm.memory.buffer, offset, size)
+input.set(header)
+input.set(data, header.length)
+const length = wasm.start()
+const reply = new Uint8Array(wasm.memory.buffer, wasm.message(), length)
+const result = JSON.parse(new TextDecoder().decode(reply))
+if (result.error || result.status) throw new Error(result.error || result.stderr)
+const copy = new Uint8Array(wasm.memory.buffer, wasm.file_bytes(), result.file[1]).slice()
+```
+
+The worker checks the declared byte count before starting the program.
+Do not combine `file` and `bytes`. Each launch starts with a fresh cursor.
+See [reading prefixes](api/io.md#copy-a-bounded-prefix) for mixed byte and line reads.
 
 ## Build without Cargo
 

@@ -163,3 +163,71 @@ fn test_reference_owner() -> result<unit> {
         ok(())
     })
 }
+
+fn test_reference_generate() -> result<unit> {
+    trials(|n| {
+        let tag = "Box"+int_text(n);
+        let owner = "a."+tag;
+        let key = some(EditorKey::Item("b","Mark"));
+        test.equal(reference_contract(key),some("b.Mark"));
+        test.equal(reference_contract(some(EditorKey::Module("b"))),none::<text>());
+        test.equal(reference_contract(none()),none::<text>());
+        test.equal(reference_local(some((false,"std"))),none::<text>());
+        test.equal(reference_local(none()),none::<text>());
+        test.equal(reference_local(some((true,"b"))),some("b"));
+        let mut aliases = map<text,(bool,text)>();
+        put(aliases,"lib",(true,"b"));
+        put(aliases,"std",(false,"std"));
+        let a = ReferenceSource("a","a.rv",4,aliases,[(tag,key),(tag,key),(tag,none())]);
+        let b = ReferenceSource("b","b.rv",2,map<text,(bool,text)>(),list<(text,option<EditorKey>)>());
+        let rows = [
+            ReferenceRow(1,2,"a.rv","struct",owner,owner,"",true),
+            ReferenceRow(1,3,"a.rv","method",owner+".run",owner+".run",owner,true),
+            ReferenceRow(0,1,"b.rv","trait","b.Base","b.Base","",true),
+            ReferenceRow(0,0,"b.rv","trait","b.Mark","b.Mark","",true)
+        ];
+        let info = |i: int,j: int| {
+            if i==0 {
+                let name = if j==1 { "Base" } else { "Mark" };
+                return ReferenceDetail(11,name,"trait "+name,"",8+j,none());
+            }
+            if j==2 { return ReferenceDetail(23,tag,"struct "+tag,"",7,none()); }
+            ReferenceDetail(6,"run","fn run(lib.Mark x, std.Int y)","method",12,key)
+        };
+        let parents = |i: int,j: int| {
+            test.equal(i,0);
+            if j==0 { [("b","Base"),("b","Base")] } else { list<(text,text)>() }
+        };
+        let notes = |i: int,j: int| {
+            if i==0 { return (11,"trait"); }
+            if j==0 { return (2,""); }
+            if j==1 { return (2,"module "+tag); }
+            (2,"later")
+        };
+        test.equal(reference_summary(0,2,notes),"");
+        test.equal(reference_summary(1,4,notes),"module "+tag);
+        let items = [for row in rows {
+            let d = info(row.document,row.definition);
+            ReferenceItem(row.id,row.qualified,row.owner,"",d.name,"","",row.kind,d.symbol,true,"",row.file,d.line)
+        }];
+        let links = reference_links([b,a],rows,items,parents);
+        test.equal(map_len(links),4);
+        for (i,k,expected) in [(0,0,"b.Mark"),(3,1,owner),(3,3,"b.Base"),(2,2,"b.Mark")] {
+            test.equal(set_values(option_unwrap_or(map_get(links,(i,k)),set<text>())),[expected]);
+        }
+        let generate = |data: bool| reference_generate("{",tag,false,data,[b,a],rows,info,parents,notes,
+            |i,j| if i==1 && j==3 { (["x","y"],";") } else { (list<text>(),"") });
+        let ReferenceOutput::Data(json) = generate(true) else { return err("expected reference JSON"); };
+        for part in ["\"implements\":[\"b.Mark\"]","\"imports\":{\"lib\":\"b\"}","\"line\":12",
+                     "\"params\":[\"x\",\"y\"]","\"trait\":\"b.Mark\"","\"supertraits\":[\"b.Base\"]",
+                     "\"required_by\":[\"b.Mark\"]","\"implemented_by\":[\""+owner+"\"]"] {
+            test.equal(text_contains(json,part),true);
+        }
+        let ReferenceOutput::Page(count,page) = generate(false) else { return err("expected reference HTML"); };
+        test.equal(count,4);
+        test.equal(page.0,tag);
+        test.equal(text_contains(page.4,"module "+tag),true);
+        test.equal(text_contains(page.4,"href=\"#b.Mark\""),true);
+        ok(())
+    })
+}

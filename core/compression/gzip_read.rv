@@ -3,6 +3,9 @@
 // fresh history window, even when the previous member ended mid-byte.
 use native;
 
+// Report an incomplete input stream with no successful result.
+fn _truncated() -> InflateResult { return InflateResult(5, 0, 0); }
+
 // Read the low and high halves of a little-endian 32-bit field.
 fn _read32(native.View src, int at) -> int {
     return _read16(src, at) | (_read16(src, at + 2) << 16);

@@ -190,6 +190,61 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_allocation.rv` checks array products and counted copies
+before `stdlib/git_driver/allocation.rv` calls the configured allocator.
+Startup keeps an existing table. A null setup restores the C runtime.
+The initial table refuses new requests. Exercise `stdlib.git_build` and
+`python3 tests/library/git_http.py` for overflow and ownership checks.
+
+`core/git/git_pool.rv` bounds the alignment, stride product, string
+terminator and page header before allocating. The client embeds the
+three-word pool handle. `stdlib/git_driver/pool.rv` owns its linked
+pages, uses the configured allocator and asks `git__page_size` for the
+platform hint. An oversized page must leave the hint unchanged. Verify
+slot stability, ownership after a swap and pooled signature copies with
+`python3 tests/library/git_http.py`. Run `python3 tools/contracts.py
+stdlib.git_build --stage 2` for bounded arithmetic on small limits.
+
+`core/git/git_mailmap.rv` reads counted byte ranges and finds canonical
+identities in the client's sorted vector. Keep an address-only entry
+alongside named overrides. Reject a binary source before changing the
+map. `stdlib/git_driver/mailmap.rv` releases partial replacements on
+allocation failure. Import revision lookup and release from `engine`
+so each archive uses the same opaque object type as `git_system.rv`.
+`signatures.rv` preserves a negative zero offset.
+Run `python3 tools/contracts.py stdlib.git_build --stage 2` and
+`python3 tests/library/git_http.py` for file and blob precedence.
+
+`core/git/git_refspec.rv` validates both halves of a mapping on the
+original bytes. `git_reference.rv` and `stdlib/git_driver/refspec.rv`
+share the fetch/push distinction and destination expansion. A matching
+push (colon alone) has two empty names. A fetch with no target keeps a
+null pointer. For shorthands prefer branches, then tags, then `refs/`.
+Always start the destination independently, even when the last branch
+probe failed. Run `python3 tests/library/git_http.py` and
+`python3 tools/contracts.py stdlib.git_build stdlib.git --stage 2`.
+
+`core/git/git_settings.rv` is compiled into both Git readers. Keep its
+callbacks independent of the SDK. `git_config_events.rv` tracks original
+line spans for edits and preserves each key's spelling. The native
+adapter in `stdlib/git_driver/lines.rv` only lends terminated strings to
+each callback. Verify `stdlib.git_build`, `stdlib.git` and
+`python3 tests/library/git_http.py` for both configuration paths.
+
+`core/git/git_signatures.rv` reads byte ranges for Git identities and
+resolves individual environment fields before configuration. Only an
+absent `user.email` allows `EMAIL`. An approximate date keeps the shared
+local offset. `stdlib/git_driver/signatures.rv` owns heap and pool copies
+separately. Run `stdlib.git_build`, `python3 tests/sdk/git_layout.py` and
+`python3 tests/library/git_http.py` to check parsing, layout and linkage.
+
+`core/git/git_date_parse.rv` uses one time observation per query and
+shares `git_date_words.rv` and `civil_calendar.rv` with reflog selection.
+An approximate date leaves the caller's offset untouched. Only the clock
+and conversion through the platform timezone cross the calendar adapter
+in `stdlib/git_driver/calendar.rv`. Test `stdlib.git_build`, `stdlib.git`
+and `python3 tests/library/git_http.py` for calendar and linked behavior.
+
 `core/git/git_trailers.rv` selects the last eligible message paragraph
 before a patch or old conflicts list. Check generated sign-offs against
 the mixed paragraph threshold before parsing the values. The adapter
@@ -2206,6 +2261,15 @@ Run `python3 tools/contracts.py compiler.driver_json --stage 2`.
 - `compiler/deferred_reads.rv` merges named fields and projections in constraint order. `Graph::defer_read` reserves a new direct edge, and `infer_types` enumerates unresolved projections in increasing order. Neither queue may be reordered. `replay_deferred` owns the links during the pass. Extend them for terms added by the resolver before forwarding a result through the target variable. `linked_type` in `compiler/inference.rv` follows both borrowed graph slices and RustV lists. A missing member retires its edge, while a blocked field keeps its slot for the next pass. The Rust seed sorts the combined input independently. Run `python3 tools/contracts.py compiler.deferred_reads compiler.inference --stage 2` and `python3 tests/stages/inference_graphs.py`.
 
 - `compiler/type_hints.rv` filters unsolved names before module display and assembles plain and JSON binding reports. Byte ranges index the original file, columns count Unicode scalars. Keep the independent Rust reader in `bootstrap/type_report.rs` for stage zero. Check `python3 tests/compiler/type_report.py` across all three stages.
+- `compiler/diagnostic_spans.rv` indexes sorted byte ranges for source
+  diagnostics. Reuse `trace_split` for lookup and fall back to the original
+  bytes between tokens. `diagnostic_members` collects failing packages in
+  selection order, including a host requirement from any member. The
+  editor uses `diagnostic_rows` without the `rustv-check-v1` envelope.
+  Compare the seed in `bootstrap/source_diagnostics.rs` with later stages
+  using `python3 tests/stages/source_diagnostics.py` and
+  `python3 tools/contracts.py compiler.diagnostic_spans --stage 2`.
+
 - `compiler/type_diagnostics.rv` reads the interned `TermTable` for hints and errors. Compare symbol slots before visiting the shared argument ranges. `Iterator(0)` displays its item while built-in views hide it. Only solved roots and parameter spellings need parser callbacks. Reserve the 192-node display budget before visiting arguments. Type comparison has no display budget. The compiler chooses the outer record or inner types and checks semicolon removal before suggesting propagation. Verify with `python3 tools/contracts.py compiler.conflict_advice --stage 2` and `python3 tests/stages/source_diagnostics.py`. An edit requires all leaves to be known, while declaration checking skips opaque host leaves. Compare all stages with `python3 tests/stages/inference_holes.py` and `python3 tools/contracts.py compiler.type_diagnostics`.
 
 - `apply_operand` in `compiler/inference.rv` consumes the term, constraint

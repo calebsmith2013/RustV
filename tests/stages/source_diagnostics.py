@@ -195,5 +195,9 @@ struct Boxed(int n);
     assert all(token(r) == "false" for r in rows)
     assert run("--workspace", "--package", "left") == [rows[1]]
     (work / "left/lib.rv").write_text("fn working() -> int { 4 }\n")
+    # A successful member contributes no comma or duplicate diagnostic.
+    assert run("--workspace") == [rows[0]]
+    (work / "right/lib.rv").write_text("fn working() -> int { 5 }\n")
+    run("--workspace", ok=True)
     run("--workspace", "--package", "left", ok=True)
 print("Structured diagnostics passed source ranges, Unicode, related declarations and package selection")

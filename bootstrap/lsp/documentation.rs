@@ -7,10 +7,13 @@ use super::super::scanner;
 use super::protocol::quote;
 use super::{
     super::{check_output, format, launch},
-    index::{Definition, Document, Index, Key},
+    index::Index,
     project::Project,
     reference, workspace, Result,
 };
+#[cfg(not(rv_scanner))]
+use super::index::{Definition, Document, Key};
+#[cfg(not(rv_scanner))]
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -21,6 +24,7 @@ const USAGE: &str =
 const JSON: &str = r#"{"format":"rustv-doc-v1","#;
 pub(super) const HEADER: &str = "<!doctype html>\n<!-- RustV project reference v1 -->\n";
 
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 pub(super) struct TraitLinks {
     pub implements: BTreeSet<String>,
@@ -29,12 +33,10 @@ pub(super) struct TraitLinks {
     pub required_by: BTreeSet<String>,
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) struct Item<'a> {
     pub doc: &'a Document,
     pub def: &'a Definition,
-    #[cfg(rv_scanner)]
-    pub kind: String,
-    #[cfg(not(rv_scanner))]
     pub kind: &'static str,
     pub owner: String,
     pub qualified: String,
@@ -46,11 +48,6 @@ pub(super) struct Item<'a> {
     pub line: usize,
 }
 
-#[cfg(rv_scanner)]
-fn qualify(ns: &str, word: &str) -> String {
-    scanner::rv_editor_qualified(ns.to_owned(), word.to_owned())
-}
-
 #[cfg(not(rv_scanner))]
 pub(super) fn qualify(ns: &str, word: &str) -> String {
     if ns.is_empty() {
@@ -58,15 +55,6 @@ pub(super) fn qualify(ns: &str, word: &str) -> String {
     } else {
         format!("{ns}.{word}")
     }
-}
-
-#[cfg(rv_scanner)]
-fn owner(index: &Index, doc: &Document, def: &Definition) -> Option<(String, bool)> {
-    scanner::rv_reference_owner(
-        def.key.clone(),
-        || index.public(doc, def),
-        |key| index.find(&key).map(|(_, parent)| parent.public),
-    )
 }
 
 #[cfg(not(rv_scanner))]
@@ -79,57 +67,6 @@ fn owner(index: &Index, doc: &Document, def: &Definition) -> Option<(String, boo
     let record = ty.split("::").next()?;
     let (_, item) = index.find(&Key::v_Item(ns.clone(), record.into()))?;
     Some((qualify(ns, ty), item.public && index.public(doc, def)))
-}
-
-#[cfg(rv_scanner)]
-fn items<'a>(index: &'a Index, root: &Path, private: bool) -> Result<Vec<Item<'a>>> {
-    let sources = index.owned.iter().map(|path| (path, &index.files[path])).collect::<Vec<_>>();
-    let rows = scanner::rv_reference_index(
-        private,
-        sources.len() as u64,
-        |i| {
-            let (path, doc) = sources[i as usize];
-            let relative = path.strip_prefix(root).ok()
-                .or_else(|| path.file_name().map(Path::new))
-                .and_then(Path::to_str)
-                .ok_or("expected a UTF-8 source filename")?;
-            let file = if cfg!(windows) { relative.replace('\\', "/") } else { relative.to_owned() };
-            Ok((doc.namespace.clone(), file, doc.definitions.len() as u64))
-        },
-        |i, j| {
-            let doc = sources[i as usize].1;
-            let def = &doc.definitions[j as usize];
-            (def.kind as u64, def.name.clone(), def.kind == 6 && doc.associated(def))
-        },
-        |i, j| {
-            let doc = sources[i as usize].1;
-            owner(index, doc, &doc.definitions[j as usize])
-        },
-    )?;
-    let mut result = Vec::with_capacity(rows.as_slice().len());
-    for row in rows.into_vec() {
-        let doc = sources[row.p_document as usize].1;
-        let def = &doc.definitions[row.p_definition as usize];
-        let contract = match doc.contracts.get(&def.index).and_then(|&pos| index.resolve(doc, pos)) {
-            Some(Key::v_Item(ns, ty)) => qualify(&ns, &ty),
-            _ => String::new(),
-        };
-        result.push(Item {
-            doc,
-            def,
-            kind: row.p_kind,
-            qualified: row.p_qualified,
-            id: row.p_id,
-            owner: row.p_owner,
-            contract,
-            links: TraitLinks::default(),
-            public: row.p_visible,
-            file: row.p_file,
-            line: doc.lines.human(&doc.text, doc.offset(def.index)).0,
-        });
-    }
-    link_traits(index, &mut result);
-    Ok(result)
 }
 
 #[cfg(not(rv_scanner))]
@@ -217,41 +154,6 @@ fn items<'a>(index: &'a Index, root: &Path, private: bool) -> Result<Vec<Item<'a
 // Read the implementation headers themselves. A marker trait or an impl
 // using only defaults has no method declaration from which to infer a link.
 // Both ends must be in the selected project and visibility level.
-#[cfg(rv_scanner)]
-fn link_traits(index: &Index, items: &mut [Item<'_>]) {
-    let mut implementations = Vec::new();
-    for path in &index.owned {
-        let doc = &index.files[path];
-        for (name, pos) in &doc.implementations {
-            if let Some(Key::v_Item(ns, ty)) = doc.key(*pos) {
-                implementations.push((qualify(&doc.namespace, name), qualify(&ns, &ty)));
-            }
-        }
-    }
-    let symbols = items.iter().map(|i| (i.def.kind as u64, i.qualified.clone())).collect();
-    let edges = scanner::rv_reference_edges(
-        scanner::RvList::new(symbols),
-        scanner::RvList::new(implementations),
-        |i| {
-            let item = &items[i as usize];
-            scanner::RvList::new(item.doc.parents(item.def).0.into_iter()
-                .map(|(ns, name)| qualify(&ns, &name)).collect())
-        },
-    );
-    for (i, j, inherited) in edges.into_vec() {
-        let (i, j) = (i as usize, j as usize);
-        let child = items[i].qualified.clone();
-        let parent = items[j].qualified.clone();
-        if inherited {
-            items[i].links.supertraits.insert(parent);
-            items[j].links.required_by.insert(child);
-        } else {
-            items[i].links.implements.insert(parent);
-            items[j].links.implemented_by.insert(child);
-        }
-    }
-}
-
 #[cfg(not(rv_scanner))]
 fn link_traits(index: &Index, items: &mut [Item<'_>]) {
     let types: BTreeMap<_, _> = items
@@ -294,22 +196,8 @@ fn link_traits(index: &Index, items: &mut [Item<'_>]) {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) type Modules = BTreeMap<String, String>;
-
-#[cfg(rv_scanner)]
-fn modules(items: &[Item<'_>]) -> Modules {
-    scanner::rv_reference_modules(
-        items.len() as u64,
-        |i| {
-            let doc = items[i as usize].doc;
-            (doc.namespace.clone(), doc.uri.clone())
-        },
-        |i| items[i as usize].doc.definitions.iter()
-            .find(|d| d.kind == 2 && !d.docs.is_empty())
-            .map(|d| d.docs.clone())
-            .unwrap_or_default(),
-    ).into_vec().into_iter().collect()
-}
 
 #[cfg(not(rv_scanner))]
 fn modules(items: &[Item<'_>]) -> Modules {
@@ -332,24 +220,6 @@ fn modules(items: &[Item<'_>]) -> Modules {
         }
     }
     summaries
-}
-
-#[cfg(rv_scanner)]
-fn json(name: &str, private: bool, items: &[Item<'_>], modules: &Modules) -> String {
-    scanner::rv_reference_json(
-        JSON.to_owned(),
-        name.to_owned(),
-        private,
-        reference::rows(items),
-        scanner::RvList::new(modules.iter().map(|(ns, docs)| (ns.clone(), docs.clone())).collect()),
-        |i| {
-            let item = &items[i as usize];
-            let required = item.def.kind == 6 && item.doc.word(item.def.limit) == ";";
-            (scanner::RvList::new(item.def.params.clone()), required)
-        },
-        |i, alias| reference::local(&items[i as usize], &alias),
-        |i, kind| reference::related(&items[i as usize], kind),
-    )
 }
 
 #[cfg(not(rv_scanner))]
@@ -496,10 +366,93 @@ fn load(paths: &[OsString]) -> Result<(PathBuf, String, Project, Option<workspac
     Ok((root, name, project, manifest))
 }
 
+#[cfg(rv_scanner)]
+fn render(index: &Index, root: &Path, name: &str, private: bool, data: bool) -> Result<String> {
+    use scanner::{rv_ReferenceDetail, rv_ReferenceOutput::*, rv_ReferenceSource, RvList};
+    let sources = index.owned.iter().map(|path| (path, &index.files[path])).collect::<Vec<_>>();
+    let rows = scanner::rv_reference_index(
+        private,
+        sources.len() as u64,
+        |i| {
+            let (path, doc) = sources[i as usize];
+            let relative = path.strip_prefix(root).ok()
+                .or_else(|| path.file_name().map(Path::new))
+                .and_then(Path::to_str)
+                .ok_or("expected a UTF-8 source filename")?;
+            let file = if cfg!(windows) { relative.replace('\\', "/") } else { relative.to_owned() };
+            Ok((doc.namespace.clone(), file, doc.definitions.len() as u64))
+        },
+        |i, j| {
+            let doc = sources[i as usize].1;
+            let def = &doc.definitions[j as usize];
+            (def.kind as u64, def.name.clone(), def.kind == 6 && doc.associated(def))
+        },
+        |i, j| {
+            let doc = sources[i as usize].1;
+            let def = &doc.definitions[j as usize];
+            scanner::rv_reference_owner(
+                def.key.clone(),
+                || index.public(doc, def),
+                |key| index.find(&key).map(|(_, parent)| parent.public),
+            )
+        },
+    )?;
+    let documents = sources.iter().map(|(_, doc)| rv_ReferenceSource {
+        p_namespace: doc.namespace.clone(),
+        p_uri: doc.uri.clone(),
+        p_count: doc.definitions.len() as u64,
+        p_imports: scanner::RvMap::from(doc.imports.clone()),
+        p_implementations: RvList::new(doc.implementations.iter()
+            .map(|(name, pos)| (name.clone(), doc.key(*pos))).collect()),
+    }).collect();
+    let output = scanner::rv_reference_generate(
+        JSON.to_owned(), name.to_owned(), private, data, RvList::new(documents), rows,
+        |i, j| {
+            let doc = sources[i as usize].1;
+            let def = &doc.definitions[j as usize];
+            rv_ReferenceDetail {
+                p_symbol: def.kind as u64,
+                p_name: def.name.clone(),
+                p_signature: def.detail.clone(),
+                p_notes: def.docs.clone(),
+                p_line: doc.lines.human(&doc.text, doc.offset(def.index)).0 as u64,
+                p_contract: doc.contracts.get(&def.index).and_then(|&pos| index.resolve(doc, pos)),
+            }
+        },
+        |i, j| {
+            let doc = sources[i as usize].1;
+            RvList::new(doc.parents(&doc.definitions[j as usize]).0)
+        },
+        |i, j| {
+            let def = &sources[i as usize].1.definitions[j as usize];
+            (def.kind as u64, def.docs.clone())
+        },
+        |i, j| {
+            let doc = sources[i as usize].1;
+            let def = &doc.definitions[j as usize];
+            (RvList::new(def.params.clone()), doc.word(def.limit).to_owned())
+        },
+    );
+    Ok(match output {
+        v_Data(json) => json,
+        v_Page(count, contents) => reference::frame(count as usize, contents),
+    })
+}
+
+#[cfg(not(rv_scanner))]
+fn render(index: &Index, root: &Path, name: &str, private: bool, data: bool) -> Result<String> {
+    let items = items(index, root, private)?;
+    let summaries = modules(&items);
+    Ok(if data {
+        json(name, private, &items, &summaries)
+    } else {
+        reference::html(name, private, &items, &summaries)
+    })
+}
+
 pub(super) fn snapshot(paths: &[OsString]) -> Result<String> {
     let (root, name, project, _) = load(paths)?;
-    let items = items(&project.index, &root, false)?;
-    Ok(json(&name, false, &items, &modules(&items)))
+    render(&project.index, &root, &name, false, true)
 }
 
 struct Options {
@@ -559,13 +512,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         return Ok(());
     };
     let (root, name, project, manifest) = load(&paths)?;
-    let items = items(&project.index, &root, private)?;
-    let summaries = modules(&items);
-    let content = if data {
-        json(&name, private, &items, &summaries)
-    } else {
-        reference::html(&name, private, &items, &summaries)
-    };
+    let content = render(&project.index, &root, &name, private, data)?;
     if stdout {
         print!("{content}");
         return Ok(());

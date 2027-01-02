@@ -1582,7 +1582,7 @@ call	io.read_chunk_detailed	FP---	-
 call	io.read_exact	FP---	-
 call	io.read_line	FP-WB	-
 call	io.read_remaining	FP---	-
-call	io.read_stdin	FP---	-
+call	io.read_stdin	FP-W-	-
 call	io.read_until	FP---	-
 call	io.read_up_to	FP---	-
 call	io.save_file	FP-WB	-

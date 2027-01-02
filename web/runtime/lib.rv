@@ -188,7 +188,12 @@ pub mod io {
 
     /// Read one UTF-8 line or return end of input without waiting for the host.
     pub async fn rv_read_line() -> result<option<text>, text> {
-        ok(web::read_line())
+        web::read_line()
+    }
+
+    /// Read up to limit bytes from the same cursor as read_line.
+    pub async fn rv_read_stdin(int limit) -> result<std::sync::Arc<[u8]>, text> {
+        ok(web::read_stdin(limit))
     }
 
     /// Append text without a line break, subject to the shared worker allowance.

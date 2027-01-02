@@ -43,6 +43,46 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Allocation sizes](../../core/git/git_allocation.rv) are checked before
+the [client callbacks](allocation.rv) run. Counted ranges keep embedded
+zero bytes. Bounded string copies stop at the first NUL. Startup preserves
+callbacks installed by the application.
+
+[Allocation pools](../../core/git/git_pool.rv) round byte requests and
+record strides to pointer alignment. The [page owner](pool.rv) uses the
+client allocator. Earlier pointers stay valid as the pool grows. Clearing
+a pool releases all its pages and keeps its item size.
+
+[Mailmaps](../../core/git/git_mailmap.rv) match identities by address
+and optional name. Later sources replace a matching key. The
+[client adapter](mailmap.rv) reads the working file, a configured blob
+and an extra file in that order. A bare repository uses the blob at
+HEAD by default.
+
+[Refspec parsing](../../core/git/git_refspec.rv) shares the byte rules
+for remote configuration and network transfers. A push can copy its
+source name or select a revision. Fetch exclusions have no destination.
+The [client adapter](refspec.rv) owns the strings in each rule and
+resolves short names against the advertised reference list.
+
+[Configuration callbacks](../../core/git/git_config_events.rv) retain the
+physical byte ranges needed to edit a file, including continued lines.
+The [standalone settings reader](../../core/git/git_config.rv) uses the
+same [lexical rules](../../core/git/git_settings.rv) for quotes, keys,
+comments and escapes. A bare key and an empty value remain distinct.
+
+[Commit and tag signatures](../../core/git/git_signatures.rv) preserve
+the original name and email bytes and the sign of a zero time offset.
+Author and committer overrides share a clock reading and fall back to
+repository settings. The [adapter](signatures.rv) owns their allocations
+and hands both identities to the caller only after both succeed.
+
+[Git dates](../../core/git/git_date_parse.rv) accept object headers,
+numeric and named dates, and relative calendar expressions. The reflog
+reader shares [duration and zone names](../../core/git/git_date_words.rv).
+The [clock adapter](calendar.rv) consults the local timezone and the CRT
+for daylight transitions. Mail dates use English names in every locale.
+
 [Commit trailers](../../core/git/git_trailers.rv) preserve byte offsets
 and order across repeated keys and continuations. The [adapter](buffers.rv)
 allocates the selected paragraph and a single array of key and value pointers.

@@ -1,0 +1,298 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the identity bytes with the allocator chosen by the Git caller.
+// Parsed signatures can be embedded in another object or owned outright.
+use super::allocation::rustv_git__calloc as git__calloc;
+use super::allocation::rustv_git__substrdup as git__substrdup;
+use super::{calendar,git__allocator,primitives};
+use super::strings::{rustv_git_str_init,rustv_git_str_dispose,rustv_git_str_put,rustv_git_str_puts};
+use super::super::buffers::Output;
+use std::ffi::{c_char,c_int,c_void,CStr};
+use std::mem::{offset_of,size_of};
+use std::ptr;
+
+#[repr(C)]
+#[derive(Clone,Copy,Default,PartialEq)]
+struct GitWhen { i64 time, c_int offset, c_char sign }
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Signature { *mut u8 name, *mut u8 email, GitWhen when }
+
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<GitWhen>() == 16);
+    assert!(offset_of!(GitWhen, time) == 0);
+    assert!(offset_of!(GitWhen, offset) == 8);
+    assert!(offset_of!(GitWhen, sign) == 12);
+    assert!(size_of::<Signature>() == 32);
+    assert!(offset_of!(Signature, name) == 0);
+    assert!(offset_of!(Signature, email) == 8);
+    assert!(offset_of!(Signature, when) == 16);
+};
+
+unsafe extern "C" {
+    // Hold configuration strings steady while reading both keys.
+    fn git_repository_config_snapshot(*mut *mut c_void out, *mut c_void repo) -> c_int;
+    // Borrow a configuration value for the lifetime of the snapshot.
+    fn git_config_get_string(*mut *const u8 out, *const c_void config, *const u8 key) -> c_int;
+    // Release the snapshot and its strings.
+    fn git_config_free(*mut c_void config);
+    // Read a single environment variable into the supplied output.
+    fn git__getenv(*mut Output out, *const u8 key) -> c_int;
+    // Record a parse failure in the client's error state.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+    // Save the current error while checking the fallback email.
+    fn git_error_save(*mut *mut c_void out) -> c_int;
+    // Discard the missing-setting error when the fallback succeeds.
+    fn git_error_free(*mut c_void error);
+    // Restore the missing-setting error after a failed fallback.
+    fn git_error_restore(*mut c_void error) -> c_int;
+}
+
+// Invalid parsed headers have a distinct status from invalid new input.
+fn invalid(String reason, c_int status) -> c_int {
+    let message=format!("failed to parse signature - {reason}\0");
+    unsafe { git_error_set_str(3,message.as_ptr().cast()); }
+    status
+}
+
+// Free only heap signatures. Pool copies are reclaimed with their pool.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature_free(*mut Signature sig) {
+    if sig.is_null() { return; }
+    unsafe {
+        (git__allocator.free)((*sig).name.cast());
+        (git__allocator.free)((*sig).email.cast());
+        (git__allocator.free)(sig.cast());
+    }
+}
+
+// No fields become visible until both copies succeed.
+unsafe fn fields(*mut Signature out, &[u8] name, &[u8] email, GitWhen when) -> c_int {
+    let a=unsafe { git__substrdup(name.as_ptr(),name.len()) };
+    if a.is_null() { return -1; }
+    let b=unsafe { git__substrdup(email.as_ptr(),email.len()) };
+    if b.is_null() { unsafe { (git__allocator.free)(a.cast()); } return -1; }
+    unsafe { out.write(Signature { name:a,email:b,when }); }
+    0
+}
+
+// Allocate one complete identity and roll back a partial allocation.
+unsafe fn create(*mut *mut Signature out, &[u8] name, &[u8] email, GitWhen when) -> c_int {
+    let sig=unsafe { git__calloc(1,size_of::<Signature>()) }.cast::<Signature>();
+    if sig.is_null() { return -1; }
+    if unsafe { fields(sig,name,email,when) }<0 {
+        unsafe { (git__allocator.free)(sig.cast()); }
+        return -1;
+    }
+    unsafe { out.write(sig); }
+    0
+}
+
+// Validate and trim each field before taking a copy.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature_new(*mut *mut Signature out, *const u8 name, *const u8 email,
+                                                 i64 time, c_int offset) -> c_int {
+    if out.is_null() || name.is_null() || email.is_null() { return -1; }
+    unsafe { out.write(ptr::null_mut()); }
+    let a=unsafe { CStr::from_ptr(name.cast()).to_bytes() };
+    let b=unsafe { CStr::from_ptr(email.cast()).to_bytes() };
+    let span=match primitives::rv__git_person_new(a.len() as u64,b.len() as u64,
+        |second,i| (if second { b } else { a })[i as usize] as u64) {
+        Ok(span) => span,
+        Err(reason) => return invalid(reason,-1),
+    };
+    let when=GitWhen { time,offset,sign:if offset<0 { 45 } else { 43 } };
+    unsafe { create(out,&a[span.p_first as usize..span.p_name_end as usize],
+        &b[span.p_email as usize..span.p_email_end as usize],when) }
+}
+
+// Duplication preserves the exact contents of parsed and partial headers.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature_dup(*mut *mut Signature out, *const Signature source) -> c_int {
+    let Some(sig)=(unsafe { source.as_ref() }) else { return 0; };
+    if out.is_null() || sig.name.is_null() || sig.email.is_null() { return -1; }
+    unsafe { create(out,CStr::from_ptr(sig.name.cast()).to_bytes(),CStr::from_ptr(sig.email.cast()).to_bytes(),sig.when) }
+}
+
+// Pool pointers must never reach the heap deallocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature__pdup(*mut *mut Signature out, *const Signature source, *mut c_void pool) -> c_int {
+    let Some(sig)=(unsafe { source.as_ref() }) else { return 0; };
+    if out.is_null() || pool.is_null() || sig.name.is_null() || sig.email.is_null() { return -1; }
+    let copy=unsafe { super::pool::rustv_git_pool_mallocz(pool.cast(),size_of::<Signature>()) }.cast::<Signature>();
+    if copy.is_null() { return -1; }
+    let name=unsafe { super::pool::rustv_git_pool_strdup(pool.cast(),sig.name) };
+    if name.is_null() { return -1; }
+    let email=unsafe { super::pool::rustv_git_pool_strdup(pool.cast(),sig.email) };
+    if email.is_null() { return -1; }
+    unsafe {
+        copy.write(Signature { name,email,when:sig.when });
+        out.write(copy);
+    }
+    0
+}
+
+// Read exactly one bounded commit or tag header.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature__parse(*mut Signature out, *mut *const u8 cursor,
+    *const u8 end, *const u8 header, c_char terminator) -> c_int {
+    if out.is_null() || cursor.is_null() { return -1; }
+    unsafe { out.write(Signature::default()); }
+    let base=unsafe { *cursor };
+    if base.is_null() || end<base { return -1; }
+    let bytes=unsafe { std::slice::from_raw_parts(base,end as usize-base as usize) };
+    let prefix=if header.is_null() { None } else { Some(unsafe { CStr::from_ptr(header.cast()).to_bytes() }) };
+    let span=match primitives::rv__git_person_parse(bytes.len() as u64,terminator as u8 as u64,
+        prefix.map(|p| p.len() as u64),|i| prefix.unwrap()[i as usize] as u64,|i| bytes[i as usize] as u64) {
+        Ok(span) => span,
+        Err(reason) => return invalid(reason,-21),
+    };
+    let when=GitWhen { time:span.p_stamp,offset:span.p_offset as c_int,sign:span.p_sign as c_char };
+    let status=unsafe { fields(out,&bytes[span.p_first as usize..span.p_name_end as usize],
+        &bytes[span.p_email as usize..span.p_email_end as usize],when) };
+    if status==0 { unsafe { cursor.write(base.wrapping_add(span.p_next as usize)); } }
+    status
+}
+
+// The caller supplies a single terminated line without a header prefix.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature_from_buffer(*mut *mut Signature out, *const u8 line) -> c_int {
+    if out.is_null() || line.is_null() { return -1; }
+    unsafe { out.write(ptr::null_mut()); }
+    let sig=unsafe { git__calloc(1,size_of::<Signature>()) }.cast::<Signature>();
+    if sig.is_null() { return -1; }
+    let mut cursor=line;
+    let end=unsafe { line.add(CStr::from_ptr(line.cast()).to_bytes().len()) };
+    let status=unsafe { rustv_git_signature__parse(sig,&mut cursor,end,ptr::null(),0) };
+    if status<0 { unsafe { (git__allocator.free)(sig.cast()); } }
+    else { unsafe { out.write(sig); } }
+    status
+}
+
+// Only the suffix is formatted text. Copy names and addresses as bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature__writebuf(*mut Output out, *const u8 header, *const Signature source) {
+    let Some(sig)=(unsafe { source.as_ref() }) else { return; };
+    if out.is_null() { return; }
+    let text=primitives::rv__git_person_suffix(sig.when.time,sig.when.offset.into(),sig.when.sign as u8 as u64);
+    unsafe {
+        if !header.is_null() && rustv_git_str_puts(out,header)<0 { return; }
+        if rustv_git_str_puts(out,sig.name)<0 || rustv_git_str_put(out,b" <".as_ptr(),2)<0 { return; }
+        if rustv_git_str_puts(out,sig.email)<0 { return; }
+        rustv_git_str_put(out,text.as_ptr(),text.len());
+    }
+}
+
+// Compare the full timestamp, including the sign of zero.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature__equal(*const Signature left, *const Signature right) -> bool {
+    let (Some(a),Some(b))=(unsafe { (left.as_ref(),right.as_ref()) }) else { return false; };
+    if a.when!=b.when { return false; }
+    unsafe { CStr::from_ptr(a.name.cast())==CStr::from_ptr(b.name.cast()) &&
+        CStr::from_ptr(a.email.cast())==CStr::from_ptr(b.email.cast()) }
+}
+
+// Ask the platform for the current wall clock and local offset once.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature_now(*mut *mut Signature out, *const u8 name, *const u8 email) -> c_int {
+    let Some((stamp,offset))=calendar::signature_time() else { return -1; };
+    unsafe { rustv_git_signature_new(out,name,email,stamp,offset) }
+}
+
+// The caller wants to keep the original missing-setting diagnostic if
+// the legacy EMAIL environment variable is also absent.
+unsafe fn variable(*mut Output out, *const u8 key, bool fallback) -> c_int {
+    if !fallback { return unsafe { git__getenv(out,key) }; }
+    let mut saved=ptr::null_mut();
+    unsafe {
+        git_error_save(&mut saved);
+        let status=git__getenv(out,key);
+        if status<0 { git_error_restore(saved); } else { git_error_free(saved); }
+        status
+    }
+}
+
+// Borrow configuration strings only for the lifetime of the snapshot.
+// Environment buffers remain alive until the two chosen fields are copied.
+unsafe fn identity(*mut *mut Signature out, *mut c_void repo, bool committer,
+                   Option<(i64,c_int)> defaults) -> c_int {
+    let mut config=ptr::null_mut();
+    let status=unsafe { git_repository_config_snapshot(&mut config,repo) };
+    if status<0 { return status; }
+    let keys=[b"user.name\0".as_ptr(),b"user.email\0".as_ptr()];
+    let vars=if committer {
+        [b"GIT_COMMITTER_NAME\0".as_ptr(),b"GIT_COMMITTER_EMAIL\0".as_ptr(),b"GIT_COMMITTER_DATE\0".as_ptr()]
+    } else {
+        [b"GIT_AUTHOR_NAME\0".as_ptr(),b"GIT_AUTHOR_EMAIL\0".as_ptr(),b"GIT_AUTHOR_DATE\0".as_ptr()]
+    };
+    let mut names=[ptr::null();2];
+    let mut values:[Output;3]=std::array::from_fn(|_| Output { data:ptr::null_mut(),capacity:0,size:0 });
+    for value in &mut values { unsafe { rustv_git_str_init(value,0); } }
+    let (mut status,selected)=primitives::rv__git_person_inputs(defaults.is_some(),
+        |i| unsafe {
+            if i==3 { variable(&mut values[1],b"EMAIL\0".as_ptr(),true) }
+            else { variable(&mut values[i as usize],vars[i as usize],false) }
+        },
+        |i| unsafe { git_config_get_string(&mut names[i as usize],config,keys[i as usize]) });
+    if status==0 {
+        for i in 0..2 {
+            if selected&(1<<i)!=0 { names[i]=values[i].data; }
+        }
+        if let Some((mut stamp,mut offset))=defaults {
+            if selected&4!=0 {
+                status=unsafe { calendar::rustv_git_date_offset_parse(&mut stamp,&mut offset,values[2].data) };
+            }
+            if status==0 { status=unsafe { rustv_git_signature_new(out,names[0],names[1],stamp,offset) }; }
+        } else {
+            status=unsafe { rustv_git_signature_now(out,names[0],names[1]) };
+        }
+    }
+    unsafe { git_config_free(config); }
+    for value in &mut values { unsafe { rustv_git_str_dispose(value); } }
+    status
+}
+
+// Repository defaults deliberately ignore any environment override.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature_default(*mut *mut Signature out, *mut c_void repo) -> c_int {
+    if out.is_null() || repo.is_null() { return -1; }
+    unsafe { identity(out,repo,false,None) }
+}
+
+// Resolve both requested signatures at the same instant. If the second
+// fails, release the first and its two strings before returning.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_signature_default_from_env(*mut *mut Signature author,
+    *mut *mut Signature committer, *mut c_void repo) -> c_int {
+    if repo.is_null() { return -1; }
+    let Some(now)=calendar::signature_time() else { return -1; };
+    let mut signatures=[ptr::null_mut();2];
+    let status=primitives::rv__git_person_pair(!author.is_null(),!committer.is_null(),
+        |second| unsafe { identity(&mut signatures[second as usize],repo,second,Some(now)) });
+    unsafe {
+        if status<0 {
+            for sig in signatures { rustv_git_signature_free(sig); }
+        } else {
+            if !author.is_null() { author.write(signatures[0]); }
+            if !committer.is_null() { committer.write(signatures[1]); }
+        }
+    }
+    status
+}
+
+
+// Resolve only the identity and retain the original sign, including -0000.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_resolve_signature(*mut *mut Signature out,
+        *const super::Vector map, *const Signature source) -> c_int {
+    let Some(sig)=(unsafe { source.as_ref() }) else { return 0; };
+    let mut name=ptr::null();
+    let mut email=ptr::null();
+    let status=unsafe { super::mailmap::rustv_git_mailmap_resolve(&mut name,&mut email,map,sig.name,sig.email) };
+    if status<0 { return status; }
+    let result=unsafe { rustv_git_signature_new(out,name,email,sig.when.time,sig.when.offset) };
+    if result==0 { unsafe { (**out).when.sign=sig.when.sign; } }
+    result
+}

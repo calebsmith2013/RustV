@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared by the configuration reader and the bundled Git client. Keep
+// offsets in the original bytes. A refname need not be valid UTF-8.
+use std bytes as buf;
+
+eq struct _GitRefspec(int first, int last, option<int> target, bool pattern, bool matching);
+
+// A single star is allowed across the whole name. Only the first
+// component can begin with a caret. Leading dots and .lock suffixes
+// are checked per component even in the shorthand forms.
+fn _git_spec_name(int first, int end, mut bool star, fn(int) -> int read) -> bool {
+    if first>=end || read(end-1)==46 { return false; }
+    let mut start=first;
+    let mut last=0;
+    for i in first..end+1 {
+        if i==end || read(i)==47 {
+            if start==i { return false; }
+            if i-start>=5 && read(i-5)==46 && read(i-4)==108 && read(i-3)==111 &&
+               read(i-2)==99 && read(i-1)==107 { return false; }
+            start=i+1;
+            last=0;
+            continue;
+        }
+        let c=read(i);
+        if i==first && c==94 { continue; }
+        if c<=32 || c==127 || c==126 || c==94 || c==58 || c==92 || c==63 || c==91 { return false; }
+        if c==46 && (i==start || last==46) { return false; }
+        if c==123 && last==64 { return false; }
+        if c==42 {
+            if !star { return false; }
+            star=false;
+        }
+        last=c;
+    }
+    true
+}
+
+// The final colon separates the two sides. A push may name an arbitrary
+// revision on the left when a non-pattern destination is explicit.
+// An omitted push destination copies the source. A fetch leaves it unset.
+fn _git_spec_parse(int length, bool fetch, fn(int) -> int read) -> option<_GitRefspec> {
+    let first=if length>0 && read(0)==43 { 1 } else { 0 };
+    let mut last=length;
+    let mut left=false;
+    let mut right=false;
+    for i in first..length {
+        let c=read(i);
+        if c==58 {
+            last=i;
+            left=left || right;
+            right=false;
+        } else if c==42 { right=true; }
+    }
+    let split=last<length;
+    if !split { left=right; }
+    let negative=first<last && read(first)==94;
+    if split {
+        if left!=right || (left && negative) { return none(); }
+        if last+1==length {
+            if !fetch {
+                if first!=last { return none(); }
+                return some(_GitRefspec(first,last,some(length),false,true));
+            }
+        } else if !_git_spec_name(last+1,length,left,read) { return none(); }
+    } else if left && fetch && !negative { return none(); }
+    if first==last {
+        if !fetch && !split { return none(); }
+    } else if (fetch || !split || left) && !_git_spec_name(first,last,left,read) {
+        return none();
+    }
+    let mut target=none::<int>();
+    if split && last+1<length { target=some(last+1); }
+    else if !fetch { target=some(first); }
+    some(_GitRefspec(first,last,target,left,false))
+}
+
+// The matcher has already checked the two fixed pieces. Refuse an
+// overlapping capture or a negative fetch rule with no destination.
+fn _git_spec_capture(int from, int to, int size,
+                     fn(int) -> int source, fn(int) -> int target) -> option<(int,int,int)> {
+    let mut prefix=0;
+    while prefix<from && source(prefix)!=42 { prefix+=1; }
+    if prefix==from || from-1>size { return none(); }
+    let mut split=0;
+    while split<to && target(split)!=42 { split+=1; }
+    if split==to { return none(); }
+    some((prefix,size-(from-1),split))
+}
+
+// Expand only shorthand names. Preserve the bundled client's precedence
+// when several advertised heads match the same short name.
+fn _git_spec_expand(bytes name, bool destination, fn(bytes) -> bool advertised) -> bytes {
+    if buf.starts_with(name,b"refs/") { return name; }
+    if destination {
+        if buf.starts_with(name,b"remotes/") { return buf.concat(b"refs/",name); }
+        return buf.concat(b"refs/heads/",name);
+    }
+    for prefix in [b"refs/heads/",b"refs/tags/",b"refs/"] {
+        let candidate=buf.concat(prefix,name);
+        if advertised(candidate) { return candidate; }
+    }
+    name
+}

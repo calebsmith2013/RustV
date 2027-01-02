@@ -215,13 +215,19 @@ def generate_native(work, translate, profile, prepare_importer):
     translate("git_lines", [ROOT / "stdlib/git_driver/lines.rv"], "project", "lower")
     translate("git_filters", [ROOT / "stdlib/git_driver/filters.rv"], "project", "lower")
     translate("git_oid", [ROOT / "stdlib/git_driver/oid.rv"], "project", "lower")
+    translate("git_allocation", [ROOT / "stdlib/git_driver/allocation.rv"], "project", "lower")
+    translate("git_pool", [ROOT / "stdlib/git_driver/pool.rv"], "project", "lower")
+    translate("git_mailmap", [ROOT / "stdlib/git_driver/mailmap.rv"], "project", "lower")
+    translate("git_refspec", [ROOT / "stdlib/git_driver/refspec.rv"], "project", "lower")
+    translate("git_signatures", [ROOT / "stdlib/git_driver/signatures.rv"], "project", "lower")
+    translate("git_calendar", [ROOT / "stdlib/git_driver/calendar.rv"], "project", "lower")
     translate("git_strings", [ROOT / "stdlib/git_driver/strings.rv"], "project", "lower")
     translate("git_buffers", [ROOT / "stdlib/git_driver/buffers.rv"], "project", "lower")
     translate("git_stream", [ROOT / "stdlib/git_driver/stream.rv"], "project", "lower")
     translate("rustv_git_build", [ROOT / "tools/git_build.rv"], "project", "lower")
     translate("git_build", [core_source("native_tools"), core_source("git_build")], "emit-sync", "--inline")
     translate("git_http", [core_source("git_http")], "emit-sync", "--slices")
-    translate("git_bytes", [core_source(name) for name in ("utf8_decode", "git_wildmatch", "git_text", "git_varint", "git_sort", "git_queue", "git_zstream", "git_delta", "git_delta_write", "git_runs", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers")],
+    translate("git_bytes", [core_source(name) for name in ("utf8_decode", "git_wildmatch", "git_text", "git_varint", "git_sort", "git_queue", "git_zstream", "git_delta", "git_delta_write", "git_runs", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "civil_calendar", "git_date_words", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation")],
               "emit-sync", "--inline")
     translate("git_zlib", [core_source(name) for name in
                             ("checksum", "deflate", "inflate", "zlib_read", "zlib_write")], "emit-sync", "--slices")

@@ -66,6 +66,7 @@ fn test_native_kernel_frame() -> result<unit> {
             let checked = (flags&4)!=0;
             let (prefix,suffix) = native_kernel_frame(catalog,png,photo,checked);
             test.equal(text_contains(prefix,"// RustV kernel sources verified\n"),checked);
+            test.expect(text_contains(prefix,"rv_to_int,"),"widen fixed-width integers in kernels");
             test.expect(text_contains(prefix,"rv_bool_then_some};\n"),"kernel prelude");
             let mut want = "";
             if png { want+="\npub type Png = rv_Png;\npub type PngSpace = rv_PngSpace;"; }

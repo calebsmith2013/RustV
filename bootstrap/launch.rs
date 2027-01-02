@@ -106,8 +106,8 @@ Run programs and export to the web
   rustv1 run [-O] [--tasks FILE] [--record FILE.json | --replay FILE.json] PROJECT [-- ARG...]
   rustv1 preview [-O] [--replay FILE.json] [--frame N] PROJECT -o IMAGE.png [-- ARG...]
   rustv1 web [--playground] [--controls TEXT] [--replay FILE.json] PROJECT -o GAME.html [-- ARG...]
-  rustv1 web [--playground] --console PROJECT -o REPORT.html [-- ARG...]
-  rustv1 web [--console] PROJECT -o APP.wasm
+  rustv1 web [--playground] --console [-O] PROJECT -o REPORT.html [-- ARG...]
+  rustv1 web [--console [-O]] PROJECT -o APP.wasm
 
 PROJECT can be a directory with main.rv or one or more source files.
 The core SDK can create, type-check and test Lantern games.
@@ -121,6 +121,7 @@ With --playground, export a project using the offline manual in site/
 next to rustv1 or in RUSTV_DOCS. The HTML includes source and embedded files.
 Compiled web builds need the Lantern Web target. HTML includes any replay.
 Use --console for text programs with arguments and standard input.
+Add -O to optimize a compiled standalone console at link time.
 
 Compile
   rustv1 check [--lib] PROJECT

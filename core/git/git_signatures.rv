@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Git identity fields may contain bytes in a legacy encoding. Keep the
+// original spelling for both fields and the sign of a zero UTC offset.
+struct _GitPerson(int first, int name_end, int email, int email_end, int next,
+                  i64 stamp, i64 offset, int sign);
+
+// Trim only punctuation recognized by Git at the edges of each field.
+fn _git_person_trim(int c) -> bool {
+    c<=32 || c==44 || c==58 || c==59 || c==60 || c==62 || c==34 || c==92 || c==39
+}
+
+// Locate the unquoted interior without allocating a temporary buffer.
+fn _git_person_span(mut int first, mut int end, fn(int) -> int read) -> (int,int) {
+    while first<end && _git_person_trim(read(first)) { first+=1; }
+    while end>first && _git_person_trim(read(end-1)) { end-=1; }
+    (first,end)
+}
+
+// New signatures must have nonempty names and addresses. Reject angle
+// brackets before trimming, even if they would otherwise be discarded.
+fn _git_person_new(int names, int emails, fn(bool,int) -> int read) -> result<_GitPerson> {
+    for field in [false,true] {
+        let size = if field { emails } else { names };
+        for i in 0..size {
+            let c = read(field,i);
+            if c==60 || c==62 { return err("Neither `name` nor `email` should contain angle brackets chars."); }
+        }
+    }
+    let (first,last) = _git_person_span(0,names,|i| read(false,i));
+    let (start,end) = _git_person_span(0,emails,|i| read(true,i));
+    if first==last || start==end { return err("Signature cannot have an empty name or email"); }
+    ok(_GitPerson(first,last,start,end,0,0i64,0i64,0))
+}
+
+// Use signed decimal bounds, including the extra negative value. Stop
+// at the first non-digit even when bytes remain in the same header.
+fn _git_person_number(mut int at, int end, bool narrow, fn(int) -> int read) -> option<(int,i64)> {
+    while at<end && _git_line_space(read(at)) { at+=1; }
+    if at==end { return none(); }
+    let negative = read(at)==45;
+    if negative || read(at)==43 { at+=1; }
+    let high = if narrow { 0x7fffffff } else { 0x7fffffffffffffff };
+    let bound = if negative { high+1 } else { high };
+    let (count,magnitude,problem) = _git_line_digits(end-at,10,bound,|i| read(at+i));
+    if problem!=0 || count==0 { return none(); }
+    let value = if negative && magnitude!=0 { bit_cast::<i64>(~(magnitude-1)) } else { bit_cast::<i64>(magnitude) };
+    some((at+count,value))
+}
+
+// Keep the source sign for a questionable -0000 zone. A missing or
+// out-of-range zone leaves the signature's default offset intact.
+fn _git_person_zone(int at, int end, fn(int) -> int read) -> (i64,int) {
+    if at>=end { return (0i64,0); }
+    let sign = read(at);
+    let mut zone = 0i64;
+    if sign==45 || sign==43 {
+        if let some((next,value)) = _git_person_number(at+1,end,true,read) { zone=value; }
+    }
+    let hours = zone/100i64;
+    let minutes = zone%100i64;
+    if hours>14i64 || minutes>59i64 { return (0i64,0); }
+    let offset = hours*60i64+minutes;
+    (if sign==45 { -offset } else { offset },sign)
+}
+
+// A commit or tag reader lends one complete byte range. Use the last
+// pair of delimiters, as old commits may have extra brackets in a name.
+// Only successful reads advance the caller's cursor.
+fn _git_person_parse(int size, int terminator, option<int> prefix, fn(int) -> int expected,
+                     fn(int) -> int read) -> result<_GitPerson> {
+    let mut end = size;
+    if terminator!=0 {
+        for i in 0..size { if read(i)==terminator { end=i; break; } }
+        if end==size { return err("no newline given"); }
+    }
+    let first = option_unwrap_or(prefix,0);
+    if is_some(prefix) && (first>=end || !_git_line_expected(end,first,read,expected)) {
+        return err("expected prefix doesn't match actual");
+    }
+    let mut open = end;
+    let mut close = end;
+    let mut at = end;
+    while at>first {
+        at-=1;
+        let c = read(at);
+        if c==62 && close==end { close=at; }
+        if c==60 { open=at; break; }
+    }
+    if open==end || close==end { return err("malformed e-mail"); }
+    let (a,b) = _git_person_span(first,open,read);
+    let (c,d) = _git_person_span(open+1,close,read);
+    let mut parsed = _GitPerson(a,b,c,d,end+1,0i64,0i64,0);
+    if end-close>2 {
+        let some((next,stamp)) = _git_person_number(close+2,end,false,read) else {
+            return err("invalid Unix timestamp");
+        };
+        parsed.stamp=stamp;
+        let (zone,sign) = _git_person_zone(next+1,end,read);
+        parsed.offset=zone;
+        parsed.sign=sign;
+    }
+    ok(parsed)
+}
+
+// The on-disk timestamp is written as an unsigned 32-bit value. Preserve
+// negative zero even when callers copy a parsed signature into a new object.
+fn _git_person_suffix(i64 stamp, i64 offset, int sign) -> text {
+    let direction = if offset<0i64 || sign==45 { "-" } else { "+" };
+    let minutes = if offset<0i64 { -offset } else { offset };
+    "> "+int_text(bit_cast::<int>(stamp)&0xffffffff)+" "+direction+
+        _git_date_pad(minutes/60i64,2)+_git_date_pad(minutes%60i64,2)+"\n"
+}
+
+// Treat the UTC fields as local wall time to recover the offset at the
+// instant of the signature. Ask the local clock to resolve daylight time.
+fn _git_person_now(i64 stamp, fn(i64,bool) -> option<_GitCivil> expand,
+                   fn(_GitCivil) -> (i64,_GitCivil) local) -> option<i64> {
+    let some(date) = expand(stamp,true) else { return none(); };
+    let mut wall = date;
+    wall.daylight=-1i64;
+    let (epoch,normalized) = local(wall);
+    some((stamp-epoch)/60i64)
+}
+
+// Name and email have independent environment overrides. Only a missing
+// user.email setting may fall back to EMAIL. The date is optional.
+// Report the selected environment values with bits 1, 2 and 4.
+fn _git_person_inputs(bool environment, mut fn(int) -> i32 variable,
+                      mut fn(int) -> i32 setting) -> (i32,int) {
+    let mut selected = 0;
+    for i in 0..2 {
+        if environment && variable(i)==0i32 { selected|=1<<i; continue; }
+        let status = setting(i);
+        if environment && i==1 && status==-3i32 && variable(3)==0i32 { selected|=2; continue; }
+        if status!=0i32 { return (status,0); }
+    }
+    if environment && variable(2)==0i32 { selected|=4; }
+    (0i32,selected)
+}
+
+// Both signatures use the same time observation. Never publish an author
+// when a requested committer could not be read.
+fn _git_person_pair(bool author, bool committer, mut fn(bool) -> i32 make) -> i32 {
+    if !author && !committer { return -1i32; }
+    if author {
+        let status = make(false);
+        if status<0i32 { return status; }
+    }
+    if committer { return make(true); }
+    0i32
+}

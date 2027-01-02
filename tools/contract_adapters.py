@@ -73,6 +73,7 @@ SECRET_MEMORY = "stdlib.secret_memory"
 PKI = "stdlib.pki_types"
 SQLITE_DRIVER = "stdlib/sqlite_driver/lib.rv"
 GIT_EXPORTS = "stdlib.git_exports"
+GIT_CALLS = "tests/contracts/git_calls.rv"
 HISTORY = "stdlib.git_history_host"
 JSON_DIRECT = "stdlib.json_direct"
 JSON_SERDE = "stdlib.json_serde"
@@ -537,6 +538,8 @@ def files(name):
                 kernels.update(SOURCES[adapter].values())
                 kernels.update(f"core/{stem}.rv" for stem in parts)
         return {HOST[name], JSON_API, *SOURCES[name].values(), *JSON_SUPPORT.values(), *kernels}
+    if name == GIT_EXPORTS:
+        return {HOST[name], GIT_CALLS}
     if name == CODECS:
         kernels = {f"core/compression/{stem}.rv" for group in contract_coverage.CODEC_MODULES.values()
                    for stem in group}
@@ -1252,6 +1255,16 @@ def build(work, root, driver, suite, timeout, env, measured):
             "--extern", f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",
             output / f"{stem}.rs", "-o", device)
         flags.extend(["--extern", f"{crate}={device}"])
+    if name == GIT_EXPORTS:
+        # Link the SDK archive, including its own probes. Keep raw pointers
+        # in the test library so the host retains its unsafe-code ban.
+        device = work / "librustv_git_calls.rlib"
+        (work / "git_calls.rs").write_text(lower(GIT_CALLS), encoding="utf-8")
+        run("rustc", "--edition=2021", "--crate-name=rustv_git_calls", "--crate-type=rlib",
+            "--cfg", "rustv_contract", "-Dunsafe-op-in-unsafe-fn", "-C", "overflow-checks=yes",
+            "--extern", f"rustv_git={dependency(sdk, 'rustv_git')}", "-L", sdk, "-L", sdk / "stdlib-deps",
+            "git_calls.rs", "-o", device)
+        flags.extend(["--extern", f"rustv_git_calls={device}"])
     if name == CODECS:
         # Keep the raw C pointers and exported symbols outside the safe host.
         device = work / "librustv_git_fixture.rlib"

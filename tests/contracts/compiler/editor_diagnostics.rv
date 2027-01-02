@@ -171,6 +171,14 @@ fn test_editor_check_edit() -> result<unit> {
         let yes = read("{\"text\":\"雪\",\"includeFix\":true}")?;
         let bad = read("{\"text\":\"雪\",\"includeFix\":null}")?;
         let empty = || none::<int>();
+        let nothing=read("{}")?;
+        test.equal(editor_check_edit(nothing,params,~0,none(),0,empty),err("missing version"));
+        test.equal(editor_check_edit(read("{\"version\":-1}")?,params,~0,none(),0,empty),
+            err("expected unsigned integer"));
+        test.equal(editor_check_edit(doc,read("[]")?,~0,none(),0,empty),err("expected JSON object"));
+        test.equal(editor_check_edit(doc,nothing,~0,none(),0,empty),err("missing text"));
+        let mixed=read("{\"text\":true,\"includeFix\":42}")?;
+        test.equal(editor_check_edit(doc,mixed,~0,none(),0,empty),err("expected JSON string"));
         test.equal(editor_check_edit(doc,bad,~0,none(),0,empty),err("includeFix must be a boolean"));
         test.equal(editor_check_edit(doc,params,~0,none(),0,empty),
             err("open the RustV document before checking an edit"));

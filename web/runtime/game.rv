@@ -59,12 +59,23 @@ pub fn arguments() -> list<PathBuf> {
     STATE.with_borrow(|b| b.options.p_args.as_slice().iter().map(PathBuf::from).collect())
 }
 
-/// Move the cursor into the shared RustV reader and retain only its successor.
-pub fn read_line() -> option<text> {
+/// Move the cursor into the shared reader, including after a line error.
+pub fn read_line() -> result<option<text>, text> {
     STATE.with_borrow_mut(|b| {
-        let (next,line) = messages::rv__web_read(b.stdin.take()?)?;
+        let some((next,line)) = b.stdin.take().and_then(messages::rv__web_read)
+            else { return ok(none()); };
         b.stdin = some(next);
-        some(line)
+        ok(some(line?))
+    })
+}
+
+/// Collect a bounded prefix without asking the host for another file.
+pub fn read_stdin(int limit) -> Arc<[u8]> {
+    STATE.with_borrow_mut(|b| {
+        let some(input) = b.stdin.take() else { return Arc::default(); };
+        let (next,data) = messages::rv__web_take(input,limit);
+        b.stdin = some(next);
+        data
     })
 }
 
@@ -184,7 +195,7 @@ pub fn start<T: WebExit>(impl Future<Output = T> + 'static main, bool console) -
     };
     let invalid_saves = !crate::storage::restore(options.p_saves.take().as_deref());
     STATE.replace(Browser {
-        stdin: some(messages::rv__web_reader(std::mem::take(&mut options.p_stdin))),
+        stdin: some(messages::rv__web_reader(std::mem::take(&mut options.p_stdin), options.p_binary.take())),
         options,
         #[cfg(not(feature = "console-only"))]
         input: some(messages::rv__input_empty()),

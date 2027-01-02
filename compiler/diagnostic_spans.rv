@@ -87,3 +87,63 @@ fn diagnostic_entry(option<text> package, option<text> code, text message, text 
                ",\"location\":", at, ",\"help\":[", text_join(help, ","), "],\"related\":[",
                related, "]}"], "")
 }
+
+// Tokens arrive in source order. Store one contiguous vector of byte
+// ranges per file, with the last token at a repeated start taking priority.
+// The host compares borrowed spellings without copying their contents.
+fn diagnostic_ranges(int count, int size, fn(int) -> int start,
+                     fn(int,int) -> option<int> spelling, fn(int) -> int read) -> list<(int,int)> {
+    let mut spans = list<(int,int)>();
+    for i in 0..count {
+        let at = start(i);
+        let next = if i+1<count { start(i+1) } else { size };
+        if next==at && i+1<count { continue; }
+        let end = diagnostic_end(at,next,spelling(i,at),read);
+        push(spans,(at,end));
+    }
+    spans
+}
+
+// A missing token can indicate a scanner failure or a note in whitespace.
+// Resolve it against the original bytes, never the next token in the file.
+fn diagnostic_stop(list<(int,int)> spans, int at, fn(int) -> int read) -> int {
+    let i = trace_split(list_len(spans),at,|slot| spans[slot].0);
+    if i<list_len(spans) && spans[i].0==at { return spans[i].1; }
+    diagnostic_fallback(at,read)
+}
+
+// The language server also requests rows without the command envelope.
+// Render a failure exactly once even if it has no source location.
+fn diagnostic_rows(list<text> entries, option<text> package, option<text> failure,
+                   fn(text) -> text quote) -> text {
+    if list_len(entries)!=0 { return text_join(entries,","); }
+    if let some(message) = failure {
+        return diagnostic_entry(package,none(),message,"null","",quote);
+    }
+    ""
+}
+
+// Check every selected workspace member, including those after a failure.
+// Preserve package order and host requirements from successful checks.
+fn diagnostic_members(int count, mut fn(int) -> (bool,bool,text) visit) -> (bool,text,result<unit>) {
+    let mut host = false;
+    let mut failed = false;
+    let mut rows = list<text>();
+    for i in 0..count {
+        let (passed,required,entries) = visit(i);
+        host=host || required;
+        if !passed {
+            failed=true;
+            if entries!="" { push(rows,entries); }
+        }
+    }
+    let status: result<unit> = if failed { err("workspace check failed") } else { ok(()) };
+    (host,text_join(rows,","),status)
+}
+
+// Host requirements are independent of the outcome of a source check.
+fn diagnostic_report(bool passed, bool host, text entries) -> text {
+    let status = if passed { "true" } else { "false" };
+    let required = if host { ",\"requires\":[\"host\"]" } else { "" };
+    text_join(["{\"format\":\"rustv-check-v1\",\"ok\":",status,",\"diagnostics\":[",entries,"]",required,"}"],"")
+}

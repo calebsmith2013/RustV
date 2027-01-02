@@ -641,7 +641,7 @@ Integrity	compiler.graphs	test_edit_session	compiler.edit_state compiler.edit_se
 Integrity	compiler.graphs	test_edit_snapshot	compiler.edit_snapshot compiler.edit_interface	Preserve original header offsets, hidden dependencies, empty methods and external inputs across snapshots
 Integrity	compiler.graphs	test_edit_declarations	compiler.edit_definition compiler.edit_declarations compiler.edit_changes	Keep modifiers and delimiters stable, follow generic record members and reject changes to declaration sets
 Input	compiler.graphs	test_edit_headers	compiler.edit_headers	Match top-level functions and owned methods without assuming source order or accepting duplicates
-Integrity	compiler.graphs	test_edit_reuse	compiler.edit_reuse	Invalidate transitive callers across snapshots, including old members and implicit iteration
+Integrity	compiler.graphs	test_edit_reuse	compiler.edit_names compiler.edit_reuse	Invalidate transitive callers across snapshots, including old members and implicit iteration
 Limits	compiler.graphs	test_compiler_stale_dependencies	compiler.dependent_bodies	Reconsider every body if a changed node or a reachable dependency is out of range
 Integrity	compiler.graphs	test_layout_index	compiler.layout_site compiler.layout_index	Assign declaration-order slots to records, variants and aliases and reject duplicate names
 Input	compiler.graphs	test_layout_rules	compiler.layout_rules compiler.layout_index	Propagate inline and indirect use independently through generic fields and unknown declarations
@@ -701,6 +701,8 @@ Integrity	compiler.task_report	test_compiler_task_identity	compiler.task_summary
 Integrity	compiler.task_report	test_compiler_task_wait	compiler.task_wait	Report elapsed wait time and show occupancy only for bounded queues.
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
+Limits	compiler.diagnostic_spans	test_compiler_diagnostic_ranges	compiler.diagnostic_ranges compiler.diagnostic_stop	Find normalized tokens, repeated starts and multibyte notes in sorted source ranges
+Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_members	compiler.diagnostic_rows compiler.diagnostic_members compiler.diagnostic_report	Keep workspace member order and host requirements while emitting fallback errors exactly once
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
 Input	compiler.entrypoints	test_compiler_program_mode	compiler.native_program compiler.native_source compiler.native_headers	Check standalone sources with and without a main, library tests and hosted entry points
 Input	compiler.entrypoints	test_compiler_native_imports	compiler.command_module compiler.native_headers	Check worker selection in both kits, partial imports and SDK path detection
@@ -1705,6 +1707,7 @@ Limits	stdlib.tokenizer	test_tokenizer_prefix_edges	tokenizer.decode tokenizer.d
 Integrity	stdlib.hash	test_hash_vectors	hash.blake3 hash.derive_key hash.digest hash.equal hash.keyed hash.output hash.update	Match published BLAKE3 vectors across input splits and check output windows against the reference bytes
 Integrity	stdlib.hash	test_hash_parallel_files	hash.derive_key hash.pool hash.digest hash.mapped hash.read hash.output hash.update	Compare streamed and mapped files with the same bytes in memory at block boundaries and reject missing files
 Integrity	stdlib.hash	test_hash_equal_buffers	hash.equal	Compare empty, split, lengthened and changed buffers in both orders
+Integrity	stdlib.hash	test_hash_checksums	hash.adler32 hash.adler32_append hash.crc32 hash.crc32_append	Match independent zlib checksums across short inputs, tail lengths and reduction boundaries
 Integrity	stdlib.hash	test_hash_snapshots	hash.adler32 hash.adler32_append hash.crc32 hash.crc32_append hash.digest hash.output hash.update	Compare split and whole checksums and preserve the original digest snapshot
 Integrity	stdlib.file_workers	test_file_workers	encoding.sha1 encoding.sha256 encoding.hex	Compare flushed and whole-buffer output and require a stopped worker to report a closed request or reply queue
 Limits	stdlib.hash	test_hash_output_windows	hash.blake3 hash.derive_key hash.digest hash.equal hash.keyed hash.output hash.update	Check key length, output windows at the last byte and rejection beyond the output budget
@@ -2554,6 +2557,8 @@ Limits	compiler.project_manifest	test_program_group_limits	compiler._manifest_de
 Input	compiler.project_manifest	test_program_host_limits	compiler._manifest_host compiler._manifest_source_key compiler.program_manifest	Require a host before host-only settings, validate source arrays and retain the original relative path
 Integrity	compiler.project_manifest	test_project_manifest_archive	compiler.archived_manifest	Accept numbered archive folders and reject a second dependency with a changed prefix, suffix or length
 Limits	compiler.project_manifest	test_archived_manifest_limits	compiler.archived_manifest	Check required package fields, ordinary manifest errors and all four ASCII digits of an archived dependency
+Integrity	compiler.project_lock	test_lock_inputs	compiler.lock_inputs	Deduplicate dependency names, preserve literal aliases and omit root resources and fixtures
+Limits	compiler.project_lock	test_lock_input_errors	compiler.lock_inputs	Stop on the first path, source, token or embedded file error in declaration order
 Limits	compiler.project_lock	test_lock_path_limits	compiler.lock_relative compiler.lock_existing	Check the first invalid path element, preserve interior spaces and reject every truncated lock header
 Integrity	compiler.project_lock	test_lock_contents	compiler.lock_contents compiler.lock_existing	Keep binding and file rows in order and normalize a recognized CRLF lock
 Limits	compiler.project_lock	test_lock_read_limits	compiler.lock_contents compiler._lock_first compiler.lock_change	Stop at the first read error and distinguish replacements, ordering changes and missing final newlines
@@ -2963,6 +2968,7 @@ Integrity	compiler.reference_index	test_reference_api	compiler.reference_api com
 Integrity	compiler.reference_index	test_reference_owner	compiler.reference_owner	Respect parent visibility for methods, variants and compound field owners.
 Integrity	compiler.reference_index	test_reference_index	compiler.reference_kind compiler.reference_index	Keep project visibility, duplicate IDs, kind selection and stable output order.
 Integrity	compiler.reference_index	test_reference_graph	compiler.reference_edges compiler.reference_modules	Resolve marker traits and aggregate each module source once.
+Integrity	compiler.reference_index	test_reference_generate	compiler.reference_contract compiler.reference_links compiler.reference_summary compiler.reference_local compiler.reference_generate	Match visible source positions, imports, marker traits and direct parents in HTML and JSON.
 Integrity	compiler.reference_index	test_reference_rows	compiler.reference_imports compiler.reference_names compiler.reference_truth compiler.reference_row	Preserve local imports, JSON field order, flags, required methods and relation lists.
 Integrity	compiler.reference_index	test_reference_json	compiler.reference_json	Emit module summaries and visible declarations in the project reference snapshot.
 Integrity	compiler.editor_features	test_editor_references	compiler.editor_references compiler.editor_reference_declaration compiler.editor_highlights	Keep highlights ordered and exclude declarations unless the request explicitly includes them.
@@ -3088,7 +3094,7 @@ Integrity	compiler.preview_files	test_preview_page	compiler.preview_page	Verify 
 Integrity	compiler.preview_files	test_preview_reply	compiler.web_payload compiler.preview_error compiler.preview_reply	Keep binary data out of the HTML template and serialize sample, error and live test replies in wire order
 Integrity	compiler.web_options	test_web_compiled_target	compiler.web_target compiler.web_presentation	Choose a text or graphical target from resolved imports and installed components
 Limits	compiler.web_options	test_web_compiled_command	compiler.web_backend compiler.web_application	Check compiled browser entry isolation, target options and memory bounds
-Integrity	compiler.web_options	test_web_settings	compiler.web_switches compiler.web_presentation compiler.web_fields	Check console and replay compatibility, raw output and editor field order
+Integrity	compiler.web_options	test_web_settings	compiler.web_sources compiler.web_switches compiler.web_presentation compiler.web_fields	Check console and replay compatibility, raw output and editor field order
 Limits	compiler.web_options	test_web_values	compiler.web_arguments compiler.web_controls compiler.web_replay	Bound argument text, joining spaces, controls and replay bytes before encoding
 Limits	compiler.web_options	test_web_attachments	compiler.web_source_size compiler.web_file_key compiler.web_attachments	Bound the player inputs and reject aliased names and file or directory collisions before encoding
 Integrity	compiler.web_options	test_web_page	compiler.web_compiler compiler.web_page	Validate standalone player slots and the embedded compiler alphabet before filling the page
@@ -3112,6 +3118,7 @@ Integrity	compiler.benchmark_reports	test_bench_report	compiler.timing_settings 
 Integrity	stdlib.compression	test_xz_interchange	compression.xz compression.unxz	Read independent XZ streams, check integrity fields and apply one output budget to concatenated streams
 Limits	stdlib.compression	test_xz_round_trip	compression.xz compression.unxz	Exercise LZMA2 coding and stored chunks at size boundaries and reject damaged input
 Integrity	stdlib.raster_jpeg	test_jpeg_quality	raster.encode_jpeg raster.encode raster.decode	Compare explicit JPEG quality with the default and check quantization and quality bounds
+Limits	stdlib.tensor	test_tensor_f32_row_boundaries	tensor.valid_image3x3_f32 tensor.conv3x3_rows_f32 tensor.channel_mean_f32 tensor.channel_spline_f32	Match whole and split filters, means and spline bits around output block and coefficient cache limits
 Integrity	stdlib.tensor	test_tensor_f32_rows	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32 tensor.conv2d	Match three filter layouts and split row jobs with general convolution
 Limits	stdlib.tensor	test_tensor_f32_errors	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32	Reject invalid shapes, layouts, nonfinite inputs and overflowing dot products
 Integrity	stdlib.tensor	test_tensor_f32_activations	tensor.channel_mean_f32 tensor.channel_spline_f32 tensor.channel_spline_backward_f32 tensor.leaky_relu_f32	Compare each slope derivative to the output on its unit basis and check channel order and nonfinite values

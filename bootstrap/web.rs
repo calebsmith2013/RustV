@@ -15,7 +15,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const USAGE: &str = "usage: rustv1 web [--playground] [--console | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console] PROJECT -o APP.wasm";
+const USAGE: &str = "usage: rustv1 web [--playground] [--console [-O] | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console [-O]] PROJECT -o APP.wasm";
 pub(super) const MODULES: &[&str] = &[
     "algorithms", "arduino", "atlas", "autodiff", "bigdecimal", "binary", "buffer", "bytes",
     "calendar", "case", "cbor", "collections", "color", "compression", "crc", "cron", "crypto",
@@ -204,6 +204,7 @@ fn compile(
     work: &Work,
     out: &Path,
     options: &mut WebInputs,
+    #[cfg(rv_scanner)] optimized: bool,
 ) -> Result<(Vec<u8>, PathBuf)> {
     let mut libraries = Libraries {
         ownership,
@@ -282,6 +283,20 @@ fn compile(
     if let [(_, source)] = inputs.as_slice() {
         options.use_starter_hint(source);
     }
+    // The backend parses its arguments as UTF-8, including generated
+    // input and remap paths. Keep the final rename beside the user's
+    // output and move only the private compiler files when needed.
+    let scratch;
+    let work = if work.0.to_str().is_some() {
+        work
+    } else {
+        let root = std::env::temp_dir();
+        if root.to_str().is_none() {
+            return Err("web builds need a UTF-8 temporary directory for the compiler".into());
+        }
+        scratch = Work::new(&root)?;
+        &scratch
+    };
     let input = work.0.join("game.rs");
     fs::write(&input, &code).map_err(|e| e.to_string())?;
     let binary = work.0.join("game.wasm");
@@ -312,7 +327,7 @@ fn compile(
     };
     libraries.assets.stage(&work.0, &mut command)?;
     #[cfg(rv_scanner)]
-    command.args(scanner::rv_web_backend(standalone, options.console).as_slice());
+    command.args(scanner::rv_web_backend(standalone, options.console, optimized)?.as_slice());
     #[cfg(not(rv_scanner))]
     {
         if standalone {
@@ -381,14 +396,13 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     let controls = option(&mut args, "--controls")?;
     let replay = option(&mut args, "--replay")?.map(PathBuf::from);
     #[cfg(rv_scanner)]
-    let (console, playground) = {
-        let count = |key: &str| args.iter().filter(|s| *s == key).count() as u64;
-        let flags = scanner::rv_web_switches(
-            count("--console"), count("--playground"), raw,
-            controls.is_some(), replay.is_some(), !program_args.is_empty(),
+    let (console, playground, optimized) = {
+        let words = args.iter().map(|arg| arg.to_str().unwrap_or("").to_owned()).collect();
+        let (console, playground, optimized, files) = scanner::rv_web_sources(
+            scanner::RvList::new(words), raw, controls.is_some(), replay.is_some(), !program_args.is_empty(),
         )?;
-        args.retain(|s| s != "--console" && s != "--playground");
-        flags
+        args = files.as_slice().iter().map(|&i| args[i as usize].clone()).collect();
+        (console, playground, optimized)
     };
     #[cfg(not(rv_scanner))]
     let (console, playground) = {
@@ -457,7 +471,10 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let staging = Work::new(parent)?;
-    let (wasm, target) = compile(&sources, ownership, kit, &sdk.with_file_name("backend"), &staging, &out, &mut extras)?;
+    let (wasm, target) = compile(
+        &sources, ownership, kit, &sdk.with_file_name("backend"), &staging, &out, &mut extras,
+        #[cfg(rv_scanner)] optimized,
+    )?;
     let file = staging.0.join("output");
     let mut result = fs::File::create(&file).map_err(|e| e.to_string())?;
     if raw {

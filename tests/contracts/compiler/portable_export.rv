@@ -172,6 +172,10 @@ fn test_export_tree_limits() -> result<unit> {
         let failure = |i,selected| err("listing stopped");
         test.equal(sdk_export_tree(0,false,folder,install,failure),err("listing stopped"));
         test.equal(sdk_export_tree(0,false,|i| err("unreadable"),install,failure),err("unreadable"));
+        let entry=|i,selected| ok(some((1,"runtime")));
+        test.equal(sdk_export_tree(0,true,|i| ok(SdkExportKind::Other("link")),install,entry),
+            err("expected a regular SDK file: link"));
+        test.equal(sdk_export_tree(0,true,folder,|i,dir| err("child full"),entry),err("child full"));
         test.equal(sdk_export_tree(0,true,|i| err("missing"),install,
             |i,selected| ok(some((1,"runtime")))),err("missing"));
         ok(())
