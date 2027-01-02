@@ -291,7 +291,7 @@
 ### Changed
 
 - [F32 image filters](docs/api/tensor.md#apply-f32-filters-to-image-rows) append output in small blocks. Channel means use local accumulators and channel splines can reuse widened slopes. The operations retain the previous F32 rounding order and storage limits.
-- The [streaming checksums](docs/api/hash.md) used by PNG, ZIP and gzip process four bytes at a time for CRC-32 and borrow each block once for Adler-32.
+- The [streaming checksums](docs/api/hash.md) used by PNG, ZIP and gzip process four bytes at a time for CRC-32 and borrow each block once for Adler-32. Their contract check retains fixed zlib vectors and exercises generated update splits.
 - Decode hexadecimal and Base64 text directly into a byte buffer. Large model files and image uploads use less temporary memory. Invalid inputs keep their previous errors and byte offsets.
 - [RustV Studio](docs/studio.md) aligns files with folders in Explorer, keeps extensions visible on long names and groups the path above the editor. Review gives F5 a separate key label. The Problems badge shows the project total even when the list is filtered.
 - The [README](README.md), manual and exported web players share the [RustV logo](docs/assets/mark.svg). The [Studio logo](tools/ide/rustv-studio.svg) pairs a mint V with a play button in the R. Look for it on the project home button and in the window switcher.

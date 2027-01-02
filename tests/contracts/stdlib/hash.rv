@@ -150,7 +150,15 @@ fn test_hash_checksums() -> result<unit> {
             test.equal(hash.adler32_append(hash.adler32(left),right),adler);
         }
     }
-    ok(())
+    trials(|n| {
+        let (size,crc,adler) = vectors[n%list_len(vectors)];
+        let split = draw(n,0)%(size+1);
+        let left = data[..split];
+        let right = data[split..size];
+        test.equal(hash.crc32_append(hash.crc32(left),right),crc);
+        test.equal(hash.adler32_append(hash.adler32(left),right),adler);
+        ok(())
+    })
 }
 
 fn test_hash_snapshots() -> result<unit> {
