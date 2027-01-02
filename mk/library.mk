@@ -254,7 +254,7 @@ COMPRESSION_SOURCES := core/compression/checksum.rv core/compression/deflate.rv 
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
 
-GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv core/git/git_vector.rv core/git/git_lines.rv core/git/git_filters.rv core/git/git_oid.rv core/git/git_buffers.rv core/git/git_strings.rv core/git/git_codecs.rv core/git/git_escape.rv core/git/git_trailers.rv core/time/civil_calendar.rv core/git/git_date_words.rv core/git/git_date_parse.rv core/git/git_signatures.rv core/git/git_settings.rv core/git/git_config_events.rv core/git/git_refspec.rv core/git/git_mailmap.rv core/git/git_pool.rv core/git/git_allocation.rv core/git/git_runtime.rv core/git/git_index_map.rv core/git/git_options.rv
+GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv core/git/git_vector.rv core/git/git_lines.rv core/git/git_filters.rv core/git/git_oid.rv core/git/git_buffers.rv core/git/git_strings.rv core/git/git_codecs.rv core/git/git_escape.rv core/git/git_trailers.rv core/time/civil_calendar.rv core/git/git_date_words.rv core/git/git_date_parse.rv core/git/git_signatures.rv core/git/git_settings.rv core/git/git_config_events.rv core/git/git_refspec.rv core/git/git_mailmap.rv core/git/git_pool.rv core/git/git_allocation.rv core/git/git_runtime.rv core/git/git_index_map.rv core/git/git_options.rv core/git/git_values.rv
 build/git_bytes.rs: $(GIT_BYTES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(GIT_BYTES))
 
@@ -369,8 +369,9 @@ build/git_allocation.rs: stdlib/git_driver/allocation.rv
 build/git_lifetime.rs: stdlib/git_driver/lifetime.rv
 build/git_index_map.rs: stdlib/git_driver/index_map.rv
 build/git_options.rs: stdlib/git_driver/options.rv
+build/git_values.rs: stdlib/git_driver/values.rv
 build/rustv_git_build.rs: tools/git_build.rv
-PACKAGE_ADAPTERS += build/rustv_git.rs build/git_vector.rs build/git_lines.rs build/git_filters.rs build/git_oid.rs build/git_buffers.rs build/git_strings.rs build/git_calendar.rs build/git_signatures.rs build/git_refspec.rs build/git_mailmap.rs build/git_pool.rs build/git_allocation.rs build/git_lifetime.rs build/git_index_map.rs build/git_options.rs build/rustv_git_build.rs
+PACKAGE_ADAPTERS += build/rustv_git.rs build/git_vector.rs build/git_lines.rs build/git_filters.rs build/git_oid.rs build/git_buffers.rs build/git_strings.rs build/git_calendar.rs build/git_signatures.rs build/git_refspec.rs build/git_mailmap.rs build/git_pool.rs build/git_allocation.rs build/git_lifetime.rs build/git_index_map.rs build/git_options.rs build/git_values.rs build/rustv_git_build.rs
 build/rustv_sqlite.rs: stdlib/sqlite_driver/lib.rv
 build/sqlite_system.rs: stdlib/sqlite_driver/system.rv
 build/rustv_sqlite_build.rs: tools/sqlite_build.rv

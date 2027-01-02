@@ -8,8 +8,7 @@ use std::ffi::{c_char,c_int,c_uint,c_void,CStr};
 use std::ptr;
 use std::sync::atomic::{AtomicIsize,Ordering,fence};
 
-#[repr(C)]
-struct Entry { *const c_char name, *const c_char value }
+use super::values::Entry;
 
 unsafe extern "C" {
     // The entry stays live until the caller releases it.

@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -79,6 +79,17 @@ fn test_git_build_options() -> result<unit> {
                      "git_proxy_options_dispose=rustv_git_proxy_options_dispose",
                      "git_trace_set=rustv_git_trace_set",
                      "git_trace__data=rustv_git_trace__data",
+                     "git_config_list_new=rustv_git_config_list_new",
+                     "git_config_list_dup_entry=rustv_git_config_list_dup_entry",
+                     "git_config_list_dup=rustv_git_config_list_dup",
+                     "git_config_list_incref=rustv_git_config_list_incref",
+                     "git_config_list_free=rustv_git_config_list_free",
+                     "git_config_list_append=rustv_git_config_list_append",
+                     "git_config_list_get=rustv_git_config_list_get",
+                     "git_config_list_get_unique=rustv_git_config_list_get_unique",
+                     "git_config_list_iterator_new=rustv_git_config_list_iterator_new",
+                     "git_config_list_entry_free=rustv_git_config_list_entry_free",
+                     "git_config_list_add_string=rustv_git_config_list_add_string",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1444,6 +1455,42 @@ fn test_git_build_repository_settings() -> result<unit> {
             test.equal((err,result,hits),(0i32,7i32,1));
         }
         test.equal(seen,if result==7i32 { [7i32] } else { list<i32>() });
+        ok(())
+    })
+}
+
+fn test_git_build_value_lists() -> result<unit> {
+    trials(|n| {
+        let index=_git_value_index();
+        let key=if n%2==0 { b"core.filemode" } else { hex"61622eff" };
+        test.equal(_git_value_lookup(index,key,false),(-3i32,0));
+        let (first,prior)=_git_value_append(index,key,false);
+        test.equal(prior,none());
+        test.equal(_git_value_lookup(first,key,true),(0i32,0));
+        let (second,absent)=_git_value_append(first,b"Core.filemode",true);
+        test.equal(absent,none());
+        test.equal(_git_value_lookup(second,b"Core.filemode",false),(0i32,1));
+        test.equal(_git_value_lookup(second,b"Core.filemode",true),(-1i32,1));
+        let (third,one)=_git_value_append(second,key,true);
+        let (last,two)=_git_value_append(third,key,n%3==0);
+        test.equal((one,two),(some(0),some(2)));
+        test.equal(_git_value_lookup(last,key,true),(-1i32,0));
+        test.equal(_git_value_lookup(last,key,false),(0i32,3));
+        test.equal(_git_value_lookup(third,key,true),(-1i32,0));
+        test.equal(_git_value_lookup(second,key,true),(0i32,0));
+        test.equal(last.count,4);
+        let length=draw(n,2)%36;
+        let fail=draw(n,1)%(length+2);
+        let mut calls=0;
+        let status=_git_value_copy(length,|i| {
+            test.equal(_git_value_next(length,i),(0i32,i+1));
+            test.equal(i,calls);
+            calls+=1;
+            if i==fail { -5i32 } else { 0i32 }
+        });
+        test.equal((status,calls),if fail<length { (-5i32,fail+1) } else { (0i32,length) });
+        test.equal(_git_value_next(length,length),(-31i32,length));
+        test.equal(_git_value_next(length,MAX_INT),(-31i32,MAX_INT));
         ok(())
     })
 }

@@ -1260,9 +1260,66 @@ unsafe fn check_proxy_options() {
     }
 }
 
+// Compare repeated keys with an included value. Drop both lists while
+// the iterator still holds the copied rows and their source paths.
+unsafe fn check_config_values() {
+    #[repr(C)]
+    struct Entry {
+        *const u8 name, *const u8 value, *const u8 backend, *const u8 origin,
+        u32 depth, c_int level,
+    }
+    extern "C" {
+        fn rustv_git_config_list_new(*mut *mut c_void out) -> c_int;
+        fn rustv_git_config_list_dup_entry(*mut c_void list,*const Entry source) -> c_int;
+        fn rustv_git_config_list_dup(*mut *mut c_void out,*mut c_void list) -> c_int;
+        fn rustv_git_config_list_get(*mut *mut Entry out,*mut c_void list,*const u8 key) -> c_int;
+        fn rustv_git_config_list_get_unique(*mut *mut Entry out,*mut c_void list,*const u8 key) -> c_int;
+        fn rustv_git_config_list_iterator_new(*mut *mut c_void out,*mut c_void list) -> c_int;
+        fn rustv_git_config_list_free(*mut c_void list);
+        fn git_config_next(*mut *mut Entry out,*mut c_void iterator) -> c_int;
+        fn git_config_iterator_free(*mut c_void iterator);
+    }
+    unsafe {
+        let mut list=null_mut();
+        let mut copy=null_mut();
+        let mut item=null_mut();
+        let mut cursor=null_mut();
+        assert_eq!(rustv_git_config_list_new(&mut list),0);
+        let key=b"a.\xff\0".as_ptr();
+        let mut row=Entry { name:key, value:std::ptr::null(), backend:b"file\0".as_ptr(),
+            origin:b"config\0".as_ptr(), depth:1, level:5 };
+        assert_eq!(rustv_git_config_list_get(&mut item,list,key),-3);
+        assert_eq!(rustv_git_config_list_dup_entry(list,&row),0);
+        assert_eq!(rustv_git_config_list_get_unique(&mut item,list,key),-1);
+        git_error_clear();
+        row.depth=0;
+        row.value=b"last\0".as_ptr();
+        assert_eq!(rustv_git_config_list_dup_entry(list,&row),0);
+        assert_eq!(rustv_git_config_list_get_unique(&mut item,list,key),-1);
+        git_error_clear();
+        assert_eq!(rustv_git_config_list_get(&mut item,list,key),0);
+        assert_eq!(CStr::from_ptr((*item).value.cast()).to_bytes(),b"last");
+        assert_eq!(rustv_git_config_list_dup(&mut copy,list),0);
+        assert_eq!(rustv_git_config_list_iterator_new(&mut cursor,copy),0);
+        rustv_git_config_list_free(copy);
+        rustv_git_config_list_free(list);
+        assert_eq!(git_config_next(&mut item,cursor),0);
+        assert!((*item).value.is_null() && (*item).depth==1);
+        let first=(*item).name;
+        let file=(*item).origin;
+        assert_eq!(git_config_next(&mut item,cursor),0);
+        assert_eq!((*item).name,first);
+        assert_eq!((*item).origin,file);
+        assert_eq!(CStr::from_ptr(file.cast()).to_bytes(),b"config");
+        assert_eq!(git_config_next(&mut item,cursor),-31);
+        git_config_iterator_free(cursor);
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
         check_proxy_options();
+        check_config_values();
         check_index_map();
         check_lifetime();
         check_patterns();

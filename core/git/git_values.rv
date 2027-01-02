@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A file, an in-memory backend and a snapshot share these rules. Keep
+// all rows for iteration. A normal lookup returns the most recent row.
+eq struct _GitValueHead(int position, bool repeated, bool included);
+eq struct _GitValueIndex(map<bytes,_GitValueHead> names, int count);
+
+// A new list has no entries or interned names.
+fn _git_value_index() -> _GitValueIndex {
+    _GitValueIndex(map<bytes,_GitValueHead>(),0)
+}
+
+// A repeated key shares storage with its first occurrence. Never merge
+// its value or its origin with the value and origin of an earlier row.
+fn _git_value_append(mut _GitValueIndex index, bytes key, bool included) -> (_GitValueIndex,option<int>) {
+    let mut previous=none::<int>();
+    if let some(old)=map_get(index.names,key) { previous=some(old.position); }
+    put(index.names,key,_GitValueHead(index.count,is_some(previous),included));
+    index.count+=1;
+    (index,previous)
+}
+
+// File writes require one value in this file. Duplicates have priority
+// over the include-depth check, even when the last row was included.
+fn _git_value_lookup(_GitValueIndex index, bytes key, bool unique) -> (i32,int) {
+    let some(row)=map_get(index.names,key) else { return (-3i32,0); };
+    if unique {
+        if row.repeated { return (-1i32,0); }
+        if row.included { return (-1i32,1); }
+    }
+    (0i32,row.position)
+}
+
+// Stop on the first failed copy and let the caller release the partial
+// list. A failed copy must never look like a complete snapshot.
+fn _git_value_copy(int count, mut fn(int) -> i32 copy_row) -> i32 {
+    for i in 0..count {
+        let status=copy_row(i);
+        if status<0i32 { return status; }
+    }
+    0i32
+}
+
+// End-of-iteration is distinct from a missing entry.
+fn _git_value_next(int count, int position) -> (i32,int) {
+    if position>=count { return (-31i32,position); }
+    (0i32,position+1)
+}

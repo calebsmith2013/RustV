@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Configuration lists](../../core/git/git_values.rv) retain every value
+in file order. Reads select the last value. A write requires a single
+entry from the file being edited. The [list adapter](values.rv) keeps
+keys and source paths alive while any entry or iterator refers to them.
+
 [Repository settings](../../core/git/git_options.rv) resolve the fifteen
 cached keys, including platform line endings and abbreviation lengths.
 The [adapter](options.rv) keeps the configured allocator for proxy URLs

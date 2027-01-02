@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_values.rv` indexes raw key bytes and retains the position
+of the latest value. Duplicate and included keys cannot be updated as
+a single file entry. Never share owned strings between list copies.
+`stdlib/git_driver/values.rv` retains the source list for each iterator
+and releases partial snapshots on allocation failure. Run the
+`stdlib.git_build` and `stdlib.git_exports` contracts.
+
 `core/git/git_options.rv` maps configuration keys and selects native
 line endings, proxy versions and valid trace callbacks. Numeric widths
 take precedence over Boolean abbreviations. Cache only successful reads.

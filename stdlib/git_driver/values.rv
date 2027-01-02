@@ -1,0 +1,256 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Private Git entry pointers must stay stable for as long as the list
+// is retained. RustV indexes the rows by the original byte strings.
+use super::{git__allocator,git_error_set_oom,primitives};
+use super::allocation::{rustv_git__calloc,rustv_git__strdup};
+use primitives::{rv__GitValueIndex as Index,rv__git_value_index};
+use std::ffi::{c_char,c_int,c_uint,c_void,CStr};
+use std::mem::{offset_of,size_of};
+use std::ptr::{self,null_mut};
+use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+
+#[repr(C)]
+#[derive(Copy,Clone)]
+pub(super) struct Entry {
+    pub *const c_char name,
+    pub *const c_char value,
+    pub *const c_char backend_type,
+    pub *const c_char origin_path,
+    pub c_uint include_depth,
+    pub c_int level,
+}
+#[repr(C)]
+pub(super) struct Row {
+    pub Entry entry,
+    unsafe extern "C" fn(*mut Row) free,
+    *mut Values owner,
+}
+type Next = unsafe extern "C" fn(*mut *mut Row,*mut Iterator) -> c_int;
+#[repr(C)]
+pub(super) struct Iterator {
+    *mut c_void backend,
+    c_uint flags,
+    Next next,
+    unsafe extern "C" fn(*mut Iterator) free,
+    *mut Values owner,
+    u64 position,
+}
+
+// The cursor and row extend public C prefixes with private storage.
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<Entry>() == 40);
+    assert!(offset_of!(Entry, name) == 0);
+    assert!(offset_of!(Entry, value) == 8);
+    assert!(offset_of!(Entry, backend_type) == 16);
+    assert!(offset_of!(Entry, origin_path) == 24);
+    assert!(offset_of!(Entry, include_depth) == 32);
+    assert!(offset_of!(Entry, level) == 36);
+    assert!(offset_of!(Row, entry) == 0);
+    assert!(offset_of!(Row, free) == 40);
+    assert!(offset_of!(Iterator, backend) == 0);
+    assert!(offset_of!(Iterator, flags) == 8);
+    assert!(offset_of!(Iterator, next) == 16);
+    assert!(offset_of!(Iterator, free) == 24);
+};
+
+// The client builds a list before sharing it with readers. Only the
+// reference count changes after publication. The first row owns a key.
+pub(super) struct Values {
+    AtomicUsize references,
+    Option<Index> keys,
+    Option<Index> strings,
+    Vec<(*mut Row,bool)> rows,
+    Vec<*mut c_char> pool,
+}
+
+unsafe extern "C" {
+    // Preserve the configuration error for a non-unique write.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+}
+
+// Empty lists are independent owners, even when created for a snapshot.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_new(*mut *mut Values out) -> c_int {
+    unsafe {
+        let raw=rustv_git__calloc(1,size_of::<Values>()).cast::<Values>();
+        if raw.is_null() { return -1; }
+        raw.write(Values { references: AtomicUsize::new(1), keys: Some(rv__git_value_index()),
+                           strings: Some(rv__git_value_index()), rows: Vec::new(), pool: Vec::new() });
+        *out=raw;
+    }
+    0
+}
+
+// Entry lookups and iterators retain the owning list.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_incref(*mut Values raw) {
+    unsafe { (*raw).references.fetch_add(1,Ordering::Relaxed); }
+}
+
+// Release values individually but return each shared key and path once.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_free(*mut Values raw) {
+    unsafe {
+        if raw.is_null() || (*raw).references.fetch_sub(1,Ordering::AcqRel)!=1 { return; }
+        let free=git__allocator.free;
+        for &(row,owned) in &(*raw).rows {
+            if owned { free((*row).entry.name.cast_mut().cast()); }
+            free((*row).entry.value.cast_mut().cast());
+            free(row.cast());
+        }
+        for &s in &(*raw).pool { free(s.cast()); }
+        ptr::drop_in_place(raw);
+        free(raw.cast());
+    }
+}
+
+// The entry is a borrowed row with its own reference to the list.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_entry_free(*mut Row row) {
+    unsafe { rustv_git_config_list_free((*row).owner); }
+}
+
+// Backends and file paths share a string pool separate from the key index.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_add_string(*mut Values raw, *const c_char source) -> *const c_char {
+    if source.is_null() { return ptr::null(); }
+    unsafe {
+        let list=&mut *raw;
+        let name=Arc::from(CStr::from_ptr(source).to_bytes());
+        let (status,i)=primitives::rv__git_value_lookup(list.strings.clone().unwrap(),Arc::clone(&name),false);
+        if status==0 { return list.pool[i as usize]; }
+        if list.pool.try_reserve(1).is_err() { git_error_set_oom(); return ptr::null(); }
+        let copy=rustv_git__strdup(source);
+        if !copy.is_null() {
+            let (index,_)=primitives::rv__git_value_append(list.strings.take().unwrap(),name,false);
+            list.strings=Some(index);
+            list.pool.push(copy);
+        }
+        copy
+    }
+}
+
+// On success the caller transfers ownership of the row and its strings.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_append(*mut Values raw, *mut Row row) -> c_int {
+    unsafe {
+        let list=&mut *raw;
+        if list.rows.try_reserve(1).is_err() { git_error_set_oom(); return -1; }
+        let item=&mut (*row).entry;
+        let key=Arc::from(CStr::from_ptr(item.name).to_bytes());
+        let (index,prior)=primitives::rv__git_value_append(list.keys.take().unwrap(),key,item.include_depth!=0);
+        list.keys=Some(index);
+        if let Some(i)=prior {
+            (git__allocator.free)(item.name.cast_mut().cast());
+            item.name=(*list.rows[i as usize].0).entry.name;
+        }
+        list.rows.push((row,prior.is_none()));
+    }
+    0
+}
+
+// A snapshot owns all four strings independently of the source list.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_dup_entry(*mut Values raw, *const Entry source) -> c_int {
+    unsafe {
+        let source=*source;
+        let backend=rustv_git_config_list_add_string(raw,source.backend_type);
+        if backend.is_null() { return -1; }
+        let origin=rustv_git_config_list_add_string(raw,source.origin_path);
+        if !source.origin_path.is_null() && origin.is_null() { return -1; }
+        let row=rustv_git__calloc(1,size_of::<Row>()).cast::<Row>();
+        if row.is_null() { return -1; }
+        let name=rustv_git__strdup(source.name);
+        let free=git__allocator.free;
+        if name.is_null() { free(row.cast()); return -1; }
+        let value=if source.value.is_null() { null_mut() } else { rustv_git__strdup(source.value) };
+        if source.value.is_null() || !value.is_null() {
+            let entry=Entry { name,value,backend_type:backend,origin_path:origin,
+                              include_depth:source.include_depth,level:source.level };
+            row.write(Row { entry, free: rustv_git_config_list_entry_free, owner: raw });
+            if rustv_git_config_list_append(raw,row)==0 { return 0; }
+        }
+        free(name.cast());
+        free(value.cast());
+        free(row.cast());
+    }
+    -1
+}
+
+// Publish the new pointer only after the final row has been copied.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_dup(*mut *mut Values out, *mut Values raw) -> c_int {
+    unsafe {
+        let mut copy=null_mut();
+        if rustv_git_config_list_new(&mut copy)<0 { return -1; }
+        let rows=&(*raw).rows;
+        let status=primitives::rv__git_value_copy(rows.len() as u64,|i| {
+            rustv_git_config_list_dup_entry(copy,&(*rows[i as usize].0).entry)
+        });
+        if status<0 { rustv_git_config_list_free(copy); }
+        else { *out=copy; }
+        status
+    }
+}
+
+// The lookup leaves the output untouched for missing and ambiguous keys.
+unsafe fn find(*mut *mut Row out, *mut Values raw, *const c_char key, bool unique) -> c_int {
+    unsafe {
+        let list=&*raw;
+        let key=Arc::from(CStr::from_ptr(key).to_bytes());
+        let (status,i)=primitives::rv__git_value_lookup(list.keys.clone().unwrap(),key,unique);
+        if status==0 { *out=list.rows[i as usize].0; }
+        else if status== -1 {
+            let message: &[u8]=if i==0 { b"entry is not unique due to being a multivar\0" }
+                else { b"entry is not unique due to being included\0" };
+            git_error_set_str(7,message.as_ptr().cast());
+        }
+        status
+    }
+}
+
+// A read sees the last occurrence, including included files.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_get(*mut *mut Row out, *mut Values raw, *const c_char key) -> c_int {
+    unsafe { find(out,raw,key,false) }
+}
+
+// The writer needs a single occurrence in the file being edited.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_get_unique(*mut *mut Row out, *mut Values raw, *const c_char key) -> c_int {
+    unsafe { find(out,raw,key,true) }
+}
+
+// Iteration follows insertion order and retains every occurrence.
+unsafe extern "C" fn advance(*mut *mut Row out, *mut Iterator cursor) -> c_int {
+    unsafe {
+        let rows=&(*(*cursor).owner).rows;
+        let (status,next)=primitives::rv__git_value_next(rows.len() as u64,(*cursor).position);
+        if status==0 { *out=rows[(*cursor).position as usize].0; }
+        (*cursor).position=next;
+        status
+    }
+}
+
+// Each cursor holds a reference even if the original reader closes.
+unsafe extern "C" fn release(*mut Iterator cursor) {
+    unsafe {
+        rustv_git_config_list_free((*cursor).owner);
+        (git__allocator.free)(cursor.cast());
+    }
+}
+
+// The backend and flags are filled by the caller when needed.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_list_iterator_new(*mut *mut Iterator out, *mut Values raw) -> c_int {
+    unsafe {
+        let cursor=rustv_git__calloc(1,size_of::<Iterator>()).cast::<Iterator>();
+        if cursor.is_null() { return -1; }
+        rustv_git_config_list_incref(raw);
+        cursor.write(Iterator { backend: null_mut(), flags: 0, next: advance, free: release, owner: raw, position: 0 });
+        *out=cursor;
+    }
+    0
+}
