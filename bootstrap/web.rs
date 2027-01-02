@@ -283,6 +283,20 @@ fn compile(
     if let [(_, source)] = inputs.as_slice() {
         options.use_starter_hint(source);
     }
+    // The backend parses its arguments as UTF-8, including generated
+    // input and remap paths. Keep the final rename beside the user's
+    // output and move only the private compiler files when needed.
+    let scratch;
+    let work = if work.0.to_str().is_some() {
+        work
+    } else {
+        let root = std::env::temp_dir();
+        if root.to_str().is_none() {
+            return Err("web builds need a UTF-8 temporary directory for the compiler".into());
+        }
+        scratch = Work::new(&root)?;
+        &scratch
+    };
     let input = work.0.join("game.rs");
     fs::write(&input, &code).map_err(|e| e.to_string())?;
     let binary = work.0.join("game.wasm");

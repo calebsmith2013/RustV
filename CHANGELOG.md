@@ -589,6 +589,7 @@
 
 ### Fixed
 
+- Web exports now work in output directories with non-UTF-8 names when the system temporary directory is UTF-8. The backend previously panicked while reading the generated file path.
 - SDK coverage builds link the shared Git and regular expression engine to the test runtime so they can record function and branch hits. Ordinary Git builds keep their existing dependency graph.
 - The command, service and developer SDKs can build and use `std regex` without linking the bundled Git library. A clean Linux developer SDK build also generates the Git HTTP exchange module.
 - PNG chunks and other IEEE CRC-32 users process one byte per step with two 16-entry arrays. The RGB PNG encoder rejects adjacent runs before checking candidate matches, using byte checks before reading words.
