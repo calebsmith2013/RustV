@@ -114,6 +114,8 @@ fn _web_launch(bytes data, bool console) -> result<_WebOptions> {
 // on a checked boundary, but a prefix read can split a UTF-8 scalar.
 struct _WebInput(bytes source, int next, bool check);
 
+// Start each launch with a fresh cursor. Prefer binary input and check
+// its UTF-8 when reading lines.
 fn _web_reader(text input, option<bytes> binary) -> _WebInput {
     if let some(data) = binary { return _WebInput(data,0,true); }
     _WebInput(encoding.bytes(input),0,false)
