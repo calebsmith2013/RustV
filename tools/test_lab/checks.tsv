@@ -641,7 +641,7 @@ Integrity	compiler.graphs	test_edit_session	compiler.edit_state compiler.edit_se
 Integrity	compiler.graphs	test_edit_snapshot	compiler.edit_snapshot compiler.edit_interface	Preserve original header offsets, hidden dependencies, empty methods and external inputs across snapshots
 Integrity	compiler.graphs	test_edit_declarations	compiler.edit_definition compiler.edit_declarations compiler.edit_changes	Keep modifiers and delimiters stable, follow generic record members and reject changes to declaration sets
 Input	compiler.graphs	test_edit_headers	compiler.edit_headers	Match top-level functions and owned methods without assuming source order or accepting duplicates
-Integrity	compiler.graphs	test_edit_reuse	compiler.edit_reuse	Invalidate transitive callers across snapshots, including old members and implicit iteration
+Integrity	compiler.graphs	test_edit_reuse	compiler.edit_names compiler.edit_reuse	Invalidate transitive callers across snapshots, including old members and implicit iteration
 Limits	compiler.graphs	test_compiler_stale_dependencies	compiler.dependent_bodies	Reconsider every body if a changed node or a reachable dependency is out of range
 Integrity	compiler.graphs	test_layout_index	compiler.layout_site compiler.layout_index	Assign declaration-order slots to records, variants and aliases and reject duplicate names
 Input	compiler.graphs	test_layout_rules	compiler.layout_rules compiler.layout_index	Propagate inline and indirect use independently through generic fields and unknown declarations
