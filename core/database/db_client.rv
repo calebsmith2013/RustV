@@ -119,11 +119,71 @@ fn _db_charge(db.Table table, int budget) -> result<int> {
     ok(remaining)
 }
 
+// Reject invalid batches before opening a connection or starting BEGIN.
+fn _db_commands(list<db.Statement> commands) -> result<unit> {
+    if list_len(commands) == 0 || list_len(commands) > 128 { return err("expected 1 to 128 statements"); }
+    for command in commands { db.statement(command.sql, command.values)?; }
+    ok(())
+}
+
+// The transport owns BEGIN and COMMIT. Check all requested row counts
+// before allowing it to commit, including a zero-row update or delete.
+fn _db_results(list<db.Statement> commands, list<option<int>> expected,
+               fn(db.Statement) -> result<db.Table> exchange) -> result<list<db.Table>> {
+    let mut remaining = _DB_RESPONSE;
+    let mut tables = list<db.Table>();
+    for i, command in commands {
+        let table = match exchange(command) {
+            ok(result) { result }
+            err(reason) {
+                if list_len(expected) == 0 { return err(reason); }
+                return err("statement "+int_text(i+1)+": "+reason);
+            }
+        };
+        if list_len(expected) != 0 {
+            if let some(count) = expected[i] {
+                if table.affected != count {
+                    return err("statement "+int_text(i+1)+" affected "+int_text(table.affected)+
+                               " rows, expected "+int_text(count));
+                }
+            }
+        }
+        remaining = _db_charge(table,remaining)?;
+        push(tables,table);
+    }
+    ok(tables)
+}
+
+// Existing single-use transactions do not impose row-count expectations.
+fn _db_batch(net.Connection stream, list<db.Statement> commands, int deadline) -> result<list<db.Table>> {
+    _db_session_batch(stream,commands,[],deadline)
+}
+
+// Commit one batch on an idle session while retaining session state such
+// as an advisory lock. Any exchange failure closes all aliases. Never retry
+// an ambiguous commit or rely on transactional DDL on MySQL.
+fn execute_transaction(net.Connection stream, list<db.Statement> commands, int timeout_ms)
+        -> result<list<db.Table>> {
+    execute_checked_transaction(stream,commands,[],timeout_ms)
+}
+
+// Use one optional affected-row count per command, or [] to skip all
+// checks. A mismatch closes the session with the transaction still open.
+fn execute_checked_transaction(net.Connection stream, list<db.Statement> commands,
+                               list<option<int>> expected, int timeout_ms) -> result<list<db.Table>> {
+    _db_commands(commands)?;
+    if list_len(expected) != 0 && list_len(expected) != list_len(commands) {
+        return err("expected one row count per statement");
+    }
+    let outcome = _db_session_batch(stream,commands,expected,_db_deadline(timeout_ms)?);
+    if is_err(outcome) { net.tcp_close(stream); }
+    outcome
+}
+
 // Validate all requests before contacting the database. The transaction
 // is intended for transactional statements on a single database.
 fn _db_transaction(db.Config server, option<_DbPeer> peer, text password, list<db.Statement> commands) -> result<list<db.Table>> {
-    if list_len(commands) == 0 || list_len(commands) > 128 { return err("expected 1 to 128 statements"); }
-    for command in commands { db.statement(command.sql, command.values)?; }
+    _db_commands(commands)?;
     let deadline = _db_deadline(server.timeout_ms)?;
     let stream = _db_open(server, peer, password, deadline)?;
     let outcome = _db_batch(stream, commands, deadline);

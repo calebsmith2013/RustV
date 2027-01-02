@@ -2927,15 +2927,19 @@ Run the database tests with local fixtures. They need no database server
 or credentials.
 
 ```sh
-python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.db stdlib.db_schema stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200
 ```
+
+The [schema contracts](../tests/contracts/stdlib/db_schema.rv) check dialect-specific SQL, foreign key dependencies, index limits and inverses across files. Run `make check-database-migrations` to exercise the installed command in a temporary project. It uses SQLite and needs no credentials.
 
 The [PostgreSQL](../tests/contracts/stdlib/postgres.rv) and
 [MySQL](../tests/contracts/stdlib/mysql.rv) peers reject a TLS upgrade
 and check which bytes the client sent before disconnecting. The MySQL
 transaction test checks fixed boundaries and bound application statements.
 It rejects status flags that would allow a batch to start outside a
-transaction or report success while the transaction is still open.
+transaction, continue after an implicit commit or report success while
+the transaction is still open. The three server drivers also check
+affected-row guards before issuing a commit.
 The [mutual TLS checks](../tests/contracts/stdlib/https.rv) create
 temporary client identities. They exercise missing, untrusted and
 server-only certificates, server certificate replacement, handshake

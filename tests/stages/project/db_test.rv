@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std db;
+use std test;
+use std text;
+
+// Substitute just the catalog and installed driver selection supplied by
+// the launcher. The checked plan, status and journal use the embedded code.
+fn migration_origin() -> option<int> { none() }
+fn migration_target() -> option<int> { none() }
+fn run_installed(DbRun run) -> result<unit> { err("unexpected database access") }
+fn migration_files() -> list<Migration> {
+    [Migration(2,"create_notes",text.repeat("a",64),|| [db.table("notes",[db.string("title")])]),
+     Migration(10,"add_tags",text.repeat("b",64),|| [
+         db.add_column("notes",db.nullable(db.string("tag"))),db.index("notes",["tag"])
+     ])]
+}
+
+fn db_run(db.Dialect dialect, bool reverse) -> DbRun {
+    let action = if reverse { "rollback" } else { "migrate" };
+    DbRun(action,dialect,map<text,text>(),2,false,reverse,false,migration_files(),"")
+}
+
+fn applied_row(Step step) -> Applied {
+    Applied(step.file.version,step.file.name,step.file.checksum,"up",step.inverse)
+}
+
+fn test_db_pending_history() -> result<unit> {
+    for dialect in [db.Dialect::Postgres,db.Dialect::MySql,db.Dialect::SqlServer,db.Dialect::SQLite] {
+        let up = db_run(dialect,false);
+        let plan = pending(up,false,[])?;
+        test.equal(list_len(plan),2);
+        let first = applied_row(plan[0]);
+        let last = applied_row(plan[1]);
+        let history = [first,last];
+        test.equal(check_history(up,[])?,0);
+        test.equal(check_history(up,[first])?,2);
+        test.equal(check_history(up,history)?,10);
+        test.equal(list_len(prepare_steps(up,history)?),0);
+        test.equal(list_len(prepare_steps(up,[first])?),1);
+        let reverse = db_run(dialect,true);
+        let rollback = pending(reverse,true,history)?;
+        test.equal(rollback[0].file.version,10);
+        test.equal(rollback[1].file.version,2);
+        test.expect(text.starts_with(rollback[0].sql[0],"DROP INDEX "),"rollback order");
+        test.expect(is_err(pending(reverse,true,[first])),"too many steps");
+        test.expect(is_err(pending(up,true,[last])),"gap");
+        test.expect(is_err(pending(up,true,[first,first])),"duplicate history");
+        let mut altered = first;
+        altered.version = 3;
+        test.expect(is_err(pending(up,true,[altered])),"missing source");
+        altered = first;
+        altered.checksum = last.checksum;
+        test.expect(is_err(pending(up,true,[altered])),"edited source");
+        altered = first;
+        altered.inverse = "bad";
+        test.expect(is_err(pending(up,true,[altered])),"malformed inverse");
+        altered.inverse = last.inverse;
+        test.expect(is_err(pending(reverse,true,[altered,last])),"changed inverse");
+        altered.inverse = "";
+        test.expect(is_err(pending(reverse,true,[altered,last])),"irreversible earlier migration");
+    }
+    ok(())
+}
+
+fn test_db_reviewed_plan() -> result<unit> {
+    let mut run = db_run(db.Dialect::Postgres,false);
+    let steps = prepare_steps(run,[])?;
+    let digest = plan_hash(run,false,[],steps);
+    test.equal(text.byte_len(digest),64);
+    run.expected_plan = digest;
+    test.equal(list_len(pending(run,false,[])?),2);
+    test.expect(is_err(pending(run,true,[])),"history table appeared");
+    test.expect(is_err(pending(run,true,[applied_row(steps[0])])),"applied prefix changed");
+    let mut different = steps[1];
+    different.sql = [text_join(different.sql," ")];
+    test.expect(plan_hash(run,false,[],[steps[0],different]) != digest,"changed SQL");
+    run.dialect = db.Dialect::SQLite;
+    test.expect(is_err(pending(run,false,[])),"another adapter");
+    run.dialect = db.Dialect::Postgres;
+    let mut edited = run.files[0];
+    edited.checksum = text.repeat("e",64);
+    run.files = [edited,run.files[1]];
+    test.expect(is_err(pending(run,false,[])),"pending source changed");
+    ok(())
+}
+
+fn test_db_interrupted_history() -> result<unit> {
+    let run = db_run(db.Dialect::MySql,false);
+    let steps = prepare_steps(run,[])?;
+    let step = steps[1];
+    let mut row = applied_row(step);
+    row.state = mysql_marker(step,2);
+    let (entry,reason) = history_entry(step.file,row);
+    test.equal(state_label(entry),"applying 2/2");
+    test.expect(text_contains(reason,"plan --only 10"),"missing inspection command");
+    test.expect(is_err(pending(run,true,[applied_row(steps[0]),row])),"replayed an interrupted file");
+    let mut reverse = step;
+    reverse.reverse = true;
+    row.state = mysql_marker(reverse,1);
+    let (undo,hint) = history_entry(step.file,row);
+    test.equal(state_label(undo),"reverting 1/2");
+    test.expect(text_contains(hint,"plan --only 10 --reverse"),"wrong inspection direction");
+    for invalid in ["up:0/2","up:03/3","up:10/1","down:1/127","down:1/1/2","private"] {
+        let (stage,progress) = interrupted_stage(invalid);
+        test.equal(stage,"unknown");
+        test.expect(!is_some(progress),"untrusted progress");
+    }
+    let finish = finish_version(db.Dialect::MySql,step)?;
+    test.equal(finish.values,[some("up"),..history_values(step,"up:2/2")]);
+    let remove = finish_version(db.Dialect::MySql,reverse)?;
+    test.equal(remove.values,history_values(reverse,"down:2/2"));
+    test.expect(!text_contains(finish.sql,step.file.name),"interpolated metadata");
+    ok(())
+}

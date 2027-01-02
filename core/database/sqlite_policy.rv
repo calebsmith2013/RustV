@@ -117,6 +117,41 @@ fn _sql_authorize(_SqlMode mode, int code, option<text> first, option<text> seco
     true
 }
 
+// Only the explicit schema revision API permits ALTER and DROP. SQLite
+// reports the database as the first argument of ALTER and can put the
+// column being dropped in the usual database slot. An ALTER also rewrites
+// and checks the temporary catalog, even on a fresh connection.
+fn _sql_revision(int operation, int code, option<text> first, option<text> second,
+                 option<text> database, bool indirect, mut fn(int) -> unit mark) -> bool {
+    if indirect { return false; }
+    if code == 26 {
+        if first != some("main") || !is_some(second) { return false; }
+        mark(code);
+        return true;
+    }
+    let owner = option_unwrap_or(database,"main");
+    if operation == 26 && owner == "temp" {
+        return (code == 20 || code == 23) &&
+            (first == some("sqlite_temp_master") || first == some("sqlite_master"));
+    }
+    if owner != "main" { return false; }
+    if code == 10 || code == 11 {
+        if !is_some(first) { return false; }
+        mark(code);
+        return true;
+    }
+    // DROP checks catalog deletion before announcing the object. An
+    // ordinary DELETE cannot set the required operation marker.
+    if code == 9 { return first == some("sqlite_master") || operation == 10 || operation == 11; }
+    if operation == 26 {
+        if code == 21 || (code == 23 && first == some("sqlite_sequence")) { return true; }
+    }
+    let action = _sql_action(code,first,second);
+    if !_sql_allows(_SqlMode::Upgrade,action,false,false) { return false; }
+    if let _SqlAction::Create = action { mark(code); }
+    true
+}
+
 // Check counts before opening a file. Use subtraction to avoid wrapping
 // if a caller passes a change count near the integer limit.
 fn _sql_request(int app, bool creating, int schema, int changes) -> result<unit> {
@@ -233,13 +268,21 @@ fn _sql_bindings(int count) -> result<unit> {
     ok(())
 }
 
+// DROP can drive a foreign-key delete even in a revision with no row
+// statements. Use the same transaction budget in both phases.
+fn _sql_effects(int begin, int total) -> result<int> {
+    if total < begin { return err("invalid SQLite change counter"); }
+    if total-begin > 1000000 { return err("SQLite transaction exceeds row limit"); }
+    ok(total-begin)
+}
+
 // Check the direct change count and then the total including cascades.
 fn _sql_change(int number, int affected, int expected, int total) -> result<unit> {
     if affected != expected {
         return err("SQLite change "+int_text(number)+" affected "+int_text(affected)+
             " rows, expected "+int_text(expected));
     }
-    if total > 1000000 { return err("SQLite transaction exceeds row limit"); }
+    _sql_effects(0,total)?;
     ok(())
 }
 

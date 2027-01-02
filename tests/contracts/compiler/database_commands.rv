@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_database_command() -> result<unit> {
+    test.equal(database_version("000001"),some(1));
+    test.equal(database_version("9223372036854775807"),some(9223372036854775807));
+    for value in ["", "1 ", "-1", "1e2", "１２", "9223372036854775808", "18446744073709551616"] {
+        test.equal(database_version(value),none::<int>());
+    }
+    for name in ["", "Create", "a__b", "end_", "_start", "1title", "a/b", "é", text.repeat("v",121)] {
+        test.expect(!database_name(name,120),"unsafe migration name");
+    }
+    let digest = text.repeat("AB",32);
+    let args = ["--project","a project","rollback","--from","42","--steps","3","--dry-run",
+                "--expect-plan",digest];
+    let command = option_ok_or(database_command(args,"usage",1024)?,"expected rollback")?;
+    test.equal(command.project,some(1));
+    test.equal(command.action,"rollback");
+    test.equal(command.steps,3);
+    test.equal(command.origin,some(42));
+    test.equal(command.expected_plan,text.repeat("ab",32));
+    test.equal(command.mode,"preview");
+    for bad in [["migrate","--to","0"], ["rollback","--steps","0"], ["rollback","--steps","1025"],
+        ["rollback","--steps","2","--to","1"], ["migrate","--from","42","--to","3"],
+        ["rollback","--from","3","--to","42"], ["status","--from","3"], ["status","--dry-run"],
+        ["migrate","--adapter","sqlite"], ["plan","--to","2","--only","1"],
+        ["rollback","--only","2"], ["check","--reverse"], ["plan","--require-reversible"],
+        ["migrate","--dry-run","--dry-run"], ["migrate","--expect-plan",text.repeat("z",64)],
+        ["new","--project","--dry-run","name"], ["version","--json"]] {
+        test.expect(is_err(database_command(bad,"usage",1024)),"unexpected option combination");
+    }
+    trials(|n| {
+        let version = 1+n%9223372036854775807;
+        let plan = ["plan","--only",int_text(version),"--adapter","postgres","--reverse"];
+        let parsed = option_ok_or(database_command(plan,"usage",1024)?,"expected plan")?;
+        test.equal(parsed.only,some(version));
+        test.equal(parsed.adapter,"postgres");
+        test.equal(parsed.mode,"reverse");
+        ok(())
+    })
+}
+
+fn test_database_generator() -> result<unit> {
+    let fields = ["email:string:unique","city:varchar:24:nullable:default=St. \"Jean\"",
+                  "team_id:references:teams:index","total:decimal:8:2:default=-12.0","active:boolean:default=true"];
+    let args = ["new","create_users",..fields];
+    let generated = option_ok_or(database_command(args,"usage",1024)?,"expected new")?;
+    for part in ["fn change() -> list<s.Change>", "s.table(\"users\", [", "s.unique_index(\"users\", [\"email\"])",
+                 "s.nullable(s.default_text(s.varchar(\"city\", 24), \"St. \\\"Jean\\\"\"))",
+                 "s.references(\"team_id\", \"teams\")", "s.index(\"users\", [\"team_id\"])",
+                 "s.default_decimal(s.decimal(\"total\", 8, 2), \"-12.00\")",
+                 "s.default_bool(s.boolean(\"active\"), true)"] {
+        test.expect(text_contains(generated.source,part),"missing generated code "+part);
+    }
+    let add = option_ok_or(database_command(["new","add_nick_to_users"],"usage",1024)?,"expected add")?;
+    test.expect(text_contains(add.source,"s.add_column(\"users\", s.nullable(s.string(\"nick\")))"),"single column");
+    for bad in ["id:string","created_at:date","email:integer","bad-name:string","a:decimal:8:9",
+                "x:integer:default=2147483648","x:bigint:default=1i64","x:decimal:3:2:default=10.00",
+                "x:decimal:3:2:default=0.011","x:boolean:default=yes","x:string:default=one\ntwo",
+                "x:long_text:index","x:varchar:769:unique","x:references:rustv_schema_migrations","x:varchar:1:default=😀",
+                "x:string:nullable:nullable","x:string:index:unique","x:integer:default=1:default=2"] {
+        let invalid = ["new","create_users","email:string",bad];
+        test.expect(is_err(database_command(invalid,"usage",1024)),"bad field "+bad);
+    }
+    trials(|n| {
+        let table = "users_"+int_text(n);
+        let width = 1+draw(n,0)%768;
+        let column = "s.varchar(\"name\", "+int_text(width)+")";
+        let modifier = if n%2 == 0 { "index" } else { "unique" };
+        let words = ["new","create_"+table,"name:varchar:"+int_text(width)+":"+modifier];
+        let command = option_ok_or(database_command(words,"usage",1024)?,"missing generator")?;
+        let method = if modifier == "index" { "index" } else { "unique_index" };
+        test.expect(text_contains(command.source,"s.table(\""+table+"\", ["+column+"])"),"wrong width");
+        test.expect(text_contains(command.source,"s."+method+"(\""+table+"\", [\"name\"])"),"wrong index");
+        ok(())
+    })
+}
+
+// Check the formatter and field builders independently of the lexer.
+fn test_database_field_limits() -> result<unit> {
+    test.equal(_database_list([],""),"[]");
+    test.equal(_database_list(["item"],"    "),"[item]");
+    test.equal(_database_list(["a","b"],"  "),"[\n      a,\n      b\n  ]");
+    let long = text.repeat("a",73);
+    test.equal(_database_list([long],""),"[\n    "+long+"\n]");
+    test.equal(_database_default("bigint","c","-9223372036854775808",0,0)?,
+               "s.default_int(c, -9223372036854775808i64)");
+    test.equal(_database_default("decimal","c","1.230",5,2)?,"s.default_decimal(c, \"1.23\")");
+    test.expect(is_err(_database_default("varchar","c","\\",12,0)),"backslash escape");
+    let (name,col,index,foreign) = _database_field("notes","owner_id:references:users:nullable:index")?;
+    test.equal(name,"owner_id");
+    test.equal(col,"s.nullable(s.references(\"owner_id\", \"users\"))");
+    test.equal(index,"s.index(\"notes\", [\"owner_id\"])");
+    test.expect(foreign,"missing InnoDB backing index");
+    let keys = [for i in 0..32 { "key"+int_text(i)+":references:users:index" }];
+    let starter = _database_starter("create_links",keys)?;
+    test.expect(text_contains(starter,_database_fields("links",keys,true)?),"missing generated fields");
+    test.expect(is_err(_database_fields("links",[..keys,"extra:integer:unique"],true)),"65th index");
+    test.expect(is_err(_database_fields("items",[for i in 0..1015 { "x"+int_text(i)+":bigint" }],true)),
+                "automatic fields exceed InnoDB column limit");
+    test.expect(is_err(_database_starter("create_sqlite_catalog",[])),"reserved SQLite table");
+    test.expect(is_err(_database_starter("create_links",["key:references:sqlite_data"])),"reserved reference");
+    trials(|n| {
+        // A reference with an explicit index consumes two InnoDB keys.
+        let total = 63+draw(n,0)%3;
+        let pairs = n%(1+total/2);
+        let singles = total-pairs*2;
+        let refs = [for i in 0..pairs { "owner"+int_text(i)+":references:users:index" }];
+        let more = [for i in 0..singles { "field"+int_text(i)+":integer:unique" }];
+        let fields = [..refs,..more];
+        let source = _database_fields("links",fields,true);
+        test.equal(is_err(source),total > 64);
+        let label = "label"+int_text(n);
+        let value = text.repeat("😀",1+n%16);
+        let width = 2*(1+n%16);
+        let (field,sql,_,_) = _database_field("links",label+":varchar:"+int_text(width)+":default="+value)?;
+        test.equal(field,label);
+        let base = "s.varchar(\""+label+"\", "+int_text(width)+")";
+        test.equal(sql,_database_default("varchar",base,value,width,0)?);
+        test.expect(is_err(_database_default("varchar",base,value,width-1,0)),"split UTF-16 pair");
+        ok(())
+    })
+}

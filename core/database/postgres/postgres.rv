@@ -153,16 +153,30 @@ fn _pg_error(bytes body) -> text {
     "PostgreSQL rejected the request"
 }
 
-// Use the extended protocol for fixed transaction messages as well.
+copy enum _PgPhase { Direct, Begin, Statement, Commit }
+
+// A successful COMMIT must report COMMIT, never ROLLBACK. Both return
+// to idle, so the final ReadyForQuery alone cannot prove the outcome.
 fn _transaction_boundary(net.Connection stream, bool begin, int deadline) -> result<unit> {
     let message = if begin { "BEGIN" } else { "COMMIT" };
-    _exchange(stream, db.Statement(message, []), deadline)?;
+    let phase = if begin { _PgPhase::Begin } else { _PgPhase::Commit };
+    _pg_exchange(stream,db.Statement(message,[]),deadline,phase)?;
     ok(())
+}
+
+// Reject a premature transition to idle before sending the next statement.
+fn _transaction_statement(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+    _pg_exchange(stream,command,deadline,_PgPhase::Statement)
+}
+
+// Direct callers can manage their own transaction boundaries.
+fn _exchange(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+    _pg_exchange(stream,command,deadline,_PgPhase::Direct)
 }
 
 // Accept only the expected transition sequence. Notice, parameter change
 // and asynchronous notification messages do not count as query results.
-fn _exchange(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+fn _pg_exchange(net.Connection stream, db.Statement command, int deadline, _PgPhase phase) -> result<db.Table> {
     _db_send(stream, request(command)?, deadline)?;
     let mut fields = list<text>();
     let mut rows = list<list<option<text>>>();
@@ -185,8 +199,21 @@ fn _exchange(net.Connection stream, db.Statement command, int deadline) -> resul
             push(rows, data_row(body, list_len(fields))?);
             continue;
         }
-        if (state == 3 || state == 4) && kind == 67 { count = _pg_count(body)?; state = 5; continue; }
+        if (state == 3 || state == 4) && kind == 67 {
+            if phase == _PgPhase::Begin && (state != 4 || body != b"BEGIN\0") {
+                return err("PostgreSQL did not confirm BEGIN");
+            }
+            if phase == _PgPhase::Commit && (state != 4 || body != b"COMMIT\0") {
+                return err("PostgreSQL did not confirm COMMIT");
+            }
+            count = _pg_count(body)?;
+            state = 5;
+            continue;
+        }
         if state == 5 && kind == 90 && (body == b"I" || body == b"T") {
+            if phase != _PgPhase::Direct && (body == b"I") != (phase == _PgPhase::Commit) {
+                return err("unexpected PostgreSQL transaction state");
+            }
             return ok(db.Table(fields, rows, count));
         }
         return err("unexpected PostgreSQL response");

@@ -155,6 +155,16 @@ Use a single connection for session state. Use a transaction for a bounded group
 ```rustv
 use std db;
 use std mysql;
+use std net;
+
+fn batch(net.Connection stream, list<db.Statement> statements, bool require_one)
+        -> result<list<db.Table>> {
+    if require_one {
+        let counts = [some(1); list_len(statements)];
+        return mysql.execute_checked_transaction(stream, statements, counts, 10000);
+    }
+    mysql.execute_transaction(stream, statements, 10000)
+}
 
 fn run(db.Config server, text password, db.Statement cmd) -> result<db.Table> {
     let conn = mysql.connect(server, password)?;
@@ -186,6 +196,14 @@ Negotiate MySQL protocol 4.1 on loopback. Supported plugins are `caching_sha2_pa
 ### `mysql.execute`
 
 Prepare and bind one command on an idle connection. Close the prepared statement after the result. Serialize access to the connection. A failed exchange closes the socket. Server errors return a numeric code without the diagnostic text.
+
+### `mysql.execute_transaction`
+
+Run 1 to 128 statements together on an existing idle session. Pass a timeout in milliseconds for the whole batch. Leave transaction control to the driver and use the session exclusively. A successful commit leaves the connection open. Use transactional tables and avoid DDL or any other statement that commits implicitly. If the server reports that the transaction ended, the driver stops the batch immediately. It cannot undo a statement that already committed.
+
+### `mysql.execute_checked_transaction`
+
+Require an affected-row count before commit. Supply one `some(count)` or `none()` per statement, or an empty list to skip all checks. A mismatch or a failed exchange disconnects the session. A lost commit reply leaves the outcome uncertain.
 
 ### `mysql.close`
 

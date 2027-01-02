@@ -49,15 +49,10 @@ fn _db_utf8(bytes bytes) -> result<text> {
 // Only send COMMIT after every result has been decoded successfully.
 // Disconnection on error abandons the open transaction. There is no
 // automatic retry because losing a commit reply leaves its outcome unknown.
-fn _db_batch(net.Connection stream, list<db.Statement> commands, int deadline) -> result<list<db.Table>> {
+fn _db_session_batch(net.Connection stream, list<db.Statement> commands,
+                     list<option<int>> expected, int deadline) -> result<list<db.Table>> {
     _transaction_boundary(stream, true, deadline)?;
-    let mut remaining = _DB_RESPONSE;
-    let mut results = list<db.Table>();
-    for command in commands {
-        let table = _exchange(stream, command, deadline)?;
-        remaining = _db_charge(table, remaining)?;
-        push(results, table);
-    }
+    let results = _db_results(commands,expected,|command| _transaction_statement(stream,command,deadline))?;
     _transaction_boundary(stream, false, deadline)?;
     ok(results)
 }

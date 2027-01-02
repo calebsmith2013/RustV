@@ -12,7 +12,8 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/sou
     bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
 COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api bootstrap/standalone.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
-COMPILER_SOURCES += bootstrap/project_tools.rs $(wildcard tools/project/*.rv)
+DATABASE_TOOL_SOURCES := $(wildcard tools/project/db_*.rv)
+COMPILER_SOURCES += bootstrap/project_tools.rs $(filter-out $(DATABASE_TOOL_SOURCES),$(wildcard tools/project/*.rv))
 COMPILER_SOURCES += bootstrap/bundle.rs bootstrap/bundle_input.rs bootstrap/bundle_scope.rs compiler/bundle_paths.rv tools/application_image.rv tools/application_dependencies.rv \
     tools/application_archive.rv core/compression/zip_layout.rv $(PROJECT_NOTICES) core/color/LICENSE.color.txt core/math/LICENSE.math.txt \
     core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt core/net/LICENSE.roots.txt core/time/LICENSE.zones.txt
@@ -145,6 +146,7 @@ COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tu
 
 # Bindings to generated RustV types are absent from the independent seed.
 STAGED_COMPILER_SOURCES := $(COMPILER_SOURCES) bootstrap/closure_bindings.rs bootstrap/trace_binding.rs
+STAGED_COMPILER_SOURCES += bootstrap/database.rs $(DATABASE_TOOL_SOURCES)
 
 # RustV components translated during bootstrap.
 COMPONENTS := $(sort $(wildcard compiler/*.rv))

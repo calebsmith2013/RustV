@@ -49,6 +49,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.color_input": ("color",),
     "stdlib.compression": ("hash", "compression"),
     "stdlib.csv_records": ("csv",),
+    "stdlib.db_schema": ("db",),
     "stdlib.filesystem": ("fs",),
     "stdlib.finite": ("bytes", "devices", "firmware", "forms", "http", "layout", "math", "modbus", "tensor", "ui"),
     "stdlib.fs_bounds": ("fs",),

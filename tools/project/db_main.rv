@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The launcher supplies migration_files(), migration_origin(), migration_target() and
+// run_installed(). No database settings are compiled into the worker.
+use std db;
+use std dotenv;
+use std encoding;
+use std fs;
+use std io;
+use std text;
+
+struct Migration(int version, text name, text checksum, fn() -> list<db.Change> change);
+struct DbRun(text action, db.Dialect dialect, map<text,text> settings, int steps, bool preview, bool reverse,
+             bool status_json, list<Migration> files, text expected_plan);
+struct Step(Migration file, bool reverse, list<text> sql, text inverse);
+
+// History-only commands and files outside the selected range need no code.
+fn empty_changes() -> list<db.Change> { [] }
+
+// Read an environment override first, preserving explicit empty values.
+fn setting(DbRun run, text name, text fallback) -> text {
+    option_unwrap_or(dotenv.lookup(run.settings,name),fallback)
+}
+
+// Report configuration keys without printing their contents.
+fn numeric_setting(DbRun run, text name, int fallback) -> result<int> {
+    let some(value) = dotenv.lookup(run.settings,name) else { return ok(fallback); };
+    let some(number) = text.parse_u64(value) else { return err("expected an unsigned integer for "+name); };
+    ok(number)
+}
+
+// Use only checked names from the local catalog in progress messages.
+fn label(Migration file) -> text { int_text(file.version)+"_"+file.name }
+
+// Evaluate each selected change() once in application order. All dialects
+// and both directions see exactly the same native definitions.
+fn migration_entries(list<Migration> files, int start, int count) -> result<list<(text,list<db.Change>)>> {
+    let mut entries = list<(text,list<db.Change>)>();
+    for i in 0..count {
+        let file = files[start+i];
+        let changes = file.change();
+        if list_len(changes) == 0 || list_len(changes) > 126 {
+            return err(label(file)+": expected 1 to 126 schema changes");
+        }
+        push(entries,(label(file),changes));
+    }
+    ok(entries)
+}
+
+// Validate portability without requiring database settings or drivers.
+// Report all dialect failures together, keeping only one SQL plan at a time.
+fn check_migrations(list<Migration> files, bool require_reversible) -> result<unit> {
+    let count = list_len(files);
+    if count == 0 { return io.write_line("No migrations"); }
+    let entries = migration_entries(files,0,count)?;
+    let mut failures = list<text>();
+    let mut irreversible = set<int>();
+    for (name,dialect) in [("PostgreSQL",db.Dialect::Postgres),("MySQL/MariaDB",db.Dialect::MySql),
+                           ("SQL Server",db.Dialect::SqlServer),("SQLite",db.Dialect::SQLite)] {
+        match db.schema_plans(dialect,entries) {
+            err(reason) { push(failures,name+": "+reason); }
+            ok(plans) {
+                for i, plan in plans {
+                    let (_,down) = plan;
+                    if !is_some(down) { set_insert(irreversible,i); }
+                }
+            }
+        }
+    }
+    for i in 0..count {
+        if set_contains(irreversible,i) { io.write_line("irreversible  "+label(files[i]))?; }
+    }
+    if require_reversible && set_len(irreversible) != 0 {
+        push(failures,"expected reversible migrations. Supply missing inverses with db.reversible");
+    }
+    if list_len(failures) != 0 { return err(text_join(failures,"\n")); }
+    let noun = if count == 1 { " migration" } else { " migrations" };
+    io.write_line("Checked "+int_text(count)+noun+" for PostgreSQL, MySQL/MariaDB, SQL Server and SQLite")
+}
+
+// Preserve the stored inverse checksum format. Checked SQL and the
+// canonical fields below never contain the NUL separator.
+fn migration_hash(list<text> parts) -> text {
+    encoding.sha256(encoding.bytes(text_join(parts,"\0")))
+}
+
+// Use the same stable spelling in reports and in reviewed plans.
+fn adapter_name(db.Dialect dialect) -> text {
+    match dialect {
+        db.Dialect::Postgres { "postgres" }
+        db.Dialect::MySql { "mysql" }
+        db.Dialect::SqlServer { "mssql" }
+        db.Dialect::SQLite { "sqlite" }
+    }
+}
+
+// Hash the exact steps about to run. Identical sources can produce
+// different SQL if change() reads the environment or the SDK changes.
+// The counts and fixed field order keep file and statement boundaries.
+fn plan_hash(DbRun run, bool ready, list<Applied> history, list<Step> plan) -> text {
+    let ledger = if ready { "existing" } else { history_schema(run.dialect) };
+    let mut fields = ["rustv-db-plan-v1",adapter_name(run.dialect),run.action,ledger,int_text(list_len(history))];
+    for row in history {
+        push(fields,int_text(row.version));
+        push(fields,row.name);
+        push(fields,row.checksum);
+        push(fields,row.inverse);
+    }
+    push(fields,int_text(list_len(plan)));
+    for step in plan {
+        push(fields,label(step.file));
+        push(fields,step.file.checksum);
+        push(fields,step.inverse);
+        push(fields,int_text(list_len(step.sql)));
+        push(fields,if step.reverse { step.inverse } else { migration_hash(step.sql) });
+    }
+    migration_hash(fields)
+}
+
+// An empty digest marks a change whose inverse was unavailable when
+// the migration was applied.
+fn prepare_step(Migration file, (list<text>,option<list<text>>) statements, bool reverse, option<Applied> original)
+        -> result<Step> {
+    let (up,down) = statements;
+    if reverse {
+        let sql = option_ok_or(down,"irreversible migration, no rollback SQL is available")?;
+        let digest = migration_hash(sql);
+        if let some(saved) = original {
+            if digest != saved.inverse {
+                return err("rollback SQL changed. Restore the original inputs and SDK before rolling back");
+            }
+        }
+        return ok(Step(file,true,sql,digest));
+    }
+    let inverse = if let some(undo) = down { migration_hash(undo) } else { "" };
+    ok(Step(file,false,up,inverse))
+}
+
+// A target is an exact prefix length resolved against the sorted files.
+// Only an explicit rollback may ever decrease the applied prefix.
+fn step_count(DbRun run, int applied) -> result<int> {
+    let target = migration_target();
+    if run.action == "rollback" {
+        if let some(stop) = target {
+            if stop > applied { return err("rollback target has not been applied. Use rustv db migrate --to VERSION"); }
+            return ok(applied-stop);
+        }
+        if run.steps > applied { return err("not enough applied migrations to roll back"); }
+        return ok(run.steps);
+    }
+    let stop = option_unwrap_or(target,list_len(run.files));
+    if stop < applied { return err("target precedes the current version. Use rustv db rollback --to VERSION"); }
+    ok(stop-applied)
+}
+
+// Materialize the entire selected range before the first write. An invalid
+// last file or an irreversible earlier version must not partially run it.
+fn prepare_steps(DbRun run, list<Applied> history) -> result<list<Step>> {
+    let applied = list_len(history);
+    let rollback = run.action == "rollback";
+    let count = step_count(run,applied)?;
+    if rollback {
+        for i in 0..count {
+            let pos = applied-1-i;
+            if history[pos].inverse == "" {
+                return err(label(run.files[pos])+" is irreversible. Write a new forward migration");
+            }
+        }
+    }
+    let start = if rollback { applied-count } else { applied };
+    let entries = migration_entries(run.files,start,count)?;
+    let statements = db.schema_plans(run.dialect,entries)?;
+    let mut plan = list<Step>();
+    for i in 0..count {
+        let offset = if run.reverse { count-1-i } else { i };
+        let pos = start+offset;
+        let file = run.files[pos];
+        let original = if rollback { some(history[pos]) } else { none() };
+        let step = match prepare_step(file,statements[offset],run.reverse,original) {
+            ok(value) { value }
+            err(reason) { return err(label(file)+": "+reason); }
+        };
+        push(plan,step);
+    }
+    ok(plan)
+}
+
+// Status, version, offline plans and dry runs return no executable work.
+fn pending(DbRun run, bool ready, list<Applied> history) -> result<list<Step>> {
+    let version = check_history(run,history)?;
+    if run.action == "status" { return ok([]); }
+    if run.action == "version" {
+        io.write_line(int_text(version))?;
+        return ok([]);
+    }
+    if let some(expected) = migration_origin() {
+        if version != expected {
+            return err("expected current migration version "+int_text(expected)+", found "+int_text(version));
+        }
+    }
+    let plan = prepare_steps(run,history)?;
+    let mut digest = "";
+    if run.action != "plan" && (run.preview || run.expected_plan != "") {
+        digest = plan_hash(run,ready,history,plan);
+        if run.expected_plan != "" && run.expected_plan != digest {
+            return err("migration plan changed. Review the current SQL with --dry-run before applying it");
+        }
+    }
+    if list_len(plan) == 0 {
+        let prefix = if run.preview { "-- " } else { "" };
+        io.write_line(prefix+"No pending migrations")?;
+    }
+    if run.preview {
+        for step in plan {
+            io.write_line("-- "+description(step))?;
+            if step.inverse == "" { io.write_line("-- Irreversible. Use db.reversible to declare an inverse")?; }
+            for i, sql in step.sql {
+                if run.dialect == db.Dialect::MySql && list_len(step.sql) > 1 {
+                    io.write_line("-- statement "+int_text(i+1)+"/"+int_text(list_len(step.sql)))?;
+                }
+                io.write_line(sql+";")?;
+            }
+        }
+        if digest != "" { io.write_line("-- plan-sha256 "+digest)?; }
+        return ok([]);
+    }
+    ok(plan)
+}
+
+// Keep preview and execution labels identical.
+fn description(Step step) -> text {
+    let direction = if step.reverse { "down" } else { "up" };
+    direction+"  "+label(step.file)
+}
+
+// Report each migration only after the adapter confirms its history write.
+// A failed exchange can leave the commit outcome unknown. Never replay it.
+fn perform(list<Step> plan, mut fn(Step) -> result<unit> apply) -> result<unit> {
+    for step in plan {
+        if let err(reason) = apply(step) {
+            return err(description(step)+" failed: "+reason+". Check rustv db status before retrying");
+        }
+        if let err(reason) = io.write_line(description(step)) {
+            return err(description(step)+" committed but progress output failed: "+reason+
+                       ". Check rustv db status before continuing");
+        }
+    }
+    ok(())
+}
+
+// MariaDB shares MySQL's wire protocol and DDL dialect.
+fn adapter(text name) -> result<db.Dialect> {
+    match text.ascii_lower(name) {
+        "postgres" | "postgresql" { ok(db.Dialect::Postgres) }
+        "mysql" | "mariadb" { ok(db.Dialect::MySql) }
+        "mssql" | "sqlserver" { ok(db.Dialect::SqlServer) }
+        "sqlite" | "sqlite3" { ok(db.Dialect::SQLite) }
+        _ { err("set DB_ADAPTER to sqlite, postgres, mysql, mariadb or mssql") }
+    }
+}
+
+// An explicitly targeted offline plan needs neither project credentials
+// nor the database driver. All other settings are read at the project root.
+fn main() -> result<unit> {
+    let input = args();
+    if list_len(input) != 5 { return err("expected rustv db command arguments"); }
+    let action = path_text(input[0])?;
+    let mode = path_text(input[2])?;
+    let optional = match action {
+        "check" { "require-reversible" }
+        "status" { "json" }
+        "version" { "default" }
+        "plan" { "reverse" }
+        "migrate" | "rollback" { "preview" }
+        _ { return err("unrecognized migration command"); }
+    };
+    if mode != "default" && mode != optional { return err("invalid migration execution mode"); }
+    if action == "check" { return check_migrations(migration_files(),mode == "require-reversible"); }
+    let steps = parse_int(path_text(input[1])?)?;
+    let preview = action == "plan" || mode == "preview";
+    let reverse = action == "rollback" || mode == "reverse";
+    let mut name = path_text(input[3])?;
+    let expected_plan = path_text(input[4])?;
+    let mut settings = map<text,text>();
+    if name == "" {
+        let file = path(".env");
+        if fs.entry_exists(file)? { settings = dotenv.load(file)?; }
+        name = option_unwrap_or(dotenv.lookup(settings,"DB_ADAPTER"),"");
+    }
+    let run = DbRun(action,adapter(name)?,settings,steps,preview,reverse,mode == "json",migration_files(),expected_plan);
+    if action == "plan" {
+        let _ = pending(run,false,[])?;
+        return ok(());
+    }
+    run_installed(run)
+}

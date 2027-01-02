@@ -157,3 +157,40 @@ If a statement, affected-row check or commit fails, SQLite rolls back
 the whole transaction, including the header. Read a new snapshot before
 retrying. If a second writer has advanced the version, rebuild the plan
 from that version. Keep a backup before upgrading a production database.
+
+## Revise a schema and its journal
+
+The [migration command](../databases.md#migrate-a-project-database) uses a separate revision API for table and index definitions, including renames and drops. Each call advances the file generation by one. A logical rollback also advances the generation, so a stale writer cannot reuse an earlier version.
+
+```rustv
+use sdk sqlite;
+use sdk sqlite_store as store;
+use std fs;
+
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path, "library.sqlite");
+    let schema = ["CREATE TABLE books(id INTEGER PRIMARY KEY, name TEXT)",
+                  "CREATE TABLE journal(version INTEGER PRIMARY KEY)"];
+    let insert = store.change("INSERT INTO journal VALUES(1)", [], 1);
+    let _ = await_rust(store.create_revision(file, 321, schema, [insert]))?;
+    let rename = ["ALTER TABLE books RENAME COLUMN name TO title"];
+    let edit = store.change("UPDATE journal SET version=2 WHERE version=1", [], 1);
+    let _ = await_rust(store.revise(file, 321, 1, rename, [edit]))?;
+    let snapshot = await_rust(sqlite.read_snapshot(file, "SELECT title FROM books", [], 1, 256))?;
+    print(int_text(snapshot.user_version));
+    ok(())
+}
+```
+
+```text
+2
+```
+
+### `sqlite_store.create_revision`
+
+Create a new file at generation one with a nonzero application ID. The complete revision must commit before publication. An existing file is never replaced.
+
+### `sqlite_store.revise`
+
+Check the current application ID and generation under an immediate lock. Run at least one schema definition, then the bound row changes. The definitions, required row counts and next generation commit together. Use one statement per definition. The usual limits of 512 operations, 16 MiB and one million row changes apply. Treat destructive schema changes as trusted code and take a backup first.

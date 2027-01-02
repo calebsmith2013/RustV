@@ -99,6 +99,8 @@ datagrid	Region	-	eq
 datagrid	Resolution	-	eq
 datagrid	Sort	-	eq
 datagrid	Window	-	eq
+db	Change	-	eq
+db	Column	-	eq
 db	Config	-	eq
 db	Dialect	-
 db	Remote	-	eq

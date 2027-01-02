@@ -94,6 +94,8 @@ record	datagrid.Region	int first_row	int end_row	int first_column	int end_column
 record	datagrid.Resolution	datagrid.Conflict cell	bool keep_local
 record	datagrid.Sort	int column	bool descending
 record	datagrid.Window	layout.Rect bounds	int height	int capacity	int count	int first	int end	layout.Rect track	layout.Rect thumb
+record	db.Change
+record	db.Column
 record	db.Config	int port	text user	text database	int timeout_ms
 record	db.Remote	text hostname	db.Config config	option<bytes> authority
 record	db.Statement	text sql	list<option<text>> values

@@ -14,16 +14,17 @@ fn main() -> result<unit> {
     }
     let settings = dotenv.load(files[0])?;
     let port = parse_int(option_unwrap_or(map_get(settings, "DB_PORT"), ""))?;
+    let timeout = parse_int(option_unwrap_or(map_get(settings, "DB_TIMEOUT_MS"), "30000"))?;
     let user = option_unwrap_or(map_get(settings, "DB_USER"), "");
     let database = option_unwrap_or(map_get(settings, "DB_NAME"), "");
     let some(password) = map_get(settings, "DB_PASSWORD") else { return err("missing password"); };
-    let server = db.local(port, user, database, 30000)?;
+    let server = db.local(port, user, database, timeout)?;
     let mut target = none::<db.Remote>();
     if list_len(files) == 2 {
         // The fixture is signed by a private CA for localhost only.
         let ca = fs.read_regular_bounded(files[1],65536)?;
-        let ip = db.remote("127.0.0.1",port,user,database,30000,some(ca))?;
-        let untrusted = db.remote("localhost",port,user,database,30000,none())?;
+        let ip = db.remote("127.0.0.1",port,user,database,timeout,some(ca))?;
+        let untrusted = db.remote("localhost",port,user,database,timeout,none())?;
         for disallowed in [ip,untrusted] {
             let err(issue) = mysql.connect_tls(disallowed,password) else {
                 return err("accepted a mismatched name or untrusted certificate");
@@ -32,7 +33,7 @@ fn main() -> result<unit> {
                 return err("expected a certificate error, got " + issue);
             }
         }
-        target = some(db.remote("localhost",port,user,database,30000,some(ca))?);
+        target = some(db.remote("localhost",port,user,database,timeout,some(ca))?);
     }
     let sample = "á😺'); SELECT 0; --";
     let stream = match target {
@@ -55,12 +56,23 @@ fn main() -> result<unit> {
        db.cell(mixed, 0, "amount")? != some("12.50") || db.cell(mixed, 0, "today")? != some("2024-02-29") {
         return err("typed MySQL result");
     }
-    mysql.close(stream);
     let create = db.statement("CREATE TEMPORARY TABLE notes (id integer PRIMARY KEY, label text) ENGINE=InnoDB", [])?;
     let insert = db.insert_row(db.Dialect::MySql, "notes", ["id", "label"], [some("1"), some(sample)])?;
     let select = db.select_by(db.Dialect::MySql, "notes", ["label"], "id", "1")?;
     let change = db.update_by(db.Dialect::MySql, "notes", ["label"], [none()], "id", "1")?;
     let remove = db.delete_by(db.Dialect::MySql, "notes", "id", "1")?;
+    // Committing a batch must preserve the session and its temporary table.
+    let _ = mysql.execute(stream,create,5000)?;
+    let saved = mysql.execute_checked_transaction(stream,[insert,select],[some(1),none()],5000)?;
+    if db.scalar(saved[1])? != some(sample) { return err("checked insert"); }
+    let cleared = mysql.execute_transaction(stream,[remove,select],5000)?;
+    if cleared[0].affected != 1 || list_len(cleared[1].rows) != 0 { return err("session reuse"); }
+    let err(reason) = mysql.execute_checked_transaction(stream,[remove],[some(1)],5000) else {
+        return err("committed a missing delete");
+    };
+    if reason != "statement 1 affected 0 rows, expected 1" || !is_err(mysql.execute(stream,select,5000)) {
+        return err("row guard did not close the session");
+    }
     let commands = [create, insert, select, change, select, remove, select];
     let tables = match target {
         some(peer) { mysql.transaction_tls(peer,password,commands)? }
@@ -69,6 +81,21 @@ fn main() -> result<unit> {
     if list_len(tables) != 7 || tables[1].affected != 1 || db.scalar(tables[2])? != some(sample) ||
        db.scalar(tables[4])? != none() || tables[5].affected != 1 || list_len(tables[6].rows) != 0 {
         return err("MySQL transaction");
+    }
+    // ALTER ends a transaction even on a session-local temporary table.
+    // Reject the successful DDL reply before executing the next command.
+    let ddl = match target {
+        some(peer) { mysql.connect_tls(peer,password)? }
+        none() { mysql.connect(server,password)? }
+    };
+    let _ = mysql.execute(ddl,create,timeout)?;
+    let alter = db.statement("ALTER TABLE notes ADD COLUMN extra integer",[])?;
+    let err(issue) = mysql.execute_checked_transaction(ddl,[insert,alter,select],[some(1),none(),none()],timeout) else {
+        return err("continued after an implicit commit");
+    };
+    if issue != "statement 2: MySQL transaction ended during a statement" ||
+       !is_err(mysql.execute(ddl,select,timeout)) {
+        return err("expected disconnect on implicit commit, got "+issue);
     }
     let missing = db.statement("SELECT ?", [])?;
     let rejected = match target {

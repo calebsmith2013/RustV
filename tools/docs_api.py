@@ -297,6 +297,9 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, sdk_packages.core_source(module)
+    yield "db", sdk_packages.core_source("db_schema")
+    for driver in ("mysql", "postgres", "mssql"):
+        yield driver, sdk_packages.core_source("db_client")
     for driver in ("mysql", "postgres"):
         yield driver, sdk_packages.core_source("db_text_protocol")
     yield "mysql", sdk_packages.core_source("mysql_rows")

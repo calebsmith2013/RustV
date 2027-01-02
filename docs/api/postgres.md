@@ -155,6 +155,16 @@ The two functions illustrate different lifetimes. A session allows separate requ
 ```rustv
 use std db;
 use std postgres;
+use std net;
+
+fn batch(net.Connection stream, list<db.Statement> statements, bool require_one)
+        -> result<list<db.Table>> {
+    if require_one {
+        let counts = [some(1); list_len(statements)];
+        return postgres.execute_checked_transaction(stream, statements, counts, 10000);
+    }
+    postgres.execute_transaction(stream, statements, 10000)
+}
 
 fn one_session(db.Config server, text password, db.Statement cmd) -> result<db.Table> {
     let conn = postgres.connect(server, password)?;
@@ -186,6 +196,14 @@ Open protocol 3.0 on loopback. A nonempty password requires [SCRAM-SHA-256](http
 ### `postgres.execute`
 
 Send a statement on an idle connection, with a timeout in milliseconds for this exchange. Serialize access to the connection. A failed protocol exchange closes the shared socket. A server error exposes the SQLSTATE when available.
+
+### `postgres.execute_transaction`
+
+Run 1 to 128 statements together on an existing idle session. Pass a timeout in milliseconds for the whole batch. Leave transaction control to the driver and use the session exclusively. A successful commit leaves the connection open. The driver verifies the server's transaction state and the begin and commit tags.
+
+### `postgres.execute_checked_transaction`
+
+Require an affected-row count before commit. Supply one `some(count)` or `none()` per statement, or an empty list to skip all checks. A mismatch or a failed exchange disconnects the session. A lost commit reply leaves the outcome uncertain.
 
 ### `postgres.close`
 

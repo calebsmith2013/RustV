@@ -34,8 +34,8 @@ pub(super) fn build_scanner_tool(
     build_tool(work, output, sources.iter().chain(&scanner).copied())
 }
 
-// Stage only the trusted embedded sources. No project code is loaded by
-// tools that require metadata or configuration but no RustV parser.
+// Metadata tools supply only embedded sources. The database launcher
+// also supplies the selected project's trusted migration modules.
 pub(super) fn build_tool<'a>(
     work: &Work,
     output: &Path,

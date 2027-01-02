@@ -14,7 +14,7 @@ pub(super) fn entry(name: String, count: u64, output: bool, json: bool) -> Entry
 
 pub(super) enum Action {
     v_Targets, v_Crates, v_Programs, v_RustHost, v_Help, v_New, v_Sources, v_Format, v_Types,
-    v_Tree, v_Test(bool), v_Api, v_Console, v_ProjectTools(bool), v_Bundle, v_Document,
+    v_Tree, v_Test(bool), v_Api, v_Console, v_ProjectTools(bool), v_Database, v_Bundle, v_Document,
     v_Inspect(bool), v_Lock, v_Library, v_Server, v_Ide, v_Components, v_Doctor, v_Docs,
     v_Update, v_Watch, v_Play(bool), v_ProjectTarget, v_Project, v_Tasks, v_Launch, v_Web,
     v_Capabilities, v_Modules, v_Compile
@@ -42,6 +42,7 @@ pub(super) fn select(
         "console" => Action::v_Console,
         "env" => Action::v_ProjectTools(false),
         "mcp" => Action::v_ProjectTools(true),
+        "db" => Action::v_Database,
         "bundle" => Action::v_Bundle,
         "doc" => Action::v_Document,
         "lint" => Action::v_Inspect(false),

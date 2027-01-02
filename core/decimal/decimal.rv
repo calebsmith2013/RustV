@@ -270,6 +270,18 @@ fn rescale(Value value, int places, Rounding mode) -> result<Value> {
     _scaled(value.negative,value.coefficient,value.places,places,mode)
 }
 
+// Fit an exact value to DECIMAL(precision, scale). A leading zero before
+// the point uses no precision, so DECIMAL(2,2) can hold 0.99. Discard
+// only trailing zeros and reject any value that would need rounding.
+fn fit(Value value, int precision, int scale) -> result<Value> {
+    if precision == 0 || precision > 38 || scale > precision {
+        return err("expected decimal precision 1 to 38 and scale at most precision");
+    }
+    let sized = rescale(value,scale,Rounding::Exact)?;
+    if list_len(sized.coefficient) > precision { return err("decimal value exceeds column precision"); }
+    ok(sized)
+}
+
 // Convert to signed minor units and reject counts outside the i64 range.
 fn units(Value value, int places, Rounding mode) -> result<i64> {
     let rounded = rescale(value,places,mode)?;

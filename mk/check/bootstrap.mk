@@ -12,12 +12,17 @@ check-scalar-roots: build/rustv2 build/rustv-import
 bootstrap-report: build/rustv2
 	python3 tools/bootstrap_report.py
 
+.PHONY: check-database-migrations
+check-database-migrations: compiler build/rustv2
+	python3 tests/stages/database/migrations.py build/rustv2
+
 .PHONY: check-project-tools
 check-project-tools: compiler build/rustv2
 	build/rustv2 project lower tests/stages/project/console.rv >build/check_project_console.rs
 	rustc --edition=2021 -Dwarnings build/check_project_console.rs -o build/check-project-console
 	build/rustv2 test tools/project/files.rv tools/project/env.rv tools/project/keys.rv tools/project/screen.rv tests/stages/project/env_test.rv
 	build/rustv2 test tools/project/files.rv tools/project/mcp.rv tools/project/rpc.rv tests/stages/project/mcp_test.rv
+	build/rustv2 test tools/project/db_main.rv tools/project/db_history.rv tests/stages/project/db_test.rv
 	@set -eu; work=$$(mktemp -d build/.project-tools.XXXXXXXX); \
 	trap 'rm -rf "$$work"' EXIT; \
 	build/check-project-console build/rustv2 "$$work/console"; \
@@ -94,7 +99,7 @@ check-app-starters: compiler build/rustv2
 check-native-imports: compiler build/rustv2
 	build/rustv1 run tests/programs/interop/native_imports.rv -- build/rustv0 build/rustv1 build/rustv2
 
-check-bootstrap: check-codecs check-app-starters check-native-imports
+check-bootstrap: check-codecs check-app-starters check-native-imports check-database-migrations
 check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
 	cmp build/manifest.rs build/manifest-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::scanner $(MANIFEST_SOURCES) -o build/manifest-stage3.rs
@@ -309,7 +314,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/datagrid.rs build/datagrid-stage2.rs
 	build/rustv2 emit-module --sdk-module decimal core/decimal/decimal.rv -o build/decimal-stage2.rs
 	cmp build/decimal.rs build/decimal-stage2.rs
-	build/rustv2 emit-module core/database/db.rv -o build/db-stage2.rs
+	build/rustv2 emit-module --sdk-module db core/database/db.rv core/database/db_schema.rv core/database/db_schema_order.rv -o build/db-stage2.rs
 	cmp build/db.rs build/db-stage2.rs
 	build/rustv2 emit-module core/database/mssql/mssql.rv core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv core/database/db_client.rv core/database/mssql/tds_session.rv core/database/mssql/tds_login.rv core/database/mssql/tds_values.rv -o build/mssql-stage2.rs
 	cmp build/mssql.rs build/mssql-stage2.rs

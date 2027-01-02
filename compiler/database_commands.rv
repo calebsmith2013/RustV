@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Project paths stay in the host argument vector. All text used for a
+// module, a filename or generated RustV source is checked here.
+use std decimal as amounts;
+use std text as utf8;
+
+struct DatabaseCommand(text action, option<int> project, text name, text source,
+                       text mode, int steps, option<int> origin, option<int> target, text adapter,
+                       option<int> only, text expected_plan);
+
+// Version zero denotes the empty schema, never a migration filename.
+// The database drivers share the positive range of a signed BIGINT.
+fn database_version(text number) -> option<int> {
+    if number == "" || !utf8.ascii_digits(number) { return none(); }
+    let version = utf8.parse_u64(number)?;
+    if version > 9223372036854775807 { return none(); }
+    some(version)
+}
+
+// The generator and the directory reader accept exactly the same names.
+fn database_name(text name, int limit) -> bool {
+    let size = utf8.byte_len(name);
+    if size == 0 || size > limit || utf8.ends_with(name,"_") || text_contains(name,"__") { return false; }
+    for i in 0..size {
+        let c = text_byte_at(name,i);
+        if c >= 97 && c <= 122 { continue; }
+        if i == 0 || (c != 95 && (c < 48 || c > 57)) { return false; }
+    }
+    true
+}
+
+// A generated default is a typed RustV literal. Never splice a field
+// value into executable source as an expression or a SQL fragment.
+fn _database_default(text kind, text column, text value, int width, int scale) -> result<text> {
+    if kind == "boolean" {
+        if value != "true" && value != "false" { return err("expected default=true or default=false"); }
+        return ok("s.default_bool("+column+", "+value+")");
+    }
+    if kind == "integer" || kind == "bigint" {
+        let ok(number) = parse_i64(value) else { return err("expected a signed integer default"); };
+        if kind == "integer" && (number < -2147483648i64 || number > 2147483647i64) {
+            return err("integer default out of range");
+        }
+        return ok("s.default_int("+column+", "+i64_text(number)+"i64)");
+    }
+    if kind == "decimal" {
+        let number = amounts.fit(amounts.parse(value)?,width,scale)?;
+        return ok("s.default_decimal("+column+", \""+amounts.format(number)+"\")");
+    }
+    if kind == "string" || kind == "varchar" {
+        // Count UTF-16 units so the generated value fits SQL Server too.
+        let mut size = 0;
+        for c in utf8.iter_codepoints(value) {
+            if c < 32 || (c >= 127 && c <= 159) || c == 92 {
+                return err("string defaults cannot contain controls or backslashes");
+            }
+            size += if c > 65535 { 2 } else { 1 };
+            if size > width { return err("string default exceeds column length"); }
+        }
+        let quoted = driver_quote(|i| text_byte_at(value,i),|a,b| value[a..b]);
+        return ok("s.default_text("+column+", "+quoted+")");
+    }
+    err("default= supports boolean, integer, bigint, decimal, string and varchar")
+}
+
+// A field specification is only a shortcut for generating editable code.
+// Migrations themselves always use the ordinary std db constructors.
+fn _database_field(text table, text spec) -> result<(text,text,text,bool)> {
+    let parts = text_split(spec,":");
+    if list_len(parts) < 2 || !database_name(parts[0],63) {
+        return err("expected a field such as email:string:unique");
+    }
+    let name = parts[0];
+    let kind = parts[1];
+    let mut at = 2;
+    let mut width = 255;
+    let mut scale = 0;
+    let mut args = "\""+name+"\"";
+    match kind {
+        "string" | "integer" | "bigint" | "boolean" | "date" | "datetime" | "long_text" | "binary" {}
+        "varchar" {
+            let size = option_unwrap_or(database_version(option_unwrap_or(list_get(parts,2),"")),0);
+            if size == 0 || size > 4000 { return err("expected a size from 1 to 4000, e.g. code:varchar:12"); }
+            width = size;
+            args += ", "+int_text(size);
+            at += 1;
+        }
+        "decimal" {
+            width = option_unwrap_or(database_version(option_unwrap_or(list_get(parts,2),"")),0);
+            scale = option_unwrap_or(database_version(option_unwrap_or(list_get(parts,3),"")),31);
+            if width == 0 || width > 38 || scale > width || scale > 30 {
+                return err("expected decimal precision and scale, e.g. price:decimal:12:2");
+            }
+            args += ", "+int_text(width)+", "+int_text(scale);
+            at += 2;
+        }
+        "references" {
+            if list_len(parts) < 3 || !database_name(parts[2],63) || parts[2] == "rustv_schema_migrations"
+                    || utf8.starts_with(parts[2],"sqlite_") {
+                return err("expected a reference such as user_id:references:users");
+            }
+            args += ", \""+parts[2]+"\"";
+            at += 1;
+        }
+        _ { return err("unknown column type for "+name+". Use rustv db --help to see supported fields"); }
+    }
+    let mut column = "s."+kind+"("+args+")";
+    let mut index = "";
+    let mut optional = false;
+    let mut initial = none::<text>();
+    for i in at..list_len(parts) {
+        let modifier = parts[i];
+        if modifier == "nullable" && !optional {
+            optional = true;
+        } else if let some(value) = utf8.strip_prefix(modifier,"default=") {
+            if is_some(initial) { return err("duplicate default for "+name); }
+            initial = some(value);
+        } else if (modifier == "index" || modifier == "unique") && index == "" {
+            if kind == "binary" || kind == "long_text" {
+                return err("use a bounded column for a portable index on "+name);
+            }
+            if kind == "varchar" && width > 768 {
+                return err("use at most 768 characters for a portable utf8mb4 index on "+name);
+            }
+            let method = if modifier == "unique" { "unique_index" } else { "index" };
+            index = "s."+method+"(\""+table+"\", [\""+name+"\"])";
+        } else { return err("unexpected or repeated field modifier for "+name); }
+    }
+    if let some(value) = initial { column = _database_default(kind,column,value,width,scale)?; }
+    if optional { column = "s.nullable("+column+")"; }
+    ok((name,column,index,kind == "references"))
+}
+
+// Keep short lists on one line and indent each item of a larger list.
+fn _database_list(list<text> items, text indent) -> text {
+    if list_len(items) == 0 { return "[]"; }
+    if list_len(items) == 1 && utf8.byte_len(items[0]) <= 72 && !text_contains(items[0],"\n") {
+        return "["+items[0]+"]";
+    }
+    let inner = indent+"    ";
+    "[\n"+inner+text_join(items,",\n"+inner)+"\n"+indent+"]"
+}
+
+// Both generators share field syntax. Put indexes last so the inverse
+// always removes them before the columns they depend on.
+fn _database_fields(text table, list<text> fields, bool creating) -> result<text> {
+    if table == "rustv_schema_migrations" { return err("reserved migration history table"); }
+    if utf8.starts_with(table,"sqlite_") { return err("SQLite reserves table names beginning with sqlite_"); }
+    let mut columns = list<text>();
+    let mut indexes = list<text>();
+    let mut references = 0;
+    let mut seen = set<text>();
+    if creating {
+        // Reserve id and both timestamps within InnoDB's 1017 columns.
+        if list_len(fields) > 1014 { return err("expected at most 1014 fields plus id and timestamps"); }
+        for name in ["id","created_at","updated_at"] { set_insert(seen,name); }
+    } else if list_len(fields) > 126 { return err("too many additions for one migration"); }
+    for i, field in fields {
+        let (name,column,index,reference) = match _database_field(table,field) {
+            ok(parts) { parts }
+            err(reason) { return err("field "+int_text(i+1)+": "+reason); }
+        };
+        if !set_insert(seen,name) { return err("duplicate or automatic column "+name); }
+        push(columns,column);
+        if reference { references += 1; }
+        if index != "" { push(indexes,index); }
+    }
+    let count = if creating { 1 } else { list_len(columns) };
+    if count+list_len(indexes) > 126 { return err("too many changes for one migration"); }
+    if references+list_len(indexes) > 64 {
+        return err("expected at most 64 indexes, including MySQL foreign key indexes");
+    }
+    let target = "\""+table+"\", ";
+    if !creating && list_len(columns) > 1 && list_len(indexes) == 0 {
+        return ok("s.add_columns("+target+_database_list(columns,"    ")+")");
+    }
+    let operation = if !creating && list_len(columns) == 1 {
+        "s.add_column("+target+columns[0]+")"
+    } else {
+        let method = if creating { "s.table" } else { "..s.add_columns" };
+        method+"("+target+_database_list(columns,"        ")+")"
+    };
+    ok(_database_list([operation,..indexes],"    "))
+}
+
+// An unfinished migration has no operations and will fail preflight.
+fn _database_starter(text name, list<text> fields) -> result<text> {
+    let mut body = "[\n        // Add one or more changes, e.g. s.index(\"users\", [\"email\"])\n    ]";
+    if let some(table) = utf8.strip_prefix(name,"create_") {
+        if !database_name(table,63) { return err("expected a table name after create_ of at most 63 characters"); }
+        body = _database_fields(table,fields,true)?;
+    } else if let some(add) = utf8.strip_prefix(name,"add_") {
+        if let some(pair) = utf8.rsplit_once(add,"_to_") {
+            if !database_name(pair.second,63) { return err("expected a table name of at most 63 characters"); }
+            if list_len(fields) == 0 {
+                body = _database_fields(pair.second,[pair.first+":string:nullable"],false)?;
+            } else {
+                body = _database_fields(pair.second,fields,false)?;
+            }
+        } else if list_len(fields) > 0 { return err("expected add_NAME_to_TABLE for field additions"); }
+    } else if list_len(fields) > 0 {
+        return err("field arguments require create_TABLE or add_NAME_to_TABLE");
+    }
+    ok("use std db as s;\n\nfn change() -> list<s.Change> {\n    "+body+"\n}\n")
+}
+
+// Separate direction from target. A lower version must never turn a
+// forward migration into a destructive rollback. Only plan takes a
+// command-line adapter, so a typo cannot redirect a write to another DB.
+fn database_command(list<text> words, text usage, int limit) -> result<option<DatabaseCommand>> {
+    if list_len(words) == 0 || list_contains(words,"-h") || list_contains(words,"--help") {
+        return ok(none());
+    }
+    let all = [for i in 0..list_len(words) { i }];
+    let (after_project,project) = _launch_take(words,all,"--project")?;
+    if let some(i) = project {
+        if words[i] == "" || utf8.starts_with(words[i],"--") { return err("expected a directory after --project"); }
+    }
+    let (after_origin,initial) = _launch_take(words,after_project,"--from")?;
+    let (after_target,target) = _launch_take(words,after_origin,"--to")?;
+    let (after_only,selection) = _launch_take(words,after_target,"--only")?;
+    let (after_steps,count) = _launch_take(words,after_only,"--steps")?;
+    let (after_adapter,adapter) = _launch_take(words,after_steps,"--adapter")?;
+    let (after_plan,digest) = _launch_take(words,after_adapter,"--expect-plan")?;
+    let (after_reverse,reverse) = _launch_switch(words,after_plan,"--reverse")?;
+    let (after_dry,dry) = _launch_switch(words,after_reverse,"--dry-run")?;
+    let (after_json,as_json) = _launch_switch(words,after_dry,"--json")?;
+    let (args,strict) = _launch_switch(words,after_json,"--require-reversible")?;
+    if list_len(args) == 0 { return err(usage); }
+    let action = words[args[0]];
+    let writing = action == "migrate" || action == "rollback";
+    let offline = action == "plan" || action == "check";
+    if !writing && !offline && action != "status" && action != "version" && action != "new" {
+        return err(usage);
+    }
+    if (action != "new" && list_len(args) != 1) || (dry && !writing) { return err(usage); }
+    if reverse && action != "plan" { return err("--reverse requires rustv db plan"); }
+    if as_json && action != "status" { return err("--json requires rustv db status"); }
+    if strict && action != "check" { return err("--require-reversible requires rustv db check"); }
+    if is_some(selection) && !offline { return err("--only requires rustv db plan or check"); }
+    let mode = if reverse { "reverse" } else if dry { "preview" } else if as_json { "json" }
+               else if strict { "require-reversible" } else { "default" };
+    let mut expected_plan = "";
+    if let some(i) = digest {
+        if !writing { return err("--expect-plan requires migrate or rollback"); }
+        if utf8.byte_len(words[i]) != 64 || !utf8.ascii_hex(words[i]) {
+            return err("expected the 64-digit SHA-256 from --dry-run after --expect-plan");
+        }
+        expected_plan = utf8.ascii_lower(words[i]);
+    }
+    let mut origin = none::<int>();
+    if let some(i) = initial {
+        if !writing { return err("--from requires migrate or rollback"); }
+        let some(version) = database_version(words[i]) else { return err("expected the current version after --from"); };
+        origin = some(version);
+    }
+    let mut only = none::<int>();
+    if let some(i) = selection {
+        if is_some(target) { return err("choose either --only or --to"); }
+        let version = option_unwrap_or(database_version(words[i]),0);
+        if version == 0 { return err("expected a positive migration version after --only"); }
+        only = some(version);
+    }
+    let mut stop = none::<int>();
+    if let some(i) = target {
+        if !writing && !offline { return err(usage); }
+        let some(version) = database_version(words[i]) else { return err("expected a numeric migration version after --to"); };
+        if version == 0 && action != "rollback" { return err("only rollback accepts --to 0"); }
+        if let some(current) = origin {
+            if action == "rollback" && version > current { return err("rollback cannot advance the version"); }
+            if action == "migrate" && version < current { return err("migrate cannot lower the version"); }
+        }
+        stop = some(version);
+    }
+    let mut steps = 1;
+    if let some(i) = count {
+        if action != "rollback" { return err(usage); }
+        if is_some(stop) { return err("choose either --steps or --to for rollback"); }
+        steps = option_unwrap_or(database_version(words[i]),0);
+        if steps == 0 || steps > limit { return err("expected --steps from 1 to "+int_text(limit)); }
+    }
+    let mut driver = "";
+    if let some(i) = adapter {
+        if action != "plan" || words[i] == "" { return err(usage); }
+        driver = words[i];
+    }
+    let mut name = "";
+    let mut source = "";
+    if action == "new" {
+        if list_len(args) < 2 || !database_name(words[args[1]],120) {
+            return err("expected a lower_snake_case migration name of at most 120 characters");
+        }
+        name = words[args[1]];
+        source = _database_starter(name,[for i in 2..list_len(args) { words[args[i]] }])?;
+    }
+    ok(some(DatabaseCommand(action,project,name,source,mode,steps,origin,stop,driver,only,expected_plan)))
+}

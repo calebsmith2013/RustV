@@ -58,6 +58,48 @@ fn test_package_cursors() -> result<unit> {
     })
 }
 
+// Definitions, the checked journal row and the header commit together.
+fn test_package_revisions() -> result<unit> {
+    let schema = ["CREATE TABLE records(id INTEGER PRIMARY KEY, old TEXT)",
+                  "CREATE TABLE journal(version INTEGER PRIMARY KEY)"];
+    let rename = ["ALTER TABLE records RENAME COLUMN old TO title","ALTER TABLE records RENAME TO books",
+                  "CREATE UNIQUE INDEX book_titles ON books(title)"];
+    let undo = ["DROP INDEX book_titles","ALTER TABLE books DROP COLUMN title","DROP TABLE books"];
+    let rejected = ["PRAGMA user_version=100","CREATE VIEW x AS SELECT 1","DROP TABLE journal; DROP TABLE records",
+                    "CREATE TABLE copy AS SELECT * FROM journal","UPDATE journal SET version=3",
+                    "DELETE FROM journal","CREATE TEMP TABLE x(a INTEGER)","COMMIT","SELECT 1"];
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"staged.sqlite");
+        let owner = 1+n%4294967295;
+        let other = 1+owner%4294967295;
+        let version = json.value(1+draw(n,0)%9223372036854775807)?;
+        let add = sqlite_store.change("INSERT INTO journal VALUES(?1)",[version],1);
+        let fail = sqlite_store.change("DELETE FROM journal WHERE version=0",[],1);
+        let remove = sqlite_store.change("DELETE FROM journal WHERE version=?1",[version],1);
+        test.expect(is_err(await_rust(sqlite_store.create_revision(file,owner,schema,[add,fail]))),"published partial file");
+        test.expect(!fs.entry_exists(file)?,"failed initial revision created a database");
+        let initial = await_rust(sqlite_store.create_revision(file,owner,schema,[add]))?;
+        test.equal(initial.changes,[1]);
+        test.expect(is_err(await_rust(sqlite_store.create_revision(file,owner,schema,[add]))),"replaced database");
+        let bad = rejected[n%list_len(rejected)];
+        test.expect(is_err(await_rust(sqlite_store.revise(file,owner,1,[bad],[]))),"unrestricted definition "+bad);
+        test.expect(is_err(await_rust(sqlite_store.revise(file,owner,1,rename,[fail]))),"row count mismatch");
+        let original = await_rust(sqlite.read_snapshot(file,"SELECT old FROM records",[],1,256))?;
+        test.equal((original.application_id,original.user_version),(owner,1));
+        test.expect(is_err(await_rust(sqlite_store.revise(file,other,1,rename,[remove]))),"wrong owner");
+        let revised = await_rust(sqlite_store.revise(file,owner,1,rename,[remove]))?;
+        test.equal(revised.changes,[1]);
+        test.expect(is_err(await_rust(sqlite_store.revise(file,owner,1,undo,[add]))),"stale generation");
+        let _ = await_rust(sqlite_store.revise(file,owner,2,undo,[add]))?;
+        let result = await_rust(sqlite.read_snapshot(file,"SELECT version FROM journal",[],1,256))?;
+        test.equal((result.application_id,result.user_version,list_len(result.rows)),(owner,3,1));
+        test.equal(json.get(result.rows[0],"version"),some(version));
+        test.expect(is_err(await_rust(sqlite.read_snapshot(file,"SELECT id FROM books",[],1,256))),"drop failed");
+        ok(())
+    })
+}
+
 // A live writer may keep committed rows in the write-ahead log.
 fn test_package_backup() -> result<unit> {
     trials(|n| {

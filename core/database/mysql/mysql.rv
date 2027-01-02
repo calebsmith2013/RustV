@@ -142,11 +142,11 @@ fn execute_packet(int id, list<option<text>> parameters) -> result<bytes> {
 
 // A result terminator carries warnings and server status. A second result
 // would leave unread data on the session and is deliberately unsupported.
-fn _eof(bytes data) -> result<unit> {
+fn _eof(bytes data) -> result<int> {
     if buf.len(data) != 5 || buf.index(data, 0) != 254 || (_little(data, 3, 2)? & 8) != 0 {
         return err("expected final MySQL result marker");
     }
-    ok(())
+    _little(data, 3, 2)
 }
 
 // Consume all column definitions and the protocol 4.1 end marker.
@@ -165,22 +165,33 @@ fn _definitions(_Reader reader, int count) -> result<(list<Column>, _Reader)> {
     ok((fields, next))
 }
 
-// Parse the fixed OK prefix and ignore informational text.
-fn _affected(bytes data) -> result<int> {
+// The flags follow two variable-length integers. Keep them even when
+// the affected count is zero, as with a successful implicit commit.
+fn _ok_status(bytes data) -> result<(int,int)> {
     if buf.len(data) < 7 || buf.index(data, 0) != 0 { return err("expected MySQL OK"); }
     let (affected, pos) = _length(data, 1)?;
     let (insert_id, fields) = _length(data, pos)?;
     if fields + 4 > buf.len(data) || (_little(data, fields, 2)? & 8) != 0 {
         return err("invalid or multiple MySQL results");
     }
-    ok(affected)
+    ok((affected,_little(data,fields,2)?))
+}
+
+// Authentication only needs to verify the complete OK prefix.
+fn _affected(bytes data) -> result<int> {
+    let (count,_) = _ok_status(data)?;
+    ok(count)
 }
 
 // Distinguish an OK packet from a result set. A server LOCAL INFILE
 // request is rejected without opening or sending any local file.
-fn _result_set(_Reader reader) -> result<db.Table> {
+fn _result_set(_Reader reader, bool transaction) -> result<db.Table> {
     let (data, header) = _packet_read(reader)?;
-    if buf.index(data, 0) == 0 { return ok(db.Table([], [], _affected(data)?)); }
+    if buf.index(data, 0) == 0 {
+        let (count,flags) = _ok_status(data)?;
+        if transaction && (flags & 1) == 0 { return err("MySQL transaction ended during a statement"); }
+        return ok(db.Table([], [], count));
+    }
     let (count, end) = _length(data, 0)?;
     if count == 0 || count > _DB_FIELDS || end != buf.len(data) { return err("invalid MySQL column count"); }
     let (fields, after) = _definitions(header, count)?;
@@ -188,7 +199,11 @@ fn _result_set(_Reader reader) -> result<db.Table> {
     let mut rows = list<list<option<text>>>();
     loop {
         let (payload, next) = _packet_read(cursor)?;
-        if buf.index(payload, 0) == 254 { _eof(payload)?; break; }
+        if buf.index(payload, 0) == 254 {
+            let flags = _eof(payload)?;
+            if transaction && (flags & 1) == 0 { return err("MySQL transaction ended during a result set"); }
+            break;
+        }
         if list_len(rows) >= _DB_ROWS || (list_len(rows) + 1) * count > _DB_CELLS {
             return err("MySQL result limit");
         }
@@ -207,16 +222,27 @@ fn _transaction_boundary(net.Connection stream, bool begin, int deadline) -> res
     let (data, _) = _packet_read(_Reader(stream, 1, deadline, _DB_RESPONSE))?;
     // Both counters must be zero. Check SERVER_STATUS_IN_TRANS before
     // proceeding to a statement or returning the commit result.
-    if _affected(data)? != 0 || buf.index(data,1) != 0 || buf.index(data,2) != 0 ||
-       ((_little(data,3,2)? & 1) != 0) != begin {
+    let (count,flags) = _ok_status(data)?;
+    if count != 0 || buf.index(data,1) != 0 || buf.index(data,2) != 0 || ((flags & 1) != 0) != begin {
         return err("unexpected MySQL transaction status");
     }
     ok(())
 }
 
+// MySQL DDL can commit implicitly. Stop the batch immediately if the
+// transaction has ended. The migration runner journals DDL separately.
+fn _transaction_statement(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+    _mysql_exchange(stream,command,deadline,true)
+}
+
+// A standalone request may start or end a caller-managed transaction.
+fn _exchange(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+    _mysql_exchange(stream,command,deadline,false)
+}
+
 // Validate the server's reported parameter count before binding. A
 // statement is closed after a complete response, with no reply expected.
-fn _exchange(net.Connection stream, db.Statement command, int deadline) -> result<db.Table> {
+fn _mysql_exchange(net.Connection stream, db.Statement command, int deadline, bool transaction) -> result<db.Table> {
     _db_send(stream, prepare_packet(command)?, deadline)?;
     let (reply, first) = _packet_read(_Reader(stream, 1, deadline, _DB_RESPONSE))?;
     if buf.len(reply) != 12 || buf.index(reply, 0) != 0 || buf.index(reply, 9) != 0 {
@@ -229,7 +255,7 @@ fn _exchange(net.Connection stream, db.Statement command, int deadline) -> resul
     let (params, second) = _definitions(first, expected)?;
     let (hints, ready) = _definitions(second, count)?;
     _db_send(stream, execute_packet(id, command.values)?, deadline)?;
-    let result_set = _result_set(_Reader(stream, 1, deadline, ready.remaining))?;
+    let result_set = _result_set(_Reader(stream, 1, deadline, ready.remaining),transaction)?;
     let end = buf.concat(encoding.uint_le(25, 1)?, encoding.uint_le(id, 4)?);
     _db_send(stream, _packet(end, 0)?, deadline)?;
     ok(result_set)

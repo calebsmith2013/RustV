@@ -794,6 +794,47 @@ fn test_mssql_tls_policy() -> result<unit> {
     })
 }
 
+// Start at the authenticated boundary. The peer only supplies a COMMIT
+// reply when the affected-row guard allows the final request.
+fn test_mssql_checked_transaction() -> result<unit> {
+    let start = tds_piece(1,1,hex"e30b000808070000000000000000fd000000000000000000000000")?;
+    let end = tds_piece(1,1,hex"e30b000900080700000000000000fd000000000000000000000000")?;
+    trials(|n| {
+        let scenario = n%3;
+        let rows = n/3;
+        let affected = tds_piece(1,1,wire.concat(hex"fd10000000",encoding.uint_le(rows,8)?))?;
+        let command = db.Statement("DELETE FROM journal WHERE version = @p1",[some(int_text(rows+1))]);
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let client = net.tcp_connect(room.address,10000)?;
+        let server = option_ok_or(net.tcp_accept(room,10000)?,"missing SQL Server peer")?;
+        net.listener_close(room);
+        let fail = scenario == 0;
+        let replies = if fail { [start,affected] } else { [start,affected,end] };
+        net.tcp_write(server,wire.join(replies,b""),10000)?;
+        let expected = if fail { rows+1 } else { rows };
+        let result = if scenario == 2 { mssql.execute_transaction(client,[command],10000) }
+                     else { mssql.execute_checked_transaction(client,[command],[some(expected)],10000) };
+        if fail {
+            let err(reason) = result else { return err("accepted row count mismatch"); };
+            test.equal(reason,"statement 1 affected "+int_text(rows)+" rows, expected "+int_text(expected));
+            test.expect(is_err(net.tcp_write(client,b"unexpected",10000)),"failed session reused");
+        }
+        else { test.equal(result?,[db.Table([],[],rows)]); }
+        let packets = if fail { [1,3] } else { [1,3,1] };
+        for kind in packets {
+            let header = option_ok_or(net.tcp_read_exact(server,8,10000)?,"missing TDS packet")?;
+            test.equal(wire.index(header,0),kind);
+            let size = option_ok_or(encoding.read_uint_be(header,2,2),"short packet")?;
+            let body = option_ok_or(net.tcp_read_exact(server,size-8,10000)?,"missing TDS payload")?;
+            if kind == 3 { test.equal(encoding.read_uint_le(body,10,8),some(7)); }
+        }
+        if fail { test.equal(net.tcp_read(server,1024,10000)?,some(b"")); }
+        mssql.close(client);
+        net.tcp_close(server);
+        ok(())
+    })
+}
+
 // Check that a rejected RPC consumes the shared connection. The loopback
 // socket starts at the authenticated message boundary with synthetic data.
 fn test_mssql_exchange() -> result<unit> {

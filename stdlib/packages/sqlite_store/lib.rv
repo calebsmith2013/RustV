@@ -307,6 +307,89 @@ pub fn migrate(
     }))
 }
 
+// Keep the prepared handle local to this definition so the next phase
+// can replace the authorizer. A DROP may have row effects of its own.
+fn definition(&Connection db, &Cell<int> operation, &str sql, int begin) -> result<(), text> {
+    operation.set(0);
+    let ddl = binding::statement(db, sql, false)?;
+    if operation.get() == 0 { return err("expected a table or index definition".into()); }
+    ddl.execute(&[])?;
+    policy::rv__sql_effects(begin, db.total_changes())?;
+    ok(())
+}
+
+// Use a separate, opt-in authorizer for table and index revisions. Require
+// one actual definition per statement, then use the ordinary bounded row
+// writer for the migration history, all under the same immediate lock.
+fn revision(
+    PathBuf path, int app, option<int> current, RvList<text> schema, RvList<Change> changes,
+) -> StoreResult<Receipt> {
+    if schema.as_slice().is_empty() { return err("expected a SQLite schema revision".into()); }
+    let version = current.unwrap_or(0);
+    let target = policy::rv__sql_plan(app, version, 1, |_| policy::rv__SqlMigration {
+        p_version: version + 1,
+        p_schema: len(schema) as int,
+        p_changes: len(changes) as int,
+    })?;
+    // Never publish an empty history or partially initialized database.
+    // An existing file instead has to match the caller's exact generation.
+    let path = destination(&path)?;
+    let staged = if is_some(current) { none() } else { some(stage(&path)?) };
+    let db = connect(staged.as_ref().map_or(path.as_path(), |file| file.path()))?;
+    let (mode, start, upgrade) = if is_some(current) {
+        (Mode::v_Write, version, some(target))
+    } else {
+        (Mode::v_Schema, target, none())
+    };
+    let (_, _, receipt) = binding::transaction(
+        db, mode, u32::try_from(app)?, u32::try_from(start)?, upgrade, move |db| {
+            let begin = db.total_changes();
+            let operation = Rc::new(Cell::new(0));
+            let marker = Rc::clone(&operation);
+            db.authorize(move |ctx| {
+                policy::rv__sql_revision(
+                    marker.get(), ctx.code, ctx.first.map(str::to_owned), ctx.second.map(str::to_owned),
+                    ctx.database.map(str::to_owned), ctx.indirect, |code| marker.set(code),
+                )
+            })?;
+            let items = schema.as_slice();
+            let room = policy::rv__sql_schema(
+                len(items) as int, policy::rv__sql_limit(), |i| len(items[i as usize]) as int, |i| {
+                    definition(db, &operation, &items[i as usize], begin)
+                        .map_err(|reason| format!("SQLite schema statement {}: {reason}", i + 1))
+                },
+            )?;
+            let batch = policy::rv__sql_batch(begin, room, true, 0);
+            let mut receipt = write(db, &[], changes.as_slice(), batch)?.p_receipt;
+            receipt.p_total_changes = policy::rv__sql_effects(begin, db.total_changes())?;
+            ok(receipt)
+        },
+    )?;
+    if let some(file) = staged {
+        available(&path)?;
+        file.persist_noclobber(path)?;
+    }
+    ok(receipt)
+}
+
+/// Publish a new file at version one after the entire first revision commits.
+pub fn create_revision(
+    PathBuf path, int application_id, RvList<text> schema, RvList<Change> changes,
+) -> TaskFuture<result<Receipt, text>> {
+    Box::pin(worker(move || {
+        revision(path, application_id, none(), schema, changes).map_err(|e| e.to_string())
+    }))
+}
+
+/// Apply one schema revision and advance the optimistic version even on a logical rollback.
+pub fn revise(
+    PathBuf path, int application_id, int user_version, RvList<text> schema, RvList<Change> changes,
+) -> TaskFuture<result<Receipt, text>> {
+    Box::pin(worker(move || {
+        revision(path, application_id, some(user_version), schema, changes).map_err(|e| e.to_string())
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_sqlite_store_tests.rs"));

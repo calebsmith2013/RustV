@@ -126,12 +126,20 @@ fn my_write(net.Connection stream, bytes body, int sequence) -> result<unit> {
 
 // Check each prepare, execute and close in a transaction. Stop at a
 // simulated server error so any accidental commit is visible at EOF.
-fn my_exchange(net.Connection peer, text sql, bool fail) -> result<unit> {
+fn my_exchange(net.Connection peer, text sql, int scenario) -> result<unit> {
     test.equal(my_read(peer, 0)?, wire.concat(hex"16", encoding.bytes(sql)));
     my_write(peer, hex"000700000000000000000000", 1)?;
     test.equal(my_read(peer, 0)?, hex"17070000000001000000");
-    if fail { return my_write(peer, hex"ff2804", 1); }
-    my_write(peer, hex"00010002000000", 1)?;
+    if scenario == 6 { return my_write(peer, hex"ff2804", 1); }
+    if scenario == 15 { return my_write(peer, hex"00010002000000", 1); }
+    if scenario == 16 || scenario == 17 {
+        my_write(peer,hex"01",1)?;
+        my_write(peer,hex"036465660000000176000c2d000b000000032000000000",2)?;
+        my_write(peer,hex"fe00000300",3)?;
+        my_write(peer,hex"000007000000",4)?;
+        if scenario == 16 { return my_write(peer,hex"fe00000200",5); }
+        my_write(peer,hex"fe00000300",5)?;
+    } else { my_write(peer, hex"00010003000000", 1)?; }
     test.equal(my_read(peer, 0)?, hex"1907000000");
     ok(())
 }
@@ -163,9 +171,8 @@ fn my_server(MyFixture script) -> result<unit> {
             my_write(peer, hex"00010003000000", 1)?;
         } else {
             my_write(peer, hex"00000003000000", 1)?;
-            let fail = script.scenario == 6;
-            my_exchange(peer, "DO 1", fail)?;
-            if !fail {
+            my_exchange(peer, "DO 1", script.scenario)?;
+            if !list_contains([6,13,15,16],script.scenario) {
                 test.equal(my_read(peer, 0)?, wire.concat(hex"03", b"COMMIT"));
                 if script.scenario == 11 { my_write(peer, hex"00000003000000", 1)?; }
                 else if script.scenario == 12 { my_write(peer, hex"ff2804", 1)?; }
@@ -287,6 +294,41 @@ fn test_mysql_transactions() -> result<unit> {
                 test.equal(batch, [db.Table([], [], 1)]);
             }
         }
+        let some(done) = task.next(jobs)? else { return err("missing fixture"); };
+        done?;
+        ok(())
+    })
+}
+
+fn test_mysql_checked_transaction() -> result<unit> {
+    trials(|n| {
+        let scenario = [5,13,14,15,16,17][n%6];
+        let timeout = MY_MS+draw(n,0)%2000;
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let jobs = task.group();
+        task.submit(jobs,MyFixture(room,scenario),my_server);
+        let server = db.local(parse_int(text_split(room.address,":")[1])?,"me","demo",timeout)?;
+        let conn = mysql.connect(server,"fixture_password")?;
+        let commands = [db.Statement("DO 1",[])];
+        if scenario == 5 {
+            test.equal(mysql.execute_transaction(conn,commands,timeout)?,[db.Table([],[],1)]);
+        } else {
+            let expected = if scenario == 13 { 2+n/6 } else { 1 };
+            let run = mysql.execute_checked_transaction(conn,commands,[some(expected)],timeout);
+            let issue = match scenario {
+                13 { "statement 1 affected 1 rows, expected "+int_text(expected) }
+                15 { "statement 1: MySQL transaction ended during a statement" }
+                16 { "statement 1: MySQL transaction ended during a result set" }
+                _ { "" }
+            };
+            if issue == "" { test.equal(run?[0].affected,1); }
+            else {
+                let err(reason) = run else { return err("invalid transaction was accepted"); };
+                test.equal(reason,issue);
+                test.expect(is_err(net.tcp_write(conn,b"unexpected",MY_MS)),"failed session reused");
+            }
+        }
+        mysql.close(conn);
         let some(done) = task.next(jobs)? else { return err("missing fixture"); };
         done?;
         ok(())

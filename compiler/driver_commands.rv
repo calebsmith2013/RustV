@@ -13,7 +13,7 @@ fn driver_entry(text name, int count, bool output, bool json) -> DriverEntry {
 
 eq enum DriverCommand {
     Targets, Crates, Programs, RustHost, Help, New, Sources, Format, Types,
-    Tree, Test(bool), Api, Console, ProjectTools(bool), Bundle, Document,
+    Tree, Test(bool), Api, Console, ProjectTools(bool), Database, Bundle, Document,
     Inspect(bool), Lock, Library, Server, Ide, Components, Doctor, Docs,
     Update, Watch, Play(bool), ProjectTarget, Project, Tasks, Launch, Web,
     Capabilities, Modules, Compile
@@ -45,6 +45,7 @@ fn driver_command(text name, int count, bool portable, bool programs, bool host,
         "console" { DriverCommand::Console }
         "env" { DriverCommand::ProjectTools(false) }
         "mcp" { DriverCommand::ProjectTools(true) }
+        "db" { DriverCommand::Database }
         "bundle" { DriverCommand::Bundle }
         "doc" { DriverCommand::Document }
         "lint" { DriverCommand::Inspect(false) }

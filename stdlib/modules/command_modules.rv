@@ -8,6 +8,8 @@ pub mod db {
     use crate as rustv_modules;
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/db.rs"));
+    pub type Change = rv_Change;
+    pub type Column = rv_Column;
     pub type Config = rv_Config;
     pub type Dialect = rv_Dialect;
     pub type Remote = rv_Remote;

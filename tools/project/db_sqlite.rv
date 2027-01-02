@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the SDK packages for file ownership, bound changes and transaction
+// policy. The SQLite header is a monotonic write generation, independent
+// of the migration filenames. Rolling back also advances that generation.
+use sdk sqlite;
+use sdk sqlite_store as store;
+use std db;
+use std fs;
+use std json;
+
+struct SQLiteState(bool exists, bool ready, int generation, list<Applied> history);
+
+// All fields must be present with the types written by the runner.
+fn history_text(json.Value row, text name) -> result<text> {
+    let value = option_ok_or(json.get(row,name),"missing migration history column")?;
+    option_ok_or(json.text(value),"expected migration history text")
+}
+
+// A fresh database needs no reads. Never create a missing SQLite file
+// during status, a dry run, or validation of a rejected migration plan.
+fn sqlite_state(path file, int app) -> result<SQLiteState> {
+    if !fs.entry_exists(file)? { return ok(SQLiteState(false,false,0,[])); }
+    let query = "SELECT name FROM sqlite_master WHERE type='table' AND name='rustv_schema_migrations' COLLATE NOCASE";
+    let catalog = await_rust(sqlite.read_snapshot(file,query,[],1,256))?;
+    if catalog.application_id != app { return err("unexpected SQLite application ID. Check DB_APPLICATION_ID"); }
+    if list_len(catalog.rows) == 0 { return ok(SQLiteState(true,false,catalog.user_version,[])); }
+    let saved = await_rust(sqlite.read_snapshot(file,history_query(db.Dialect::SQLite),[],1024,1048576))?;
+    if saved.application_id != app || saved.user_version != catalog.user_version {
+        return err("SQLite database changed while reading migration history");
+    }
+    let mut history = list<Applied>();
+    for row in saved.rows {
+        let number = option_ok_or(json.get(row,"version_id"),"missing migration version")?;
+        let version = option_ok_or(json.int(number),"invalid migration version")?;
+        push(history,Applied(version,history_text(row,"migration_name")?,
+            history_text(row,"source_hash")?,history_text(row,"migration_state")?,history_text(row,"rollback_hash")?));
+    }
+    ok(SQLiteState(true,true,saved.user_version,history))
+}
+
+// The row count guard and the definition list share the immediate
+// transaction. Both the header and the ledger are unchanged on failure.
+fn sqlite_step(path file, int app, SQLiteState state, Step step) -> result<SQLiteState> {
+    let dialect = db.Dialect::SQLite;
+    let command = finish_version(dialect,step)?;
+    let mut params = list<json.Value>();
+    for item in command.values { push(params,json.value(item)?); }
+    let record = store.change(command.sql,params,1);
+    let definitions = if state.ready { step.sql } else { [history_schema(dialect),..step.sql] };
+    if state.exists {
+        let _ = await_rust(store.revise(file,app,state.generation,definitions,[record]))?;
+    } else {
+        let _ = await_rust(store.create_revision(file,app,definitions,[record]))?;
+    }
+    ok(SQLiteState(true,true,state.generation+1,[]))
+}
+
+// Use a fixed application id for fresh RustV files. Existing application
+// databases can opt in with their own matching nonzero header value.
+fn run_sqlite(DbRun run) -> result<unit> {
+    let app = numeric_setting(run,"DB_APPLICATION_ID",0x5256534d)?;
+    if app == 0 || app > 4294967295 { return err("expected a nonzero 32-bit DB_APPLICATION_ID"); }
+    let name = setting(run,"DB_NAME","db/development.sqlite3");
+    if name == "" || name == ":memory:" { return err("set DB_NAME to a persistent SQLite path"); }
+    let file = path(name);
+    let mut state = sqlite_state(file,app)?;
+    let plan = pending(run,state.ready,state.history)?;
+    if list_len(plan) > 4294967295-state.generation { return err("SQLite schema version would exceed 32 bits"); }
+    perform(plan,|step| {
+        state = sqlite_step(file,app,state,step)?;
+        ok(())
+    })
+}

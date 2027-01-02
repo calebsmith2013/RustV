@@ -3,6 +3,34 @@ use std decimal as d;
 use std test;
 use std text;
 
+fn test_decimal_fit() -> result<unit> {
+    test.equal(d.fit(d.parse("-9.9000")?,3,2)?,d.parse("-9.90")?);
+    test.equal(d.fit(d.parse("0")?,2,2)?,d.parse("0.00")?);
+    let largest = d.parse(text.repeat("9",38))?;
+    test.equal(d.fit(largest,38,0)?,largest);
+    test.expect(is_err(d.fit(largest,38,1)),"coefficient overflow");
+    test.expect(is_err(d.fit(d.parse("10")?,3,2)),"too many integer digits");
+    test.expect(is_err(d.fit(d.parse("1.005")?,4,2)),"rounded default");
+    for (precision,scale) in [(0,0),(39,0),(3,4)] {
+        test.expect(is_err(d.fit(d.parse("0")?,precision,scale)),"invalid decimal size");
+    }
+    trials(|n| {
+        // Stay within the parser's 38 digits even for the overflow
+        // sample. A discarded nonzero digit must never round the input.
+        let precision = 1+n%37;
+        let scale = draw(n,0)%(precision+1);
+        let whole = precision-scale;
+        let integer = if whole == 0 { "0" } else { text.repeat("9",whole) };
+        let value = integer+"."+text.repeat("9",scale);
+        let exact = if scale == 0 { integer } else { value };
+        test.equal(d.format(d.fit(d.parse(exact)?,precision,scale)?),exact);
+        let overflow = d.parse("1"+text.repeat("0",whole))?;
+        test.expect(is_err(d.fit(overflow,precision,scale)),"extra integer digit");
+        test.expect(is_err(d.fit(d.parse(value+"1")?,precision,scale)),"extra fractional digit");
+        ok(())
+    })
+}
+
 // Keep the scale supplied by the database, while folding zero's sign.
 fn test_decimal_text() -> result<unit> {
     let parsed = d.parse("+000014.2300")?;

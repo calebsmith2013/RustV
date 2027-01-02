@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each installed server driver supplies the same session interface. Keep
+// a single connection from lock acquisition through the final commit.
+use std db;
+use std fs;
+use std net;
+use std text;
+
+type LocalConnector = fn(db.Config,text) -> result<net.Connection>;
+type ClientConnector = fn(db.Remote,net.ClientTls,text) -> result<net.Connection>;
+struct Driver(option<LocalConnector> open_local,
+              fn(db.Remote,text) -> result<net.Connection> open_tls,
+              option<ClientConnector> open_mtls,
+              fn(net.Connection,db.Statement,int) -> result<db.Table> execute,
+              fn(net.Connection,list<db.Statement>,list<option<int>>,int) -> result<list<db.Table>> batch);
+struct Session(db.Dialect dialect, Driver driver, net.Connection stream, int timeout);
+
+// Name the setting in diagnostics without exposing its path or contents.
+fn tls_file(text name, text file) -> result<bytes> {
+    if file == "" { return err("expected a DER file for "+name); }
+    let ok(data) = fs.read_regular_bounded(path(file),65536) else {
+        return err("cannot read "+name+" as a regular file of at most 65536 bytes");
+    };
+    ok(data)
+}
+
+// The SDK binds the client identity to the verified server name and CA.
+// Read the key only after checking the certificate settings and paths.
+fn client_config(db.Remote peer, text certificate, text intermediates, text key) -> result<net.ClientTls> {
+    if certificate == "" || key == "" { return err("set both DB_CLIENT_CERT_FILE and DB_CLIENT_KEY_FILE"); }
+    let mut chain = [tls_file("DB_CLIENT_CERT_FILE",certificate)?];
+    if intermediates != "" {
+        let files = text_split(intermediates,",");
+        if list_len(files) > 7 { return err("expected at most seven DB_CLIENT_CHAIN_FILES"); }
+        for file in files { push(chain,tls_file("DB_CLIENT_CHAIN_FILES",text.trim(file))?); }
+    }
+    net.client_tls(peer.hostname,peer.authority,chain,tls_file("DB_CLIENT_KEY_FILE",key)?)
+}
+
+// Never infer plaintext from a missing hostname or a failed handshake.
+fn connect_server(DbRun run, Driver driver, int timeout) -> result<net.Connection> {
+    let port = match run.dialect {
+        db.Dialect::Postgres { 5432 }
+        db.Dialect::MySql { 3306 }
+        db.Dialect::SqlServer { 1433 }
+        _ { return err("expected a server adapter"); }
+    };
+    let number = numeric_setting(run,"DB_PORT",port)?;
+    let host = setting(run,"DB_HOST","");
+    let user = setting(run,"DB_USER","");
+    let name = setting(run,"DB_NAME","");
+    let password = setting(run,"DB_PASSWORD","");
+    let tls = setting(run,"DB_TLS","verify");
+    let ca = setting(run,"DB_CA_FILE","");
+    let certificate = setting(run,"DB_CLIENT_CERT_FILE","");
+    let intermediates = setting(run,"DB_CLIENT_CHAIN_FILES","");
+    let key = setting(run,"DB_CLIENT_KEY_FILE","");
+    let client = certificate != "" || intermediates != "" || key != "";
+    if user == "" || name == "" { return err("set DB_USER and DB_NAME"); }
+    if tls == "off" {
+        if (host != "" && host != "127.0.0.1") || ca != "" || client {
+            return err("DB_TLS=off requires trusted IPv4 loopback without TLS settings");
+        }
+        let open_local = option_ok_or(driver.open_local,"SQL Server requires verified TLS")?;
+        return open_local(db.local(number,user,name,timeout)?,password);
+    }
+    if tls != "verify" { return err("expected DB_TLS=verify or DB_TLS=off"); }
+    if host == "" { return err("set DB_HOST for verified TLS"); }
+    let authority = if ca == "" { none() } else { some(tls_file("DB_CA_FILE",ca)?) };
+    let peer = db.remote(host,number,user,name,timeout,authority)?;
+    if client {
+        let open_mtls = option_ok_or(driver.open_mtls,"client certificates require PostgreSQL, MySQL or MariaDB")?;
+        let identity = client_config(peer,certificate,intermediates,key)?;
+        return open_mtls(peer,identity,password);
+    }
+    driver.open_tls(peer,password)
+}
+
+// Reuse the connection and close it on failure through the driver's normal path.
+fn execute_sql(Session session, text sql) -> result<db.Table> {
+    session.driver.execute(session.stream,db.statement(sql,[])?,session.timeout)
+}
+
+// Keep lock refusal distinct from malformed, empty and null results.
+fn query_flag(Session session, text sql) -> result<bool> {
+    let value = db.scalar(execute_sql(session,sql)?)?;
+    if value == some("1") { return ok(true); }
+    if value == some("0") { return ok(false); }
+    err("expected a single database flag")
+}
+
+// Take a database-specific, nonblocking session lock before inspecting
+// history. Closing the session releases it, including on a lost reply.
+fn lock_migrations(Session session) -> result<unit> {
+    let sql = match session.dialect {
+        db.Dialect::Postgres {
+            "SELECT CASE WHEN pg_try_advisory_lock(1381389133, 1) THEN 1 ELSE 0 END"
+        }
+        db.Dialect::MySql {
+            if !query_flag(session,"SELECT @@autocommit")? {
+                return err("MySQL schema migrations require autocommit");
+            }
+            if !query_flag(session,"SELECT @@foreign_key_checks")? {
+                return err("MySQL schema migrations require foreign_key_checks");
+            }
+            "SELECT GET_LOCK(CONCAT('rustv:',LEFT(LOWER(DATABASE()),58)),0)"
+        }
+        db.Dialect::SqlServer {
+            "DECLARE @held int; EXEC @held = sys.sp_getapplock @Resource=N'rustv_schema_migrations', "+
+            "@LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; "+
+            "SELECT CASE WHEN @held >= 0 THEN 1 ELSE 0 END AS acquired"
+        }
+        _ { return err("expected a server adapter"); }
+    };
+    if !query_flag(session,sql)? { return err("cannot acquire migration lock. Another migration may be running"); }
+    ok(())
+}
+
+// Probe the catalog separately so status and preview never create a table
+// and a permissions or transport failure cannot look like an empty history.
+fn history_exists(Session session) -> result<bool> {
+    let sql = match session.dialect {
+        db.Dialect::Postgres {
+            "SELECT CASE WHEN to_regclass('rustv_schema_migrations') IS NULL THEN 0 ELSE 1 END"
+        }
+        db.Dialect::MySql {
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "+
+            "AND table_name='rustv_schema_migrations'"
+        }
+        db.Dialect::SqlServer {
+            "SELECT CASE WHEN OBJECT_ID(N'rustv_schema_migrations',N'U') IS NULL THEN 0 ELSE 1 END AS present"
+        }
+        _ { return err("expected a server adapter"); }
+    };
+    query_flag(session,sql)
+}
+
+// Require canonical decimal version ids from the server.
+fn server_history(Session session) -> result<list<Applied>> {
+    let table = execute_sql(session,history_query(session.dialect))?;
+    if list_len(table.rows) > 1024 { return err("migration history exceeds 1024 rows"); }
+    let mut history = list<Applied>();
+    for row in table.rows {
+        let [some(version),some(name),some(checksum),some(state),some(inverse)] = row else {
+            return err("malformed migration history");
+        };
+        let ok(number) = parse_int(version) else { return err("invalid migration version in database"); };
+        if int_text(number) != version { return err("invalid migration version in database"); }
+        push(history,Applied(number,name,checksum,state,inverse));
+    }
+    ok(history)
+}
+
+// MySQL and MariaDB DDL implicitly commit. Before each command, persist
+// its number and direction. Never advance past a marker we did not write.
+fn mysql_step(Session session, Step step, db.Statement finish) -> result<unit> {
+    let mut previous = "up";
+    for i, sql in step.sql {
+        let stage = mysql_marker(step,i+1);
+        let marker = if i == 0 && !step.reverse {
+            record_version(session.dialect,step,stage)?
+        } else { change_version(session.dialect,step,previous,some(stage))? };
+        let intent = session.driver.execute(session.stream,marker,session.timeout)?;
+        if intent.affected != 1 { return err("cannot reserve MySQL migration statement "+int_text(i+1)); }
+        if let err(reason) = execute_sql(session,sql) {
+            return err("statement "+int_text(i+1)+" failed. MySQL may have committed changes. "+reason);
+        }
+        previous = stage;
+    }
+    let saved = session.driver.execute(session.stream,finish,session.timeout)?;
+    if saved.affected != 1 { return err("MySQL schema changed but history was not updated"); }
+    ok(())
+}
+
+// PostgreSQL and SQL Server commit the DDL and the matching history
+// row in one bounded transaction. The session lock spans all versions.
+fn server_step(Session session, Step step, bool initialize) -> result<unit> {
+    let mut finish = finish_version(session.dialect,step)?;
+    if session.dialect == db.Dialect::MySql {
+        if initialize { let _ = execute_sql(session,history_schema(session.dialect))?; }
+        return mysql_step(session,step,finish);
+    }
+    if session.dialect == db.Dialect::SqlServer {
+        // SET is local to the RPC. Require the row count in its DONE token.
+        finish = db.statement("SET NOCOUNT OFF; "+finish.sql,finish.values)?;
+    }
+    let mut commands = list<db.Statement>();
+    if initialize { push(commands,db.statement(history_schema(session.dialect),[])?); }
+    for sql in step.sql { push(commands,db.statement(sql,[])?); }
+    let mut expected = [none::<int>(); list_len(commands)];
+    push(commands,finish);
+    push(expected,some(1));
+    let _ = session.driver.batch(session.stream,commands,expected,session.timeout)?;
+    ok(())
+}
+
+// Delay initialization until the complete selected plan has been checked.
+fn run_server(DbRun run, Driver driver) -> result<unit> {
+    let timeout = numeric_setting(run,"DB_TIMEOUT_MS",30000)?;
+    let stream = connect_server(run,driver,timeout)?;
+    defer net.tcp_close(stream);
+    let session = Session(run.dialect,driver,stream,timeout);
+    if !run.preview && (run.action == "migrate" || run.action == "rollback") { lock_migrations(session)?; }
+    let mut ready = history_exists(session)?;
+    let history = if ready { server_history(session)? } else { list<Applied>() };
+    let plan = pending(run,ready,history)?;
+    perform(plan,|step| {
+        server_step(session,step,!ready)?;
+        ready = true;
+        ok(())
+    })
+}

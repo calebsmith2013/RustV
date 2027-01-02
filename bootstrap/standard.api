@@ -768,22 +768,60 @@ db	Config	db.Config	int	text	text	int
 db	Remote	db.Remote	text	db.Config	option<bytes>
 db	Statement	db.Statement	text	list<option<text>>
 db	Table	db.Table	list<text>	list<list<option<text>>>	int
+db	add_column	db.Change	text	db.Column
+db	add_columns	list<db.Change>	text	list<db.Column>
+db	add_index	db.Change	text	text	list<text>	bool
+db	bigint	db.Column	text
+db	binary	db.Column	text
+db	boolean	db.Column	text
 db	cell	result<option<text>>	db.Table	int	text
+db	create_table	db.Change	text	list<db.Column>
+db	date	db.Column	text
+db	datetime	db.Column	text
+db	decimal	db.Column	text	int	int
+db	default_bool	db.Column	db.Column	bool
+db	default_decimal	db.Column	db.Column	text
+db	default_int	db.Column	db.Column	i64
+db	default_text	db.Column	db.Column	text
 db	delete_by	result<db.Statement>	db.Dialect	text	text	text
+db	drop_table	db.Change	text
+db	id	db.Column
 db	identifier	result<text>	db.Dialect	text
+db	index	db.Change	text	list<text>
 db	insert_row	result<db.Statement>	db.Dialect	text	list<text>	list<option<text>>
+db	integer	db.Column	text
 db	local	result<db.Config>	int	text	text	int
+db	long_text	db.Column	text
+db	nullable	db.Column	db.Column
 db	placeholder	result<text>	db.Dialect	int
+db	references	db.Column	text	text
 db	remote	result<db.Remote>	text	int	text	text	int	option<bytes>
+db	remove_column	db.Change	text	text
+db	remove_index	db.Change	text	text
+db	rename_column	db.Change	text	text	text
+db	rename_table	db.Change	text	text
+db	reversible	db.Change	db.Change	db.Change
+db	revert	db.Change	db.Change
+db	revert_all	list<db.Change>	list<db.Change>
+db	rollback_sql	result<list<text>>	db.Dialect	list<db.Change>
 db	scalar	result<option<text>>	db.Table
+db	schema_plan	result<(list<text>, option<list<text>>)>	db.Dialect	list<db.Change>
+db	schema_plans	result<list<(list<text>, option<list<text>>)>>	db.Dialect	list<(text, list<db.Change>)>
+db	schema_sql	result<list<text>>	db.Dialect	list<db.Change>
 db	select_by	result<db.Statement>	db.Dialect	text	list<text>	text	text
 db	statement	result<db.Statement>	text	list<option<text>>
+db	string	db.Column	text
+db	table	db.Change	text	list<db.Column>
+db	timestamps	list<db.Column>
+db	unique_index	db.Change	text	list<text>
 db	update_by	result<db.Statement>	db.Dialect	text	list<text>	list<option<text>>	text	text
+db	varchar	db.Column	text	int
 decimal	absolute	decimal.Value	decimal.Value
 decimal	add	result<decimal.Value>	decimal.Value	decimal.Value
 decimal	allocate	result<list<decimal.Value>>	decimal.Value	list<int>
 decimal	compare	i64	decimal.Value	decimal.Value
 decimal	divide	result<decimal.Value>	decimal.Value	decimal.Value	int	decimal.Rounding
+decimal	fit	result<decimal.Value>	decimal.Value	int	int
 decimal	format	text	decimal.Value
 decimal	from_units	result<decimal.Value>	i64	int
 decimal	is_zero	bool	decimal.Value
@@ -2405,6 +2443,8 @@ mssql	close	unit	net.Connection
 mssql	connect_tls	result<net.Connection>	db.Remote	text
 mssql	delete_row	result<mssql.Page>	mssql.Client	text	text	text
 mssql	execute	result<db.Table>	net.Connection	db.Statement	int
+mssql	execute_checked_transaction	result<list<db.Table>>	net.Connection	list<db.Statement>	list<option<int>>	int
+mssql	execute_transaction	result<list<db.Table>>	net.Connection	list<db.Statement>	int
 mssql	get_row	result<mssql.Page>	mssql.Client	text	text	text
 mssql	insert_row	result<mssql.Page>	mssql.Client	text	json.Value
 mssql	page	result<mssql.Page>	json.Value
@@ -2475,7 +2515,9 @@ mysql	connect_mtls	result<net.Connection>	db.Remote	net.ClientTls	text
 mysql	connect_tls	result<net.Connection>	db.Remote	text
 mysql	data_row	result<list<option<text>>>	bytes	list<mysql.Column>
 mysql	execute	result<db.Table>	net.Connection	db.Statement	int
+mysql	execute_checked_transaction	result<list<db.Table>>	net.Connection	list<db.Statement>	list<option<int>>	int
 mysql	execute_packet	result<bytes>	int	list<option<text>>
+mysql	execute_transaction	result<list<db.Table>>	net.Connection	list<db.Statement>	int
 mysql	prepare_packet	result<bytes>	db.Statement
 mysql	query	result<db.Table>	db.Config	text	db.Statement
 mysql	query_mtls	result<db.Table>	db.Remote	net.ClientTls	text	db.Statement
@@ -2766,6 +2808,8 @@ postgres	connect_mtls	result<net.Connection>	db.Remote	net.ClientTls	text
 postgres	connect_tls	result<net.Connection>	db.Remote	text
 postgres	data_row	result<list<option<text>>>	bytes	int
 postgres	execute	result<db.Table>	net.Connection	db.Statement	int
+postgres	execute_checked_transaction	result<list<db.Table>>	net.Connection	list<db.Statement>	list<option<int>>	int
+postgres	execute_transaction	result<list<db.Table>>	net.Connection	list<db.Statement>	int
 postgres	query	result<db.Table>	db.Config	text	db.Statement
 postgres	query_mtls	result<db.Table>	db.Remote	net.ClientTls	text	db.Statement
 postgres	query_tls	result<db.Table>	db.Remote	text	db.Statement
@@ -3007,8 +3051,10 @@ sdk/sqlite_store	apply	Future<result<sqlite_store.Receipt>>	path	int	int	list<sq
 sdk/sqlite_store	backup	Future<result<int>>	path	path	int
 sdk/sqlite_store	change	sqlite_store.Change	text	list<json.Value>	int
 sdk/sqlite_store	create	Future<result<sqlite_store.Receipt>>	path	int	int	list<text>	list<sqlite_store.Change>
+sdk/sqlite_store	create_revision	Future<result<sqlite_store.Receipt>>	path	int	list<text>	list<sqlite_store.Change>
 sdk/sqlite_store	migrate	Future<result<list<sqlite_store.Receipt>>>	path	int	int	list<sqlite_store.Migration>
 sdk/sqlite_store	migration	sqlite_store.Migration	int	list<text>	list<sqlite_store.Change>
+sdk/sqlite_store	revise	Future<result<sqlite_store.Receipt>>	path	int	int	list<text>	list<sqlite_store.Change>
 sdk/temp_space	directory	Future<result<temp_space.Directory>>
 sdk/temp_space	directory_path	path	temp_space.Directory
 sdk/temp_space	file	Future<result<temp_space.File>>

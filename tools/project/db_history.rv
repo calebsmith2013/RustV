@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Numeric version order is shared by all the adapters. Never interpolate
+// a user-supplied name or a checksum into a history statement.
+use std db;
+use std io;
+use std json;
+use std text;
+
+const HISTORY_TABLE = "rustv_schema_migrations";
+struct Applied(int version, text name, text checksum, text state, text inverse);
+
+// Keep the select order identical to the bound values on every write.
+fn history_columns() -> list<text> {
+    ["version_id","migration_name","source_hash","migration_state","rollback_hash"]
+}
+
+// The same exact identity is used for insertion and conditional changes.
+fn history_values(Step step, text state) -> list<option<text>> {
+    [some(int_text(step.file.version)),some(step.file.name),some(step.file.checksum),some(state),some(step.inverse)]
+}
+
+// Read at most one more row than a valid local catalog can hold.
+fn history_query(db.Dialect dialect) -> text {
+    let tds = dialect == db.Dialect::SqlServer;
+    let select = if tds { "SELECT TOP (1025) " } else { "SELECT " };
+    let limit = if tds { "" } else { " LIMIT 1025" };
+    select+text_join(history_columns(),", ")+" FROM "+HISTORY_TABLE+" ORDER BY version_id"+limit
+}
+
+// The version is a positive signed BIGINT. Store it as a number so the
+// server and the launcher agree on the ordering of 2, 010 and 101.
+fn history_schema(db.Dialect dialect) -> text {
+    let engine = if dialect == db.Dialect::MySql { " ENGINE=InnoDB" } else { "" };
+    let chars = if dialect == db.Dialect::SqlServer { "NVARCHAR" } else { "VARCHAR" };
+    "CREATE TABLE rustv_schema_migrations (version_id BIGINT NOT NULL PRIMARY KEY, "+
+        "migration_name "+chars+"(120) NOT NULL, source_hash "+chars+"(64) NOT NULL, "+
+        "migration_state "+chars+"(12) NOT NULL, rollback_hash "+chars+"(64) NOT NULL)"+engine
+}
+
+// Use the same bound history writes on the wire and in the SQLite writer.
+fn record_version(db.Dialect dialect, Step step, text state) -> result<db.Statement> {
+    db.insert_row(dialect,HISTORY_TABLE,history_columns(),history_values(step,state))
+}
+
+// Change only the exact row observed when preparing the plan. This also
+// protects MySQL's progress markers on either side of implicit commits.
+fn change_version(db.Dialect dialect, Step step, text expected, option<text> next)
+        -> result<db.Statement> {
+    let mut sql = "DELETE FROM "+HISTORY_TABLE;
+    let mut values = list<option<text>>();
+    if let some(state) = next {
+        sql = "UPDATE "+HISTORY_TABLE+" SET migration_state = "+db.placeholder(dialect,1)?;
+        push(values,some(state));
+    }
+    let saved = history_values(step,expected);
+    let mut conditions = list<text>();
+    for i, name in history_columns() {
+        push(values,saved[i]);
+        push(conditions,name+" = "+db.placeholder(dialect,list_len(values))?);
+    }
+    db.statement(sql+" WHERE "+text_join(conditions," AND "),values)
+}
+
+// Record the statement about to be sent. A lost reply is ambiguous, so
+// this marker is never a resume offset. "down:126/126" fits VARCHAR(12).
+fn mysql_marker(Step step, int number) -> text {
+    let direction = if step.reverse { "down:" } else { "up:" };
+    direction+int_text(number)+"/"+int_text(list_len(step.sql))
+}
+
+// Finish one successful schema change. MySQL reserves its row before DDL.
+fn finish_version(db.Dialect dialect, Step step) -> result<db.Statement> {
+    if dialect == db.Dialect::MySql {
+        let last = mysql_marker(step,list_len(step.sql));
+        let next = if step.reverse { none() } else { some("up") };
+        return change_version(dialect,step,last,next);
+    }
+    if step.reverse { return change_version(dialect,step,"up",none()); }
+    record_version(dialect,step,"up")
+}
+
+// An empty inverse marks an explicitly irreversible migration. A broken
+// digest must not turn into a usable rollback or an ordinary pending row.
+fn valid_inverse(text digest) -> bool {
+    digest == "" || (text.byte_len(digest) == 64 && text.ascii_hex(digest) && text.ascii_lower(digest) == digest)
+}
+
+// A signed BIGINT can exceed the exact integer range of a JSON client.
+// Only expose validated local names. A missing file has no trusted name.
+json struct MigrationProgress(int statement, int total);
+json struct MigrationStatus(text version, option<text> name, text state, option<bool> reversible,
+                            option<MigrationProgress> progress);
+json struct DatabaseStatus(text adapter, bool consistent, option<text> current_version,
+                           option<int> pending, list<MigrationStatus> migrations);
+
+// Reversibility is known only after the stored inverse has been checked.
+// Status does not need to compile or evaluate a pending change().
+fn file_status(Migration file, text state) -> MigrationStatus {
+    MigrationStatus(int_text(file.version),some(file.name),state,none(),none())
+}
+
+// Decode only canonical markers. Keep older incomplete entries blocked,
+// and never echo arbitrary state or query text supplied by a server.
+fn interrupted_stage(text state) -> (text,option<MigrationProgress>) {
+    if state == "applying" || state == "reverting" { return (state,none()); }
+    let unknown = ("unknown",none::<MigrationProgress>());
+    if text.byte_len(state) > 12 { return unknown; }
+    let [direction,progress] = text_split(state,":") else { return unknown; };
+    if direction != "up" && direction != "down" { return unknown; }
+    let [number,count] = text_split(progress,"/") else { return unknown; };
+    let some(i) = text.parse_u64(number) else { return unknown; };
+    let some(n) = text.parse_u64(count) else { return unknown; };
+    if i == 0 || i > n || n > 126 || number != int_text(i) || count != int_text(n) { return unknown; }
+    let stage = if direction == "down" { "reverting" } else { "applying" };
+    (stage,some(MigrationProgress(i,n)))
+}
+
+// Preserve the statement number in both status and write refusal messages.
+fn state_label(MigrationStatus item) -> text {
+    let some(stage) = item.progress else { return item.state; };
+    item.state+" "+int_text(stage.statement)+"/"+int_text(stage.total)
+}
+
+// Classify the row once for the human report, machine report and write gate.
+fn history_entry(Migration file, Applied row) -> (MigrationStatus,text) {
+    let name = label(file);
+    let changed = row.name != file.name || row.checksum != file.checksum;
+    if row.state != "up" {
+        let (stage,progress) = interrupted_stage(row.state);
+        let mut item = file_status(file,stage);
+        item.progress = progress;
+        let mut hint = "";
+        if changed {
+            hint = ". Restore the original migration file before inspecting its SQL";
+        } else if stage != "unknown" {
+            hint = ". Inspect the planned SQL with rustv db plan --only "+int_text(file.version);
+            if stage == "reverting" { hint += " --reverse"; }
+        }
+        return (item,"incomplete migration "+name+" ("+state_label(item)+
+            "). Reconcile the schema and rustv_schema_migrations before retrying"+hint);
+    }
+    if changed {
+        return (file_status(file,"changed"),"applied migration changed: "+name+". Restore the file and add a new migration");
+    }
+    if !valid_inverse(row.inverse) {
+        return (file_status(file,"invalid"),"invalid rollback checksum for "+name+". Inspect rustv_schema_migrations");
+    }
+    let mut item = file_status(file,"up");
+    item.reversible = some(row.inverse != "");
+    (item,"")
+}
+
+// Never present a broken prefix as a usable starting point for --from.
+// Print the whole report before returning the first consistency error.
+fn write_status(DbRun run, list<MigrationStatus> items, int version, int pending_files, bool consistent)
+        -> result<unit> {
+    if run.status_json {
+        let current = if consistent { some(int_text(version)) } else { none() };
+        let remaining = if consistent { some(pending_files) } else { none() };
+        let report = DatabaseStatus(adapter_name(run.dialect),consistent,current,remaining,items);
+        return io.write_line(json.encode_record(report)?);
+    }
+    if list_len(items) == 0 { return io.write_line("No migrations"); }
+    for item in items {
+        let suffix = if let some(name) = item.name { "_"+name } else { "" };
+        let note = if item.reversible == some(false) { " (irreversible)" } else { "" };
+        let spacing = match item.state { "up" { "    " } "gap" { "   " } _ { "  " } };
+        io.write_line(state_label(item)+spacing+item.version+suffix+note)?;
+    }
+    ok(())
+}
+
+// Merge both sorted lists. Report every discrepancy in status, while
+// every command requires an intact applied prefix before proceeding.
+fn check_history(DbRun run, list<Applied> history) -> result<int> {
+    let status = run.action == "status";
+    let mut items = list<MigrationStatus>();
+    let count = list_len(run.files);
+    let mut i = 0;
+    let mut previous = 0;
+    let mut issue = "";
+    for row in history {
+        if row.version <= previous || row.version > 9223372036854775807 {
+            return err("expected distinct, positive migration versions in numeric order");
+        }
+        previous = row.version;
+        while i < count && run.files[i].version < row.version {
+            let file = run.files[i];
+            if status { push(items,file_status(file,"gap")); }
+            if issue == "" { issue = "out-of-order migration "+label(file)+". Restore the applied file order"; }
+            i += 1;
+        }
+        if i == count || run.files[i].version != row.version {
+            let version = int_text(row.version);
+            if status { push(items,MigrationStatus(version,none(),"missing",none(),none())); }
+            if issue == "" { issue = "restore migration "+version+" in db/migrate"; }
+            continue;
+        }
+        let (item,problem) = history_entry(run.files[i],row);
+        if status { push(items,item); }
+        if issue == "" { issue = problem; }
+        i += 1;
+    }
+    if status {
+        for pos in i..count { push(items,file_status(run.files[pos],"down")); }
+        write_status(run,items,previous,count-i,issue == "")?;
+    }
+    if issue != "" { return err(issue); }
+    ok(previous)
+}

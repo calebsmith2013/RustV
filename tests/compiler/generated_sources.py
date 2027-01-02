@@ -182,16 +182,19 @@ def compiler_inputs():
         ["make", "-npRr", "-f", "Makefile", "-f", "-", "compiler-inputs"],
         cwd=ROOT, env=ENV, text=True, input="compiler-inputs:\n\t@:\n").splitlines()
 
-    def requires(name, expected):
+    def requires(name, expected, excluded=()):
         prefix = "build/" + name + ":"
         listed = {word for line in database if line.startswith(prefix + " ")
                   for word in line.split()[1:]}
         assert expected <= listed, (name, sorted(expected - listed))
+        assert listed.isdisjoint(excluded), (name, sorted(listed.intersection(excluded)))
 
     requires("rustv-linux-driver", source_files("compiler.rs"))
     seed = {"bootstrap/package_scope.rs", "bootstrap/library.rs", "compiler/escapes.rv"}
-    requires("rustv0", seed)
-    staged = {"bootstrap/closure_bindings.rs", "bootstrap/trace_binding.rs"}
+    database_tool = {"bootstrap/database.rs"} | {
+        p.relative_to(ROOT).as_posix() for p in (ROOT / "tools/project").glob("db_*.rv")}
+    requires("rustv0", seed, excluded=database_tool)
+    staged = {"bootstrap/closure_bindings.rs", "bootstrap/trace_binding.rs"} | database_tool
     for name in ("rustv1", "rustv2", "rustv-frontend.wasm"):
         requires(name, seed | staged)
 
@@ -231,6 +234,10 @@ def source_inputs():
         callbacks = {"host_canvas", "host_engine"}
 
         def record(name, sources, *options):
+            if name == "db":
+                assert options == ("emit-module", "--sdk-module", "db")
+                assert sources == [ROOT / f"core/database/{stem}.rv"
+                                   for stem in ("db", "db_schema", "db_schema_order")]
             if name == "pki_names":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/net/pki_names.rv", ROOT / "core/url/url_address.rv"]

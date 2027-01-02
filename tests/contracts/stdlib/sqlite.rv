@@ -1,6 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 
+// Only the explicit revision phase may authorize an ALTER or DROP.
+fn test_sqlite_revision_policy() -> result<unit> {
+    let main = some("main");
+    let table = some("books");
+    let mut marker = 0;
+    for code in [10,11,26] {
+        let first = if code == 26 { main } else { table };
+        test.expect(!_sql_authorize(_SqlMode::Upgrade,code,first,table,main,false,|| {}),
+                    "ordinary migration acquired revision capabilities");
+        test.expect(!_sql_revision(0,code,first,table,main,true,|n| { marker = n; }),"indirect access");
+        test.equal(marker,0);
+        test.expect(_sql_revision(0,code,first,table,main,false,|n| { marker = n; }),"direct definition");
+        test.equal(marker,code);
+        marker = 0;
+    }
+    for code in [9,18,21,23,24,25,26] {
+        test.expect(!_sql_revision(0,code,table,table,main,false,|n| { marker = n; }),"standalone change");
+    }
+    test.equal(marker,0);
+    test.expect(!_sql_revision(26,23,table,none(),some("temp"),false,|n| { marker = n; }),"temp data");
+    test.equal(_sql_effects(12,1000012),ok(1000000));
+    test.expect(is_err(_sql_effects(12,1000013)),"total effects budget");
+    test.expect(is_err(_sql_effects(12,11)),"decreasing counter");
+    trials(|seed| {
+        // For ALTER the owner is the first argument, even when the
+        // database slot contains the name of a column being dropped.
+        let attached = some("attached_"+int_text(seed));
+        let column = some("title_"+int_text(draw(seed,0)));
+        let mut seen = 0;
+        test.expect(!_sql_revision(0,26,attached,table,column,false,|n| { seen = n; }),"attached ALTER");
+        let drop = if seed%2 == 0 { 10 } else { 11 };
+        test.expect(!_sql_revision(0,drop,table,none(),attached,false,|n| { seen = n; }),"attached DROP");
+        test.equal(seen,0);
+        test.expect(_sql_revision(0,26,main,table,column,false,|n| { seen = n; }),"main ALTER");
+        test.equal(seen,26);
+        let start = draw(seed,1)%4294967296;
+        let delta = 999999+seed%3;
+        let effects = _sql_effects(start,start+delta);
+        if delta > 1000000 { test.expect(is_err(effects),"row budget exceeded"); }
+        else { test.equal(effects?,delta); }
+        ok(())
+    })
+}
+
 fn test_sqlite_caps() -> result<unit> {
     test.equal(_sql_limit(),16777216);
     test.equal(_sql_row(MAX_INT-1,MAX_INT),ok(()));

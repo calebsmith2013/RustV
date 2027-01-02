@@ -316,6 +316,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/math/elementary.rv")
             sources.append(ROOT / "core/math/angles.rv")
             sources.append(ROOT / "core/text/math_text.rv")
+        if name == "db":
+            sources.extend([core_source("db_schema"), core_source("db_schema_order")])
         if name in ("mysql", "postgres"):
             sources.extend([core_source("db_client"), core_source("db_text_protocol"), core_source(f"{name}_auth")])
         if name == "mysql":

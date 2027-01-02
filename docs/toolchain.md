@@ -248,6 +248,10 @@ New projects include Git exclusions for `.env` and `.env.*` with an exception fo
 
 Applications opt in with `use std dotenv;`, `dotenv.load(path(".env"))?` and `dotenv.lookup(settings, "DATABASE_URL")`. The compiler never sources the file and the editor never executes values. Keep credentials in server-side applications and out of browser bundles.
 
+### Manage project migrations
+
+Generate native RustV changes with `rustv db new create_users email:string:unique`. Run `rustv db check` to validate them offline. Set `DB_ADAPTER` and the connection settings, then use `rustv db migrate --dry-run` to preview and `rustv db migrate` to apply. See [project database migrations](databases.md#migrate-a-project-database) for status, rollback and server settings.
+
 ### Connect a local assistant
 
 Configure a client that supports the Model Context Protocol over standard input and output. Point `--project` at the root containing `RustV.toml`, `main.rv` or `lib.rv`. With no explicit selection, the command uses the current RustV project when available. Use `--no-project` to offer only language and SDK help.

@@ -2153,6 +2153,14 @@ One event from `xml.next`. Kinds `start`, `end` and `empty` carry a tag name. Th
 
 Choose `db.Dialect::Postgres`, `db.Dialect::MySql`, `db.Dialect::SqlServer` or `db.Dialect::SQLite` for the [SQL builders](api/db.md). A dialect controls quoting and parameter markers. It opens no connection.
 
+### `db.Change`
+
+An opaque schema operation with an optional inverse. Return a list of changes from a [project migration](databases.md#migrate-a-project-database) or render them offline with [`db.schema_plan`](api/db.md#review-the-sql).
+
+### `db.Column`
+
+An opaque [column definition](api/db.md#define-a-table) carrying its name, storage type, nullability and default. Use a constructor such as `db.string("title")`.
+
 ### `db.Config`
 
 A trusted local endpoint stores `int port`, `text user`, `text database` and `int timeout_ms`. Use [`db.local`](api/db.md#configure-a-loopback-endpoint) to validate settings. Supply credentials separately when connecting.

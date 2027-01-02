@@ -29,7 +29,7 @@ const MCP: &str = "rustv mcp [--stdio] [--project DIRECTORY | --no-project]";
 
 // No request can change the process directory. An explicitly supplied path
 // has to name the root itself, never an arbitrary child of another project.
-fn resolve(server: bool, selected: Option<&OsString>) -> Result<Option<PathBuf>> {
+pub(super) fn resolve(server: bool, selected: Option<&OsString>) -> Result<Option<PathBuf>> {
     if let Some(path) = selected {
         let dir = PathBuf::from(path)
             .canonicalize()

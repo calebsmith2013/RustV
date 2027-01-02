@@ -1,4 +1,30 @@
-# Live database checks
+# Database checks
+
+## Test project migrations
+
+Run `make check-database-migrations` with the full SDK build. This also runs during `make check-bootstrap`. [The CLI fixture](migrations.py) uses a temporary project in `build/` and strips inherited `DB_*` variables. It generates native migrations, checks source limits and the four dialects offline, then runs `rustv db migrate` and `rustv db rollback` against SQLite.
+
+Two writers try to apply the same reviewed plan to an empty database. Exactly one must succeed. An independent connection checks the data, journal and generation after successful and failed changes. A second database verifies that the runner checks application ownership and preserves existing records. Run `make check-standalone-sdk` to check offline planning and SQLite migrations in a relocated kit.
+
+For a live adapter, use a fresh test project and an **empty disposable database**. Set the [migration connection settings](../../../docs/databases.md#select-the-migration-backend) in its `.env` and clear any exported `DB_*` overrides. The test account needs permission to create, alter and drop tables and indexes, add foreign keys, and read and write migration history. Run the following at the test project root.
+
+```sh
+rustv db new create_authors name:string:unique
+rustv db new create_books author_id:references:authors:index price:decimal:12:2:default=-2.50
+rustv db migrate --from 0 --dry-run
+rustv db migrate --from 0
+rustv db new add_profile_to_books favorite:boolean:default=true editor_id:references:authors:nullable:index
+rustv db migrate
+rustv db status --json
+rustv db rollback
+rustv db rollback --to 0
+```
+
+After the first apply, insert an author and a book using that author's ID in an independent client. Confirm the price and foreign key, then check that the row survives the additions and the first rollback. At the end, only the empty `rustv_schema_migrations` table should remain. Dispose of the database after the test.
+
+## Test server connections
+
+The three server fixtures also commit transactions on an existing connection and deliberately fail an affected-row check. The client must close the failed session. The SQL Server fixture checks the rollback from a new connection. The MySQL fixture alters a session-local temporary table inside a transaction and checks that the client stops on the implicit commit. The fixtures use `DB_TIMEOUT_MS` from the test settings for opening sessions and single-use requests. The default is 30000 milliseconds.
 
 These programs exercise the installed standard modules against a **disposable local database**. Ordinary [contracts](../../contracts/stdlib/) need no configured server. The live tests create temporary tables named `notes`, read and update them within the same session and exercise a rejected request.
 

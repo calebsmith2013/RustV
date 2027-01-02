@@ -102,15 +102,10 @@ fn _transition(bytes data, int transaction) -> result<int> {
 
 // A failure returns to the shared close path. Never automatically retry a
 // transaction whose COMMIT may already have reached the server.
-fn _db_batch(net.Connection stream, list<db.Statement> commands, int deadline) -> result<list<db.Table>> {
+fn _db_session_batch(net.Connection stream, list<db.Statement> commands,
+                     list<option<int>> expected, int deadline) -> result<list<db.Table>> {
     let id = _boundary(stream, deadline, 0)?;
-    let mut remaining = _DB_RESPONSE;
-    let mut tables = list<db.Table>();
-    for command in commands {
-        let table = _run_rpc(stream, command, deadline, id)?;
-        remaining = _db_charge(table, remaining)?;
-        push(tables, table);
-    }
+    let tables = _db_results(commands,expected,|command| _run_rpc(stream,command,deadline,id))?;
     _boundary(stream, deadline, id)?;
     ok(tables)
 }

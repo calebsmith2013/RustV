@@ -14,16 +14,17 @@ fn main() -> result<unit> {
     }
     let settings = dotenv.load(files[0])?;
     let port = parse_int(option_unwrap_or(map_get(settings, "DB_PORT"), ""))?;
+    let timeout = parse_int(option_unwrap_or(map_get(settings, "DB_TIMEOUT_MS"), "30000"))?;
     let database = option_unwrap_or(map_get(settings, "DB_NAME"), "");
     let user = option_unwrap_or(map_get(settings, "DB_USER"), "");
     let some(password) = map_get(settings, "DB_PASSWORD") else { return err("missing password"); };
-    let server = db.local(port, user, database, 30000)?;
+    let server = db.local(port, user, database, timeout)?;
     let mut target = none::<db.Remote>();
     if list_len(files) == 2 {
         // The fixture is signed by a private CA for localhost only.
         let ca = fs.read_regular_bounded(files[1],65536)?;
-        let ip = db.remote("127.0.0.1",port,user,database,30000,some(ca))?;
-        let untrusted = db.remote("localhost",port,user,database,30000,none())?;
+        let ip = db.remote("127.0.0.1",port,user,database,timeout,some(ca))?;
+        let untrusted = db.remote("localhost",port,user,database,timeout,none())?;
         for disallowed in [ip,untrusted] {
             let err(issue) = postgres.connect_tls(disallowed,password) else {
                 return err("accepted a mismatched name or untrusted certificate");
@@ -32,7 +33,7 @@ fn main() -> result<unit> {
                 return err("expected a certificate error, got " + issue);
             }
         }
-        target = some(db.remote("localhost",port,user,database,30000,some(ca))?);
+        target = some(db.remote("localhost",port,user,database,timeout,some(ca))?);
     }
     let sample = "東京 😺'); SELECT 0; --";
     let first = db.statement("SELECT $1::text AS label, $2::text AS blank, $3::text AS absent",
@@ -53,12 +54,23 @@ fn main() -> result<unit> {
        db.cell(data, 0, "absent")? != none() { return err("bind result mismatch"); }
     let count = db.statement("SELECT count(*) FROM generate_series(1, 20)", [])?;
     if db.scalar(postgres.execute(stream, count, 5000)?)? != some("20") { return err("connection reuse"); }
-    postgres.close(stream);
     let create = db.statement("CREATE TEMP TABLE notes (id integer PRIMARY KEY, label text)", [])?;
     let insert = db.insert_row(db.Dialect::Postgres, "notes", ["id", "label"], [some("1"), some(sample)])?;
     let select = db.select_by(db.Dialect::Postgres, "notes", ["label"], "id", "1")?;
     let change = db.update_by(db.Dialect::Postgres, "notes", ["label"], [none()], "id", "1")?;
     let remove = db.delete_by(db.Dialect::Postgres, "notes", "id", "1")?;
+    // Committing a batch must preserve the session and its temporary table.
+    let _ = postgres.execute(stream,create,5000)?;
+    let saved = postgres.execute_checked_transaction(stream,[insert,select],[some(1),none()],5000)?;
+    if db.scalar(saved[1])? != some(sample) { return err("checked insert"); }
+    let cleared = postgres.execute_transaction(stream,[remove,select],5000)?;
+    if cleared[0].affected != 1 || list_len(cleared[1].rows) != 0 { return err("session reuse"); }
+    let err(reason) = postgres.execute_checked_transaction(stream,[remove],[some(1)],5000) else {
+        return err("committed a missing delete");
+    };
+    if reason != "statement 1 affected 0 rows, expected 1" || !is_err(postgres.execute(stream,select,5000)) {
+        return err("row guard did not close the session");
+    }
     let commands = [create, insert, select, change, select, remove, select];
     let tables = match target {
         some(peer) { postgres.transaction_tls(peer,password,commands)? }

@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Describe schema changes once. Both directions go through the same
+// identifier, literal and statement checks before a driver sees any SQL.
+use std decimal as amounts;
+use std encoding;
+use std text;
+use std unicode;
+
+eq enum _ColumnKind {
+    Id, String(int), Body, Integer, BigInt, Boolean, Decimal(int,int),
+    Date, DateTime, Binary, Reference(text)
+}
+eq enum _ColumnDefault { Missing, Number(i64), Decimal(text), Flag(bool), Literal(text), Now }
+eq struct Column(private text name, private _ColumnKind kind, private bool nullable,
+                 private _ColumnDefault initial);
+eq struct _SchemaIndex(list<text> columns, bool unique);
+eq enum _Definition {
+    Create(text,list<Column>), Drop(text), Add(text,Column), Remove(text,text,option<Column>),
+    Rename(text,text), RenameColumn(text,text,text), Index(text,text,list<text>,bool),
+    Unindex(text,text,option<_SchemaIndex>), NoInverse
+}
+eq struct Change(private _Definition up, private option<_Definition> down);
+
+// Columns are required unless explicitly made nullable.
+fn _column(text name, _ColumnKind kind) -> Column {
+    Column(name,kind,false,_ColumnDefault::Missing)
+}
+
+// A generated primary key, also the target of references.
+fn id() -> Column { _column("id",_ColumnKind::Id) }
+
+// Use a bounded string that can be indexed on all four dialects.
+fn string(text name) -> Column { varchar(name,255) }
+
+// Choose the maximum number of characters for a short string.
+fn varchar(text name, int length) -> Column { _column(name,_ColumnKind::String(length)) }
+
+// Store a large text value without a short-string length constraint.
+fn long_text(text name) -> Column { _column(name,_ColumnKind::Body) }
+
+// Store a signed integer.
+fn integer(text name) -> Column { _column(name,_ColumnKind::Integer) }
+
+// Store a signed 64-bit integer.
+fn bigint(text name) -> Column { _column(name,_ColumnKind::BigInt) }
+
+// Store a true or false value.
+fn boolean(text name) -> Column { _column(name,_ColumnKind::Boolean) }
+
+// Declare a decimal with a fixed precision and number of fractional digits.
+fn decimal(text name, int precision, int scale) -> Column {
+    _column(name,_ColumnKind::Decimal(precision,scale))
+}
+
+// Store a calendar date.
+fn date(text name) -> Column { _column(name,_ColumnKind::Date) }
+
+// Store a wall clock date and time without a timezone.
+fn datetime(text name) -> Column { _column(name,_ColumnKind::DateTime) }
+
+// Store arbitrary bytes.
+fn binary(text name) -> Column { _column(name,_ColumnKind::Binary) }
+
+// Reference another table's generated id. Use nullable() when adding
+// the relationship to existing rows without a value.
+fn references(text name, text table) -> Column { _column(name,_ColumnKind::Reference(table)) }
+
+// Spread these columns into a table with ..db.timestamps(). Both are
+// initialized on insert. The application sets updated_at on later writes.
+fn timestamps() -> list<Column> {
+    [for name in ["created_at","updated_at"] {
+        Column(name,_ColumnKind::DateTime,false,_ColumnDefault::Now)
+    }]
+}
+
+// Allow SQL NULL independently of any default for omitted values.
+fn nullable(mut Column column) -> Column {
+    column.nullable = true;
+    column
+}
+
+// Supply a literal for a short string. No SQL expression is accepted.
+fn default_text(mut Column column, text value) -> Column {
+    column.initial = _ColumnDefault::Literal(value);
+    column
+}
+
+// Supply a signed integer default.
+fn default_int(mut Column column, i64 value) -> Column {
+    column.initial = _ColumnDefault::Number(value);
+    column
+}
+
+// Parse decimal text without passing through a floating-point value.
+// Planning rejects overflow and fractional digits that need rounding.
+fn default_decimal(mut Column column, text value) -> Column {
+    column.initial = _ColumnDefault::Decimal(value);
+    column
+}
+
+// Supply a boolean default in the target dialect.
+fn default_bool(mut Column column, bool value) -> Column {
+    column.initial = _ColumnDefault::Flag(value);
+    column
+}
+
+// Create one table. Include id() explicitly when a generated key is wanted.
+fn create_table(text table, list<Column> columns) -> Change {
+    Change(_Definition::Create(table,columns),some(_Definition::Drop(table)))
+}
+
+// A conventional application table has an id and both timestamps.
+// Use create_table to choose every column explicitly.
+fn table(text name, list<Column> columns) -> Change {
+    create_table(name,[id(),..columns,..timestamps()])
+}
+
+// Dropping a table loses its definition and data. No inverse is inferred.
+fn drop_table(text table) -> Change { Change(_Definition::Drop(table),none()) }
+
+// Preserve the column definition for dialects that need to drop a
+// dependent foreign key or default constraint before dropping a column.
+fn add_column(text table, Column column) -> Change {
+    Change(_Definition::Add(table,column),some(_Definition::Remove(table,column.name,some(column))))
+}
+
+// Add several columns to one table, preserving the inverse of each.
+// Return the list directly or spread it before dependent indexes.
+fn add_columns(text table, list<Column> columns) -> list<Change> {
+    [for column in columns { add_column(table,column) }]
+}
+
+// Remove a column without trying to reconstruct its original type or data.
+fn remove_column(text table, text name) -> Change {
+    Change(_Definition::Remove(table,name,none()),none())
+}
+
+// Rename a table without copying its rows.
+fn rename_table(text table, text target) -> Change {
+    Change(_Definition::Rename(table,target),some(_Definition::Rename(target,table)))
+}
+
+// Rename one column in place.
+fn rename_column(text table, text name, text target) -> Change {
+    Change(_Definition::RenameColumn(table,name,target),some(_Definition::RenameColumn(table,target,name)))
+}
+
+// Use an explicit name for a unique or non-unique index.
+fn add_index(text table, text name, list<text> columns, bool unique) -> Change {
+    let drop = _Definition::Unindex(table,name,some(_SchemaIndex(columns,unique)));
+    Change(_Definition::Index(table,name,columns,unique),some(drop))
+}
+
+// Keep boundaries unambiguous for a_b.c versus a.b_c. Use a second
+// underscore between components only when a component contains one.
+// Long or ambiguous spellings use a separate prefix and a stable digest.
+fn _derived_name(text prefix, list<text> parts) -> text {
+    // Invalid inputs will be diagnosed by the SQL renderer. Do not
+    // concatenate or hash an unbounded name before it gets there.
+    if list_len(parts) > _DB_COLUMN_LIMIT+1 { return ""; }
+    let mut separator = "_";
+    let mut simple = true;
+    for part in parts {
+        if text.byte_len(part) > 63 { return ""; }
+        if text_contains(part,"_") { separator = "__"; }
+        if text_contains(part,"__") || text.starts_with(part,"_") || text.ends_with(part,"_") {
+            simple = false;
+        }
+    }
+    let name = prefix+text_join(parts,separator);
+    if simple && text.byte_len(name) <= 63 { return name; }
+    let digest = encoding.sha256(encoding.bytes(text_join(parts,"\0")));
+    prefix+"_h"+digest[..32]
+}
+
+// Derive a conventional index name from the ordered column list.
+fn index(text table, list<text> columns) -> Change {
+    add_index(table,_derived_name("idx_",[table,..columns]),columns,false)
+}
+
+// Enforce uniqueness across the ordered column list.
+fn unique_index(text table, list<text> columns) -> Change {
+    add_index(table,_derived_name("uidx_",[table,..columns]),columns,true)
+}
+
+// Remove an index whose original columns may no longer be known.
+fn remove_index(text table, text name) -> Change {
+    Change(_Definition::Unindex(table,name,none()),none())
+}
+
+// Set the exact compensating action for a change that needs a custom inverse.
+fn reversible(Change forward, Change backward) -> Change { Change(forward.up,some(backward.up)) }
+
+// Undo a known change in a later migration. This keeps generated names,
+// types and constraints without asking the caller to repeat the SQL.
+// Recreating a dropped table or column cannot restore its original rows.
+fn revert(Change change) -> Change {
+    Change(option_unwrap_or(change.down,_Definition::NoInverse),some(change.up))
+}
+
+// Undo a group with the last operation first. For example, a dependent
+// index must be removed before the columns added in the same group.
+fn revert_all(mut list<Change> changes) -> list<Change> {
+    list_reverse(changes);
+    [for change in changes { revert(change) }]
+}
+
+// Keep the runner's history separate from the application schema.
+fn _schema_name(Dialect dialect, text name) -> result<text> {
+    let quoted = identifier(dialect,name)?;
+    let lower = text.ascii_lower(name);
+    if lower == "rustv_schema_migrations" {
+        return err("rustv_schema_migrations is reserved for migration history");
+    }
+    if dialect == Dialect::SQLite && text.starts_with(lower,"sqlite_") {
+        return err("SQLite reserves object names beginning with sqlite_");
+    }
+    ok(quoted)
+}
+
+// Map portable types to native storage. SQLite uses affinities and does
+// not enforce a declared string length or decimal precision.
+fn _column_type(Dialect dialect, _ColumnKind kind) -> result<text> {
+    let sql = match kind {
+        _ColumnKind::Id {
+            match dialect {
+                Dialect::Postgres { "BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY" }
+                Dialect::MySql { "BIGINT AUTO_INCREMENT PRIMARY KEY" }
+                Dialect::SqlServer { "BIGINT IDENTITY(1,1) PRIMARY KEY" }
+                Dialect::SQLite { "INTEGER PRIMARY KEY" }
+            }
+        }
+        _ColumnKind::String(n) {
+            if n == 0 || n > 4000 { return err("expected a string length from 1 to 4000"); }
+            let base = if dialect == Dialect::SqlServer { "NVARCHAR" } else { "VARCHAR" };
+            base+"("+int_text(n)+")"
+        }
+        _ColumnKind::Body {
+            match dialect {
+                Dialect::SqlServer { "NVARCHAR(MAX)" }
+                Dialect::MySql { "LONGTEXT" }
+                _ { "TEXT" }
+            }
+        }
+        _ColumnKind::Integer { "INTEGER" }
+        _ColumnKind::BigInt { "BIGINT" }
+        _ColumnKind::Reference(_) { "BIGINT" }
+        _ColumnKind::Boolean {
+            match dialect {
+                Dialect::SqlServer { "BIT" }
+                Dialect::SQLite { "INTEGER" }
+                _ { "BOOLEAN" }
+            }
+        }
+        _ColumnKind::Decimal(precision,scale) {
+            if precision == 0 || precision > 38 || scale > precision || scale > 30 {
+                return err("expected decimal precision 1 to 38 and scale 0 to min(precision,30)");
+            }
+            "DECIMAL("+int_text(precision)+","+int_text(scale)+")"
+        }
+        _ColumnKind::Date { if dialect == Dialect::SQLite { "TEXT" } else { "DATE" } }
+        _ColumnKind::DateTime {
+            match dialect {
+                Dialect::Postgres { "TIMESTAMP" }
+                Dialect::MySql { "DATETIME" }
+                Dialect::SqlServer { "DATETIME2" }
+                Dialect::SQLite { "TEXT" }
+            }
+        }
+        _ColumnKind::Binary {
+            match dialect {
+                Dialect::Postgres { "BYTEA" }
+                Dialect::MySql { "LONGBLOB" }
+                Dialect::SqlServer { "VARBINARY(MAX)" }
+                Dialect::SQLite { "BLOB" }
+            }
+        }
+    };
+    ok(sql)
+}
+
+// DDL cannot bind a DEFAULT. Keep literals independent of backslash
+// escape modes and quote apostrophes by doubling them in every dialect.
+fn _default_sql(Dialect dialect, Column column) -> result<text> {
+    match column.initial {
+        _ColumnDefault::Missing { ok("") }
+        _ColumnDefault::Number(value) {
+            if column.kind == _ColumnKind::Integer {
+                if value < -2147483648i64 || value > 2147483647i64 { return err("integer default out of range"); }
+            } else if column.kind != _ColumnKind::BigInt { return err("expected an integer column"); }
+            ok(i64_text(value))
+        }
+        _ColumnDefault::Decimal(value) {
+            let _ColumnKind::Decimal(precision,scale) = column.kind else {
+                return err("expected a decimal column");
+            };
+            let number = amounts.fit(amounts.parse(value)?,precision,scale)?;
+            ok(amounts.format(number))
+        }
+        _ColumnDefault::Flag(value) {
+            if column.kind != _ColumnKind::Boolean { return err("expected a boolean column"); }
+            if dialect == Dialect::Postgres { return ok(if value { "TRUE" } else { "FALSE" }); }
+            ok(if value { "1" } else { "0" })
+        }
+        _ColumnDefault::Literal(value) {
+            let _ColumnKind::String(n) = column.kind else { return err("expected a string column"); };
+            if text.byte_len(value) > 16000 || text_contains(value,"\\") || text_contains(value,"\0") {
+                return err("invalid string default");
+            }
+            let wide = dialect == Dialect::SqlServer;
+            let size = if wide { unicode.utf16_len(value) } else { text.char_count(value) };
+            if size > n { return err("string default exceeds column length"); }
+            let prefix = if wide { "N'" } else { "'" };
+            ok(prefix+text_replace(value,"'","''")+"'")
+        }
+        _ColumnDefault::Now { ok("CURRENT_TIMESTAMP") }
+    }
+}
+
+// Use one naming rule for CREATE, ALTER, DROP and order validation.
+// The name persists when either the column or the table is renamed.
+fn _constraint_name(Dialect dialect, text table, option<Column> original) -> text {
+    let some(column) = original else { return ""; };
+    if dialect != Dialect::SqlServer && dialect != Dialect::MySql { return ""; }
+    if let _ColumnKind::Reference(_) = column.kind {
+        return _derived_name("fk_",[table,column.name]);
+    }
+    if dialect == Dialect::SqlServer && column.initial != _ColumnDefault::Missing {
+        return _derived_name("df_",[table,column.name]);
+    }
+    ""
+}
+
+// Both CREATE and ALTER need a column and possibly a separate table
+// constraint. SQL Server also requires explicit nullability for portability.
+fn _column_parts(Dialect dialect, text table, Column column, text name, bool adding) -> result<(text,text)> {
+    let mut sql = name+" "+_column_type(dialect,column.kind)?;
+    if column.kind == _ColumnKind::Id {
+        if adding || column.nullable || column.initial != _ColumnDefault::Missing {
+            return err("id() requires a new table, no default and a non-null column");
+        }
+        return ok((sql,""));
+    }
+    if adding && dialect == Dialect::SQLite && column.initial == _ColumnDefault::Now {
+        return err("SQLite cannot add a column with a clock default");
+    }
+    text_append(sql,if column.nullable { " NULL" } else { " NOT NULL" });
+    let value = _default_sql(dialect,column)?;
+    if value != "" {
+        if dialect == Dialect::SqlServer {
+            let key = _constraint_name(dialect,table,some(column));
+            text_append(sql," CONSTRAINT "+identifier(dialect,key)?);
+        }
+        text_append(sql," DEFAULT "+value);
+    }
+    if let _ColumnKind::Reference(parent) = column.kind {
+        if dialect == Dialect::MySql || dialect == Dialect::SqlServer {
+            return ok((sql,_foreign_key(dialect,table,column,parent,adding)?));
+        }
+        text_append(sql,_references_sql(dialect,parent)?);
+    }
+    ok((sql,""))
+}
+
+// The caller has already checked the table and column identifiers.
+fn _column_sql(Dialect dialect, text table, Column column, text name, bool adding) -> result<(text,text)> {
+    match _column_parts(dialect,table,column,name,adding) {
+        ok(parts) { ok(parts) }
+        err(reason) { err(table+"."+column.name+": "+reason) }
+    }
+}
+
+// A reference always points to a checked table and its generated key.
+fn _references_sql(Dialect dialect, text parent) -> result<text> {
+    ok(" REFERENCES "+_schema_name(dialect,parent)?+" ("+identifier(dialect,"id")?+")")
+}
+
+// Use the same physical name in the SQL and the migration planner.
+fn _reference_index(text table, text column) -> text {
+    _derived_name("fkidx_",[table,column])
+}
+
+// Give MySQL an explicit backing index. InnoDB can retire an implicit
+// index when another one covers the key, making that later index
+// impossible to roll back. Dropping the column removes this index too.
+fn _foreign_key(Dialect dialect, text table, Column column, text parent, bool adding) -> result<text> {
+    let key = identifier(dialect,_constraint_name(dialect,table,some(column)))?;
+    let field = " ("+identifier(dialect,column.name)?+")";
+    let constraint = "CONSTRAINT "+key+" FOREIGN KEY"+field+_references_sql(dialect,parent)?;
+    if dialect != Dialect::MySql { return ok(constraint); }
+    let backing = identifier(dialect,_reference_index(table,column.name))?;
+    let separator = if adding { ", ADD " } else { ", " };
+    ok("INDEX "+backing+field+separator+constraint)
+}
+
+// SQLite can discard a reference with its column only when it is inline.
+fn _create_sql(Dialect dialect, text table, list<Column> columns) -> result<text> {
+    let name = _schema_name(dialect,table)?;
+    if list_len(columns) > _DB_COLUMN_LIMIT { return err(table+": expected 1 to 1024 columns"); }
+    let names = _column_names(dialect,[for column in columns { column.name }],table)?;
+    let start = "CREATE TABLE "+name+" (";
+    let end = if dialect == Dialect::MySql { ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4" } else { ")" };
+    let mut size = text.byte_len(start)+text.byte_len(end);
+    let mut fields = list<text>();
+    let mut keys = list<text>();
+    for i, column in columns {
+        let (field,key) = _column_sql(dialect,table,column,names[i],false)?;
+        // A wide table of string defaults can exceed the statement
+        // budget well before the column count limit. Charge separators too.
+        size += text.byte_len(field);
+        if i != 0 { size += 2; }
+        if key != "" { size += 2+text.byte_len(key); }
+        if size > _DB_SQL_LIMIT { return err(table+": CREATE TABLE exceeds 256 KiB"); }
+        push(fields,field);
+        if key != "" { push(keys,key); }
+    }
+    ok(start+text_join([..fields,..keys],", ")+end)
+}
+
+// SQLite only accepts an inline reference here. MySQL requires a second
+// ADD clause. SQL Server accepts a list of columns and named constraints.
+fn _add_sql(Dialect dialect, text table, Column column) -> result<text> {
+    let op = if dialect == Dialect::SqlServer { " ADD " } else { " ADD COLUMN " };
+    let name = _schema_name(dialect,table)?;
+    let (field,key) = _column_sql(dialect,table,column,identifier(dialect,column.name)?,true)?;
+    let mut sql = "ALTER TABLE "+name+op+field;
+    if key != "" {
+        let separator = if dialect == Dialect::MySql { ", ADD " } else { ", " };
+        text_append(sql,separator+key);
+    }
+    ok(sql)
+}
+
+// PostgreSQL and SQLite discard an inline reference with its column.
+// Other drivers need the constraint and column in the same ALTER.
+fn _remove_sql(Dialect dialect, text table, text name, option<Column> original) -> result<text> {
+    let constraint = _constraint_name(dialect,table,original);
+    let op = if constraint == "" { " DROP COLUMN " } else {
+        let key = identifier(dialect,constraint)?;
+        if dialect == Dialect::MySql { " DROP FOREIGN KEY "+key+", DROP COLUMN " }
+        else { " DROP CONSTRAINT "+key+", COLUMN " }
+    };
+    ok("ALTER TABLE "+_schema_name(dialect,table)?+op+identifier(dialect,name)?)
+}
+
+// PRIMARY names the primary key itself in MySQL, even when quoted.
+fn _index_name(Dialect dialect, text name) -> result<text> {
+    if dialect == Dialect::MySql && text.ascii_lower(name) == "primary" {
+        return err("MySQL reserves PRIMARY for the primary key");
+    }
+    _schema_name(dialect,name)
+}
+
+// All names in sp_rename calls have already passed the ASCII identifier
+// check. The new name is the unquoted identifier, not a delimited path.
+fn _definition_sql(Dialect dialect, _Definition action) -> result<text> {
+    match action {
+        _Definition::NoInverse { err("cannot revert an irreversible change, supply its definition with db.reversible") }
+        _Definition::Create(table,columns) { _create_sql(dialect,table,columns) }
+        _Definition::Drop(table) { ok("DROP TABLE "+_schema_name(dialect,table)?) }
+        _Definition::Add(table,column) { _add_sql(dialect,table,column) }
+        _Definition::Remove(table,column,original) { _remove_sql(dialect,table,column,original) }
+        _Definition::Rename(table,target) {
+            let name = _schema_name(dialect,table)?;
+            let next = _schema_name(dialect,target)?;
+            if text.ascii_lower(table) == text.ascii_lower(target) { return err("expected a different table name"); }
+            if dialect == Dialect::SqlServer {
+                return ok("EXEC sys.sp_rename N'"+name+"', N'"+target+"', N'OBJECT'");
+            }
+            ok("ALTER TABLE "+name+" RENAME TO "+next)
+        }
+        _Definition::RenameColumn(table,column,target) {
+            let name = _schema_name(dialect,table)?;
+            let old = identifier(dialect,column)?;
+            let next = identifier(dialect,target)?;
+            if text.ascii_lower(column) == text.ascii_lower(target) { return err("expected a different column name"); }
+            if dialect == Dialect::SqlServer {
+                return ok("EXEC sys.sp_rename N'"+name+"."+old+"', N'"+target+"', N'COLUMN'");
+            }
+            ok("ALTER TABLE "+name+" RENAME COLUMN "+old+" TO "+next)
+        }
+        _Definition::Index(table,name,columns,unique) {
+            let start = if unique { "CREATE UNIQUE INDEX " } else { "CREATE INDEX " };
+            let owner = _schema_name(dialect,table)?;
+            let fields = _column_names(dialect,columns,table)?;
+            if dialect == Dialect::MySql && list_len(fields) > 16 {
+                return err("MySQL supports at most 16 index columns");
+            }
+            if (dialect == Dialect::Postgres || dialect == Dialect::SqlServer) && list_len(fields) > 32 {
+                return err("expected at most 32 index columns");
+            }
+            ok(start+_index_name(dialect,name)?+" ON "+owner+
+                " ("+text_join(fields,", ")+")")
+        }
+        _Definition::Unindex(table,name,_) {
+            let owner = _schema_name(dialect,table)?;
+            let suffix = if dialect == Dialect::MySql || dialect == Dialect::SqlServer { " ON "+owner } else { "" };
+            ok("DROP INDEX "+_index_name(dialect,name)?+suffix)
+        }
+    }
+}
+
+// Report the original change number even when validating an inverse.
+fn _checked_definition(Dialect dialect, _Definition action, text context, int budget) -> result<text> {
+    let sql = match _definition_sql(dialect,action) {
+        ok(value) { value }
+        err(reason) { return err(context+reason); }
+    };
+    if text.byte_len(sql) > budget { return err(context+"migration SQL exceeds 16 MiB"); }
+    if dialect == Dialect::SqlServer && unicode.utf16_len(sql) > 4000 {
+        return err(context+"SQL Server statement exceeds 4000 UTF-16 units");
+    }
+    if let err(reason) = statement(sql,[]) { return err(context+reason); }
+    ok(sql)
+}
+
+// Use the same diagnostics for a standalone change list and a named file.
+fn _schema_prefix(text name) -> text {
+    if name == "" { "" } else { name+": " }
+}
+
+// Plan named migrations in application order. Track known schema changes
+// across files and validate each possible rollback before returning SQL.
+// Each result is a pair of forward and optional reverse statements.
+fn schema_plans(Dialect dialect, list<(text,list<Change>)> migrations)
+        -> result<list<(list<text>,option<list<text>>)>> {
+    if list_len(migrations) > 1024 { return err("expected at most 1024 migrations"); }
+    let mut plans = list<(list<text>,option<list<text>>)>();
+    let mut state = _empty_schema();
+    let mut start = 0;
+    let mut up_budget = 16777216;
+    let mut down_budget = 16777216;
+    for index, entry in migrations {
+        let (name,changes) = entry;
+        let prefix = _schema_prefix(name);
+        // Reserve room for history creation and one row in a 128-command batch.
+        let count = list_len(changes);
+        if count == 0 || count > 126 { return err(prefix+"expected 1 to 126 schema changes"); }
+        let mut up = list<text>();
+        let mut down = list<text>();
+        for i, change in changes {
+            let context = prefix+"change "+int_text(i+1);
+            let sql = _checked_definition(dialect,change.up,context+": ",up_budget)?;
+            up_budget -= text.byte_len(sql);
+            push(up,sql);
+            if let some(action) = change.down {
+                let inverse = _checked_definition(dialect,action,context+" inverse: ",down_budget)?;
+                down_budget -= text.byte_len(inverse);
+                push(down,inverse);
+            }
+        }
+        if list_len(down) != count {
+            _schema_undo(dialect,state,migrations,start,index)?;
+            start = index+1;
+            push(plans,(up,none()));
+        } else {
+            list_reverse(down);
+            push(plans,(up,some(down)));
+        }
+        state = _schema_direction(dialect,state,prefix,changes,false)?;
+    }
+    _schema_undo(dialect,state,migrations,start,list_len(migrations))?;
+    ok(plans)
+}
+
+// A missing inverse makes the entire migration irreversible.
+fn schema_plan(Dialect dialect, list<Change> changes) -> result<(list<text>,option<list<text>>)> {
+    let plans = schema_plans(dialect,[("",changes)])?;
+    ok(plans[0])
+}
+
+// Render a migration in declaration order without opening a connection.
+fn schema_sql(Dialect dialect, list<Change> changes) -> result<list<text>> {
+    let (up,_) = schema_plan(dialect,changes)?;
+    ok(up)
+}
+
+// Reverse the order as well as each operation. An irreversible step
+// rejects the entire plan before the caller can execute any of it.
+fn rollback_sql(Dialect dialect, list<Change> changes) -> result<list<text>> {
+    let (_,down) = schema_plan(dialect,changes)?;
+    option_ok_or(down,"irreversible change, supply an inverse with db.reversible")
+}

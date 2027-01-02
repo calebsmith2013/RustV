@@ -11,6 +11,9 @@ eq struct Remote(text hostname, Config config, option<bytes> authority);
 eq struct Statement(text sql, list<option<text>> values);
 eq struct Table(list<text> columns, list<list<option<text>>> rows, int affected);
 
+const _DB_SQL_LIMIT = 262144;
+const _DB_COLUMN_LIMIT = 1024;
+
 // A bare Config selects a local service. Credentials are supplied
 // separately to a driver and never kept in the connection settings.
 fn local(int port, text user, text database, int timeout_ms) -> result<Config> {
@@ -70,7 +73,7 @@ fn remote(text hostname, int port, text user, text database, int timeout_ms,
 // Keep null distinct from an empty string. Limit the combined request
 // before allocating a transport frame or opening a socket.
 fn statement(text sql, list<option<text>> values) -> result<Statement> {
-    if text.byte_len(sql) > 262144 || text.trim(sql) == "" || text_contains(sql, "\0") {
+    if text.byte_len(sql) > _DB_SQL_LIMIT || text.trim(sql) == "" || text_contains(sql, "\0") {
         return err("expected SQL text of at most 256 KiB");
     }
     if list_len(values) > 1024 { return err("too many SQL parameters"); }
@@ -114,15 +117,30 @@ fn placeholder(Dialect dialect, int position) -> result<text> {
 
 // Check the shape and column uniqueness once for all statement builders.
 fn _columns(Dialect dialect, list<text> columns) -> result<list<text>> {
+    _column_names(dialect,columns,"")
+}
+
+// Schema diagnostics may include an already checked owner. Never show
+// unchecked identifiers or bound values in an error.
+fn _column_names(Dialect dialect, list<text> columns, text owner) -> result<list<text>> {
     let n = list_len(columns);
-    if n == 0 || n > 1024 { return err("expected 1 to 1024 columns"); }
+    let prefix = if owner == "" { "" } else { owner+": " };
+    if n == 0 || n > _DB_COLUMN_LIMIT { return err(prefix+"expected 1 to 1024 columns"); }
     let mut quoted = list<text>();
     let mut seen = set<text>();
-    for name in columns {
-        let column = identifier(dialect, name)?;
+    for i, name in columns {
+        let column = match identifier(dialect,name) {
+            ok(value) { value }
+            err(reason) {
+                if owner == "" { return err(reason); }
+                return err(prefix+"column "+int_text(i+1)+": "+reason);
+            }
+        };
         let folded = text.lower(name);
-        if set_contains(seen, folded) { return err("repeated SQL column"); }
-        set_insert(seen, folded);
+        if !set_insert(seen,folded) {
+            if owner == "" { return err("repeated SQL column"); }
+            return err(prefix+"duplicate column "+name);
+        }
         push(quoted, column);
     }
     ok(quoted)

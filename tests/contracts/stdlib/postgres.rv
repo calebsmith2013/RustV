@@ -175,10 +175,16 @@ fn test_postgres_session() -> result<unit> {
     })
 }
 
+// A rejected CommandComplete ends the exchange immediately. Sending a
+// trailing ReadyForQuery in that case can reset the peer on close.
+fn pg_completion(bytes tag) -> result<bytes> {
+    ok(wire.join([pg_message(b"1", b"")?, pg_message(b"2", b"")?, pg_message(b"n", b"")?,
+        pg_message(b"C", tag)?], b""))
+}
+
 // A successful command returns to idle or stays inside the transaction.
 fn pg_completed(bytes tag, bytes state) -> result<bytes> {
-    ok(wire.join([pg_message(b"1", b"")?, pg_message(b"2", b"")?, pg_message(b"n", b"")?,
-        pg_message(b"C", tag)?, pg_message(b"Z", state)?], b""))
+    ok(wire.concat(pg_completion(tag)?,pg_message(b"Z", state)?))
 }
 
 // The scripted peer observes every command including the final commit.
@@ -222,6 +228,54 @@ fn test_postgres_transactions() -> result<unit> {
         } else {
             test.equal(postgres.query(server, "", query)?.affected, rows);
         }
+        let some(done) = task.next(jobs)? else { return err("missing server"); };
+        done?;
+        ok(())
+    })
+}
+
+// The scripted peer requires EOF immediately after every bad response,
+// including a valid command tag with the wrong transaction state.
+fn test_postgres_checked_transaction() -> result<unit> {
+    let login = wire.concat(pg_message(b"R",hex"00000000")?,pg_message(b"Z",b"I")?);
+    let start = postgres.request(db.Statement("BEGIN",[]))?;
+    let end = postgres.request(db.Statement("COMMIT",[]))?;
+    trials(|n| {
+        let scenario = n%8;
+        let rows = n/8;
+        let count = if scenario == 2 { rows+1 } else { rows };
+        let row = db.Statement("DELETE FROM journal WHERE version = $1",[some(int_text(rows+1))]);
+        let begin = if scenario == 0 { pg_completion(b"UPDATE 1\0")? }
+                    else { pg_completed(b"BEGIN\0",if scenario == 1 { b"I" } else { b"T" })? };
+        let mut steps = [(start,begin)];
+        if scenario >= 2 {
+            let affected = encoding.bytes("DELETE "+int_text(rows)+"\0");
+            push(steps,(postgres.request(row)?,pg_completed(affected,if scenario == 3 { b"I" } else { b"T" })?));
+        }
+        if scenario >= 4 {
+            let finished = if scenario == 4 { pg_completion(b"ROLLBACK\0")? }
+                           else { pg_completed(b"COMMIT\0",if scenario == 5 { b"T" } else { b"I" })? };
+            push(steps,(end,finished));
+        }
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let server = db.local(parse_int(text_split(room.address,":")[1])?,"me","demo",PG_MS)?;
+        let jobs = task.group();
+        task.submit(jobs,PgFixture(room,login,steps),pg_server);
+        let link = postgres.connect(server,"")?;
+        test.expect(is_err(postgres.execute_checked_transaction(link,[row],[some(1),none()],PG_MS)),
+                    "mismatched guard count on a live session");
+        let outcome = if scenario == 7 { postgres.execute_transaction(link,[row],PG_MS) }
+                      else { postgres.execute_checked_transaction(link,[row],[some(count)],PG_MS) };
+        if scenario < 6 {
+            let err(reason) = outcome else { return err("invalid transaction was accepted"); };
+            let state = "unexpected PostgreSQL transaction state";
+            let mismatch = "statement 1 affected "+int_text(rows)+" rows, expected "+int_text(count);
+            let expected = ["PostgreSQL did not confirm BEGIN",state,mismatch,
+                            "statement 1: "+state,"PostgreSQL did not confirm COMMIT",state];
+            test.equal(reason,expected[scenario]);
+            test.expect(is_err(net.tcp_write(link,b"unexpected",PG_MS)),"failed session reused");
+        } else { test.equal(outcome?,[db.Table([],[],rows)]); }
+        postgres.close(link);
         let some(done) = task.next(jobs)? else { return err("missing server"); };
         done?;
         ok(())

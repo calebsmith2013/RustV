@@ -27,6 +27,7 @@ fn test_driver_command() -> result<unit> {
         test.equal(command("api"),DriverCommand::Api);
         test.equal(command("console"),DriverCommand::Console);
         test.equal(command("env"),DriverCommand::ProjectTools(false));
+        test.equal(command("db"),DriverCommand::Database);
         test.equal(command("mcp"),DriverCommand::ProjectTools(true));
         test.equal(command("bundle"),DriverCommand::Bundle);
         test.equal(command("doc"),DriverCommand::Document);

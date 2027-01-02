@@ -16,6 +16,16 @@ password to use a server.
 ```rustv
 use std db;
 use std mssql;
+use std net;
+
+fn batch(net.Connection stream, list<db.Statement> statements, bool require_one)
+        -> result<list<db.Table>> {
+    if require_one {
+        let counts = [some(1); list_len(statements)];
+        return mssql.execute_checked_transaction(stream, statements, counts, 10000);
+    }
+    mssql.execute_transaction(stream, statements, 10000)
+}
 
 fn book(text id) -> result<db.Statement> {
     db.select_by(db.Dialect::SqlServer, "books", ["title"], "id", id)
@@ -75,6 +85,14 @@ the next request, including through copies of the same handle. Pass a timeout
 of 1 through 300000 milliseconds. A protocol failure or incomplete response
 closes the connection. Use [`db.cell`](db.md) to distinguish SQL NULL from
 a missing row or column. See [result types](#work-with-an-authenticated-tds-session) for conversion rules.
+
+### `mssql.execute_transaction`
+
+Run 1 to 128 statements together on an existing idle session. Pass a timeout in milliseconds for the whole batch. Leave transaction control to the driver and use the session exclusively. A successful commit leaves the connection open. Keep row counts enabled for guarded statements.
+
+### `mssql.execute_checked_transaction`
+
+Require an affected-row count before commit. Supply one `some(count)` or `none()` per statement, or an empty list to skip all checks. A mismatch or a failed exchange disconnects the session. A lost commit reply leaves the outcome uncertain.
 
 ### `mssql.close`
 

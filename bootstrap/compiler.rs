@@ -48,6 +48,8 @@ mod bundle;
 mod console;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_tools;
+#[cfg(all(not(target_arch = "wasm32"), rv_prebuilt))]
+mod database;
 #[cfg(not(target_arch = "wasm32"))]
 mod format;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1342,6 +1344,11 @@ Development SDK
 Projects
   {}
   rustv env [--project DIRECTORY] [--list | --check | --example | --set NAME | --unset NAME | --line]
+  rustv db migrate [--from VERSION] [--to VERSION] [--dry-run] [--expect-plan SHA256] [--project DIRECTORY]
+  rustv db rollback [--from VERSION] [--steps N | --to VERSION] [--dry-run] [--expect-plan SHA256]
+  rustv db new NAME [FIELD...] | status [--json] | version
+  rustv db check [--to VERSION | --only VERSION] [--require-reversible]
+  rustv db plan [--adapter NAME] [--to VERSION | --only VERSION] [--reverse]
   rustv mcp [--stdio] [--project DIRECTORY | --no-project]
   rustv new [--lib] DIRECTORY
   rustv new --web|--ui|--ai|--sqlite|--iot|--os|--arduino DIRECTORY
@@ -1458,6 +1465,10 @@ fn compile_command(
         Action::v_Api => return api::run(&args[1..]),
         Action::v_Console => return console::run(&args[1..]),
         Action::v_ProjectTools(mcp) => return project_tools::run(mcp, &args[1..]),
+        #[cfg(rv_prebuilt)]
+        Action::v_Database => return database::run(&args[1..]),
+        #[cfg(not(rv_prebuilt))]
+        Action::v_Database => return Err("database migrations require an installed RustV SDK".into()),
         Action::v_Bundle => return bundle::run(&args[1..]),
         Action::v_Document => return lsp::document(&args[1..]),
         Action::v_Inspect(fix) => return lsp::inspect(&args[1..], fix),

@@ -1631,11 +1631,24 @@ The source manifest resolves the primary RustV file by its unique stem
 through `sdk_packages.core_source`. Keep the helper order in `mk/library.mk`,
 `mk/check/bootstrap.mk` and `tools/build_portable_sdk.py` aligned. PostgreSQL
 and MySQL each compile `db_client.rv` and `db_text_protocol.rv` privately.
-SQL Server uses the same socket and deadline helpers but supplies its own
-transaction loop in `tds_session.rv`. List its sources in
+SQL Server shares the socket, deadline and transaction result checks. It
+tracks the server's transaction descriptor in `tds_session.rv`. List its sources in
 `tools/package_native_sdk.py` too. The REST interface depends on full
 `std http`, so `std mssql` is excluded from the portable profiles.
 See [the driver limits](../docs/databases.md).
+
+[`db_schema.rv`](../core/database/db_schema.rv) and
+[`db_schema_order.rv`](../core/database/db_schema_order.rv) ship with `std db`.
+The first renders typed definitions and inverses. The second follows only
+facts established by the selected files, including referenced key identities
+and persistent constraint names after renames. Render both directions before
+a write. Changing generated names, types or whitespace can change a recorded
+rollback hash. Check compatibility with applied files before doing so.
+The three server drivers share affected-row guards in `db_client.rv`.
+The SQLite package uses a separate `_sql_revision` authorizer in
+`sqlite_policy.rv` so ordinary `sqlite_store.migrate` stays creation-only.
+Check `python3 tools/contracts.py stdlib.db_schema stdlib.sqlite stdlib.sdk_records`
+and [the runner tests](../tests/stages/database/README.md).
 
 The HTTPS server uses the same handlers and message limits as plain HTTP.
 `net.ServerTls` shares an immutable configuration through one replaceable

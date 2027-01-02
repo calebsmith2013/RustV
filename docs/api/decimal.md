@@ -10,7 +10,7 @@ A price of `2.50` has coefficient 250 and scale 2. Comparing it numerically with
 use std decimal as d;
 
 fn main() -> result<unit> {
-    let price = d.parse("+002.50")?;
+    let price = d.fit(d.parse("+002.50")?, 8, 2)?;
     let cents = d.units(price,2,d.Rounding::Exact)?;
     let short = d.parse("2.5")?;
     let restored = d.from_units(cents,d.scale(price))?;
@@ -33,6 +33,10 @@ false
 ### `decimal.parse`
 
 Read 1 through 256 ASCII bytes. An optional `+` or `-` precedes one or more digits. An optional point must have digits on both sides. Whitespace, grouping separators and exponents produce errors. Initial zeros consume input bytes but no coefficient digits. `-0.00` becomes `0.00`.
+
+### `decimal.fit`
+
+Fit a value to a fixed decimal precision and scale without rounding. Precision must be 1 through 38 and scale at most precision. Extra zeros may be added or removed. Losing a nonzero digit or exceeding the total digits after rescaling returns an error.
 
 ### `decimal.format`
 

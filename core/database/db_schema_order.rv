@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A series of migrations may start with an existing schema. Track only
+// facts established by the selected files, including during rollback.
+use std text;
+
+// Only referenced columns need a stable identity. A rename preserves
+// that identity, and a new column reusing the same name gets a fresh one.
+struct _SchemaField(option<Column> definition, text constraint, int identity, int parent);
+struct _SchemaTable(bool complete, map<text,_SchemaField> columns, set<text> removed,
+                    map<text,_SchemaIndex> indexes, set<text> unindexed);
+struct _SchemaState(map<text,_SchemaTable> tables, set<text> dropped, map<text,bool> indexes,
+                    set<text> constraints, int last_id, map<int,int> references);
+
+// For shared index names distinguish absent (dropped) from unknown.
+fn _empty_schema() -> _SchemaState {
+    _SchemaState(map<text,_SchemaTable>(),set<text>(),map<text,bool>(),set<text>(),0,map<int,int>())
+}
+
+// Record a preexisting table without inventing column types.
+fn _existing_table() -> _SchemaTable {
+    _SchemaTable(false,map<text,_SchemaField>(),set<text>(),map<text,_SchemaIndex>(),set<text>())
+}
+
+// An external column may carry constraints that are unknown to this plan.
+fn _existing_field() -> _SchemaField { _SchemaField(none(),"",0,0) }
+
+// PostgreSQL preserves the case of the quoted identifiers we emit.
+fn _schema_key(Dialect dialect, text name) -> text {
+    if dialect == Dialect::Postgres { name } else { text.ascii_lower(name) }
+}
+
+// Tables share a namespace with indexes on PostgreSQL and SQLite and
+// with schema constraints on SQL Server.
+fn _schema_table_name(Dialect dialect, _SchemaState state, text key) -> result<unit> {
+    if map_get(state.indexes,key) == some(true) { return err("table name belongs to an index: "+key); }
+    if dialect == Dialect::SqlServer && set_contains(state.constraints,key) {
+        return err("table name belongs to a constraint: "+key);
+    }
+    ok(())
+}
+
+// Resolve the table to which this operation applies.
+fn _schema_table(_Definition action) -> text {
+    match action {
+        _Definition::Create(table,_) | _Definition::Drop(table) |
+        _Definition::Add(table,_) | _Definition::Remove(table,_,_) |
+        _Definition::Rename(table,_) | _Definition::RenameColumn(table,_,_) |
+        _Definition::Index(table,_,_,_) | _Definition::Unindex(table,_,_) { table }
+        _Definition::NoInverse { "" }
+    }
+}
+
+// For a preexisting table, unknown fields may exist. A renamed or
+// explicitly dropped field, however, is known to be absent.
+fn _schema_missing(_SchemaTable table, text column) -> bool {
+    set_contains(table.removed,column) || (table.complete && !map_contains(table.columns,column))
+}
+
+// InnoDB stores groups of nine decimal digits in four bytes. The whole
+// and fractional parts each use their own final partial group.
+fn _mysql_decimal_bytes(int digits) -> int {
+    (digits/9)*4+(digits%9+1)/2
+}
+
+// Tables created here use utf8mb4. Charge the maximum key payload,
+// excluding length and null markers. Unbounded types are rejected first.
+fn _mysql_key_bytes(_ColumnKind kind) -> int {
+    match kind {
+        _ColumnKind::String(size) { size*4 }
+        _ColumnKind::Id | _ColumnKind::BigInt | _ColumnKind::Reference(_) { 8 }
+        _ColumnKind::Boolean { 1 }
+        _ColumnKind::Integer { 4 }
+        _ColumnKind::Decimal(precision,scale) {
+            _mysql_decimal_bytes(precision-scale)+_mysql_decimal_bytes(scale)
+        }
+        _ColumnKind::Date { 3 }
+        _ColumnKind::DateTime { 5 }
+        _ColumnKind::Body | _ColumnKind::Binary { 0 }
+    }
+}
+
+// Count an InnoDB supporting index against the same limit as a user index.
+fn _mysql_index_room(_SchemaTable table) -> result<unit> {
+    if map_len(table.indexes) >= 64 { return err("InnoDB supports at most 64 secondary indexes"); }
+    ok(())
+}
+
+// A normal MySQL or SQL Server index cannot use an unbounded text or
+// binary key. Never guess the storage type of an external column.
+fn _schema_index(Dialect dialect, mut _SchemaTable table, text index, list<text> fields, bool unique)
+        -> result<_SchemaTable> {
+    if dialect == Dialect::MySql { _mysql_index_room(table)?; }
+    let mut width = 0;
+    let mut keys = list<text>();
+    for field in fields {
+        let key = _schema_key(dialect,field);
+        if _schema_missing(table,key) { return err("unknown index column "+field); }
+        let column = option_unwrap_or(map_get(table.columns,key),_existing_field());
+        if let some(definition) = column.definition {
+            if dialect == Dialect::MySql || dialect == Dialect::SqlServer {
+                if definition.kind == _ColumnKind::Body || definition.kind == _ColumnKind::Binary {
+                    return err("expected a bounded index column for "+field);
+                }
+            }
+            // MySQL rejects overly wide keys. MariaDB can silently
+            // shorten an index or switch to a hash instead.
+            if dialect == Dialect::MySql && table.complete {
+                width += _mysql_key_bytes(definition.kind);
+                if width > 3072 { return err("index "+index+" exceeds 3072 bytes with utf8mb4"); }
+            }
+        }
+        // An existing column of unknown type still cannot be added twice.
+        put(table.columns,key,column);
+        push(keys,key);
+    }
+    put(table.indexes,index,_SchemaIndex(keys,unique));
+    set_remove(table.unindexed,index);
+    ok(table)
+}
+
+// SQLite and SQL Server require explicit index removal. PostgreSQL
+// removes dependent indexes and MySQL keeps any remaining key columns.
+fn _schema_drop_index_keys(Dialect dialect, mut _SchemaTable table, text key)
+        -> result<_SchemaTable> {
+    for index, definition in table.indexes {
+        let fields = definition.columns;
+        if !list_contains(fields,key) { continue; }
+        if dialect == Dialect::SQLite || dialect == Dialect::SqlServer {
+            return err("drop index "+index+" before column "+key);
+        }
+        if dialect == Dialect::MySql && list_len(fields) > 1 {
+            let remaining = [for name in fields if name != key { name }];
+            put(table.indexes,index,_SchemaIndex(remaining,definition.unique));
+        } else {
+            map_take(table.indexes,index);
+            set_insert(table.unindexed,index);
+        }
+    }
+    ok(table)
+}
+
+// A referenced id needs its own unique key. Only the child side of an
+// InnoDB reference can portably rely on a non-unique or composite key.
+fn _schema_has_key(_SchemaTable table, text name, _SchemaField field, bool unique) -> bool {
+    if let some(column) = field.definition {
+        if column.kind == _ColumnKind::Id { return true; }
+    }
+    for _, index in table.indexes {
+        if index.columns[0] != name { continue; }
+        if !unique || (index.unique && list_len(index.columns) == 1) { return true; }
+    }
+    false
+}
+
+// A preexisting column might have other, unobserved keys. A column we
+// just added cannot have inherited a key, even on a preexisting table.
+fn _schema_knows_keys(_SchemaTable table, _SchemaField field) -> bool {
+    table.complete || is_some(field.definition)
+}
+
+// Check after taking the index out, allowing a replacement installed by
+// an earlier change.
+fn _schema_needs_index(Dialect dialect, _SchemaTable table, text column, map<int,int> uses) -> bool {
+    let some(field) = map_get(table.columns,column) else { return false; };
+    let parent = _schema_knows_keys(table,field) && map_contains(uses,field.identity);
+    let child = dialect == Dialect::MySql && field.parent != 0;
+    (parent || child) && !_schema_has_key(table,column,field,parent)
+}
+
+// Remove outgoing links first. Dropping a self-referencing table is
+// valid, but an incoming link from a surviving table must still block it.
+fn _schema_release(mut _SchemaState state, map<text,_SchemaField> removed) -> result<_SchemaState> {
+    for _, field in removed {
+        if field.constraint != "" { set_remove(state.constraints,field.constraint); }
+        if field.parent == 0 { continue; }
+        let n = option_ok_or(map_take(state.references,field.parent),"missing foreign key target")?;
+        if n > 1 { put(state.references,field.parent,n-1); }
+    }
+    for name, field in removed {
+        if map_contains(state.references,field.identity) { return err("column "+name+" is still referenced"); }
+    }
+    ok(state)
+}
+
+// A revert must be able to reconstruct the same column. Compare a
+// reference by the current identity of its target, which survives a
+// table rename. Decimal defaults may have equivalent literal spellings.
+fn _schema_same_column(Dialect dialect, _SchemaState state, text owner, _SchemaTable table,
+                       _SchemaField field, Column known, Column original) -> result<bool> {
+    if known.nullable != original.nullable { return ok(false); }
+    if known.initial != original.initial && _default_sql(dialect,known)? != _default_sql(dialect,original)? {
+        return ok(false);
+    }
+    if let _ColumnKind::Reference(parent) = original.kind {
+        if field.parent == 0 { return ok(false); }
+        let key = _schema_key(dialect,parent);
+        let target = if key == owner { some(table) } else { map_get(state.tables,key) };
+        let some(found) = target else { return ok(false); };
+        let some(id) = map_get(found.columns,"id") else { return ok(false); };
+        return ok(id.identity == field.parent);
+    }
+    ok(known.kind == original.kind)
+}
+
+// Check the exact constraint name that DROP will use. A bare
+// remove_column cannot remove named defaults or foreign keys.
+fn _schema_drop_field(Dialect dialect, _SchemaState state, text name, _SchemaTable table,
+                      text key, _SchemaField field, option<Column> original)
+        -> result<unit> {
+    let some(known) = field.definition else { return ok(()); };
+    if known.kind == _ColumnKind::Id && (dialect == Dialect::SQLite || dialect == Dialect::SqlServer) {
+        return err("cannot drop the primary key column "+key+" directly");
+    }
+    if let some(column) = original {
+        if !_schema_same_column(dialect,state,_schema_key(dialect,name),table,field,known,column)? {
+            return err("db.revert does not match the definition of column "+key);
+        }
+    }
+    let expected = _schema_key(dialect,_constraint_name(dialect,name,original));
+    if expected == field.constraint { return ok(()); }
+    if expected == "" {
+        return err("column "+key+" requires "+field.constraint+". Use db.revert with the original db.add_column");
+    }
+    err("constraint "+expected+" does not match column "+key+". Check the original table and column names")
+}
+
+// A references() column is a signed BIGINT. PostgreSQL can compare
+// compatible numeric types, while MySQL and SQL Server need a BIGINT.
+fn _schema_target(Dialect dialect, mut _SchemaTable table, text name, int next)
+        -> result<(_SchemaTable,int)> {
+    if _schema_missing(table,"id") { return err("no id column on "+name); }
+    let mut field = option_unwrap_or(map_take(table.columns,"id"),_existing_field());
+    if let some(column) = field.definition {
+        match column.kind {
+            _ColumnKind::Id | _ColumnKind::BigInt | _ColumnKind::Reference(_) {}
+            _ColumnKind::Integer | _ColumnKind::Decimal(_,_) {
+                if dialect == Dialect::MySql || dialect == Dialect::SqlServer {
+                    return err("expected a BIGINT id on "+name+" for references()");
+                }
+            }
+            _ {
+                if dialect != Dialect::SQLite {
+                    return err("expected an id compatible with BIGINT on "+name+" for references()");
+                }
+            }
+        }
+    }
+    if _schema_knows_keys(table,field) && !_schema_has_key(table,"id",field,true) {
+        return err("references to "+name+" require db.id() or a unique index on id");
+    }
+    if field.identity == 0 { field.identity = next; }
+    put(table.columns,"id",field);
+    ok((table,field.identity))
+}
+
+// Install all fields before resolving links so a self-reference can
+// precede its id. Generated constraint names survive both kinds of rename.
+fn _schema_add(Dialect dialect, mut _SchemaState state, text name, mut _SchemaTable table,
+               list<Column> added) -> result<_SchemaState> {
+    let owner = _schema_key(dialect,name);
+    if dialect == Dialect::MySql && map_len(table.columns)+list_len(added) > 1017 {
+        return err("InnoDB supports at most 1017 columns");
+    }
+    for column in added {
+        let key = _schema_key(dialect,column.name);
+        if map_contains(table.columns,key) { return err("duplicate column "+column.name); }
+        let constraint = _schema_key(dialect,_constraint_name(dialect,name,some(column)));
+        if constraint != "" {
+            if dialect == Dialect::SqlServer && (constraint == owner || map_contains(state.tables,constraint)) {
+                return err("constraint name belongs to a table: "+constraint);
+            }
+            if !set_insert(state.constraints,constraint) {
+                return err("constraint "+constraint+" already exists. A rename preserves its original name");
+            }
+        }
+        put(table.columns,key,_SchemaField(some(column),constraint,0,0));
+        set_remove(table.removed,key);
+        if dialect == Dialect::MySql {
+            if let _ColumnKind::Reference(_) = column.kind {
+                let backing = _schema_key(dialect,_reference_index(name,column.name));
+                if map_contains(table.indexes,backing) { return err("duplicate foreign key index "+backing); }
+                _mysql_index_room(table)?;
+                put(table.indexes,backing,_SchemaIndex([key],false));
+                set_remove(table.unindexed,backing);
+            }
+        }
+    }
+    for column in added {
+        let _ColumnKind::Reference(parent) = column.kind else { continue; };
+        let key = _schema_key(dialect,parent);
+        _schema_table_name(dialect,state,key)?;
+        if set_contains(state.dropped,key) { return err("missing referenced table "+parent); }
+        // Record even an external target. Creating it later in this plan
+        // would mean the two changes were out of order.
+        let found = if key == owner { table } else {
+            option_unwrap_or(map_take(state.tables,key),_existing_table())
+        };
+        let (target,id) = _schema_target(dialect,found,parent,state.last_id+1)?;
+        if id > state.last_id { state.last_id = id; }
+        if key == owner { table = target; }
+        else { put(state.tables,key,target); }
+        let child = _schema_key(dialect,column.name);
+        let mut field = option_ok_or(map_take(table.columns,child),"no referencing column")?;
+        field.parent = id;
+        put(table.columns,child,field);
+        let n = option_unwrap_or(map_take(state.references,id),0);
+        put(state.references,id,n+1);
+    }
+    put(state.tables,owner,table);
+    ok(state)
+}
+
+// DROP INDEX has no table qualifier in PostgreSQL and SQLite. Carry
+// ownership and known removals across files, including implicit drops.
+fn _schema_change(Dialect dialect, mut _SchemaState state, text name, _Definition action)
+        -> result<_SchemaState> {
+    let shared = dialect == Dialect::Postgres || dialect == Dialect::SQLite;
+    let mut owner = _schema_key(dialect,name);
+    _schema_table_name(dialect,state,owner)?;
+    if let _Definition::Create(_,_) = action {
+        if map_contains(state.tables,owner) { return err("table already exists"); }
+        set_remove(state.dropped,owner);
+    } else if set_contains(state.dropped,owner) { return err("table was dropped or renamed"); }
+    let mut table = option_unwrap_or(map_take(state.tables,owner),_existing_table());
+    match action {
+        _Definition::Create(_,columns) {
+            table.complete = true;
+            return _schema_add(dialect,state,name,table,columns);
+        }
+        _Definition::Drop(_) {
+            if shared { for index in map_keys(table.indexes) { put(state.indexes,index,false); } }
+            set_insert(state.dropped,owner);
+            return _schema_release(state,table.columns);
+        }
+        _Definition::Add(_,column) { return _schema_add(dialect,state,name,table,[column]); }
+        _Definition::Remove(_,column,original) {
+            let key = _schema_key(dialect,column);
+            if _schema_missing(table,key) { return err("unknown column "+column); }
+            if table.complete && map_len(table.columns) == 1 && dialect != Dialect::Postgres {
+                return err("cannot remove the last column");
+            }
+            if let some(field) = map_get(table.columns,key) {
+                _schema_drop_field(dialect,state,name,table,key,field,original)?;
+                map_take(table.columns,key);
+                let mut removed = map<text,_SchemaField>();
+                put(removed,key,field);
+                state = _schema_release(state,removed)?;
+            }
+            if dialect == Dialect::Postgres {
+                for index, definition in table.indexes {
+                    if list_contains(definition.columns,key) { put(state.indexes,index,false); }
+                }
+            }
+            table = _schema_drop_index_keys(dialect,table,key)?;
+            set_insert(table.removed,key);
+        }
+        _Definition::Rename(_,target) {
+            let key = _schema_key(dialect,target);
+            if map_contains(state.tables,key) { return err("table already exists: "+target); }
+            _schema_table_name(dialect,state,key)?;
+            set_insert(state.dropped,owner);
+            set_remove(state.dropped,key);
+            owner = key;
+        }
+        _Definition::RenameColumn(_,column,target) {
+            let key = _schema_key(dialect,column);
+            let next = _schema_key(dialect,target);
+            if _schema_missing(table,key) { return err("unknown column "+column); }
+            if map_contains(table.columns,next) { return err("duplicate column "+target); }
+            let field = option_unwrap_or(map_take(table.columns,key),_existing_field());
+            put(table.columns,next,field);
+            for index, definition in table.indexes {
+                if list_contains(definition.columns,key) {
+                    let renamed = [for f in definition.columns { if f == key { next } else { f } }];
+                    put(table.indexes,index,_SchemaIndex(renamed,definition.unique));
+                }
+            }
+            set_insert(table.removed,key);
+            set_remove(table.removed,next);
+        }
+        _Definition::Index(_,index,columns,unique) {
+            let key = _schema_key(dialect,index);
+            if map_contains(table.indexes,key) || map_get(state.indexes,key) == some(true) {
+                return err("duplicate index "+index);
+            }
+            if shared && (key == owner || map_contains(state.tables,key)) {
+                return err("index name belongs to a table: "+index);
+            }
+            table = _schema_index(dialect,table,key,columns,unique)?;
+            if shared { put(state.indexes,key,true); }
+        }
+        _Definition::Unindex(_,index,original) {
+            let key = _schema_key(dialect,index);
+            if let some(previous) = map_take(table.indexes,key) {
+                if let some(expected) = original {
+                    let columns = [for field in expected.columns { _schema_key(dialect,field) }];
+                    if previous.columns != columns || previous.unique != expected.unique {
+                        return err("db.revert does not match the definition of index "+index);
+                    }
+                }
+                if _schema_needs_index(dialect,table,previous.columns[0],state.references) {
+                    return err("index "+index+" is required by a foreign key");
+                }
+            } else {
+                if map_get(state.indexes,key) == some(true) {
+                    return err("index belongs to a different table: "+index);
+                }
+                if table.complete || set_contains(table.unindexed,key) || map_get(state.indexes,key) == some(false)
+                        || (shared && (key == owner || map_contains(state.tables,key))) {
+                    return err("unknown index "+index);
+                }
+            }
+            set_insert(table.unindexed,key);
+            if shared { put(state.indexes,key,false); }
+        }
+        _Definition::NoInverse { return err("missing inverse"); }
+    }
+    put(state.tables,owner,table);
+    ok(state)
+}
+
+// Run after SQL validation. Keep the original file and declaration
+// number in diagnostics even while walking a migration backwards.
+fn _schema_direction(Dialect dialect, mut _SchemaState state, text prefix, list<Change> changes,
+                     bool reverse) -> result<_SchemaState> {
+    let count = list_len(changes);
+    for i in 0..count {
+        let pos = if reverse { count-i-1 } else { i };
+        let change = changes[pos];
+        let action = if reverse { option_ok_or(change.down,"missing inverse")? } else { change.up };
+        let name = _schema_table(action);
+        state = match _schema_change(dialect,state,name,action) {
+            ok(next) { next }
+            err(reason) {
+                let direction = if reverse { " inverse " } else { " " };
+                return err(prefix+"change "+int_text(pos+1)+direction+name+": "+reason);
+            }
+        };
+    }
+    ok(state)
+}
+
+// Rollback uses the schema at the end of each reversible run. A file
+// without an inverse separates two such runs, but does not erase known
+// columns or indexes from subsequent forward validation.
+fn _schema_undo(Dialect dialect, mut _SchemaState state, list<(text,list<Change>)> files,
+                int start, int end) -> result<unit> {
+    for offset in 0..(end-start) {
+        let (name,changes) = files[end-1-offset];
+        state = _schema_direction(dialect,state,_schema_prefix(name),changes,true)?;
+    }
+    ok(())
+}

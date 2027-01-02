@@ -408,6 +408,18 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
             assert row["installed"] == (row["name"].split(".")[0] in installed), row
 
     check_packages(set())
+    # The four base libraries can generate migrations and preview server
+    # SQL. Keep the live command on a private SQLite file at every stage.
+    db_env = {k: v for k, v in isolated.items() if not k.upper().startswith("DB_")}
+    db_env["DB_ADAPTER"] = "sqlite"
+
+    def database(*args, status=0):
+        return run(compiler, "db", *args, "--project", project, status=status, env=db_env)
+
+    database("new", "create_books", "title:string:unique")
+    assert "IDENTITY" in database("plan", "--adapter", "mssql").stdout
+    assert "database adapter unavailable" in database("version", status=1).stderr
+    assert not (project / "db/development.sqlite3").exists()
     (sdk / "packages").mkdir()
     install(["packages/libgzip.rlib"])
     check_packages({"gzip"})
@@ -423,6 +435,11 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     assert "sqlite" in issue.stderr and "standalone SDK" in issue.stderr, issue.stderr
     install(["stdlib-deps/librustv_sqlite.rlib"])
     check_packages(set(names))
+    database("migrate")
+    report = json.loads(database("status", "--json").stdout)
+    assert report["consistent"] and report["pending"] == 0 and report["current_version"] != "0", report
+    database("rollback")
+    assert database("version").stdout.strip() == "0"
     run(compiler, "check", "--fast", "--for", "installed", lending)
     run(compiler, "test", lending)
     for flags in [(), ("--fast", "--for", "installed")]:

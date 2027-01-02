@@ -14,13 +14,14 @@ fn main() -> result<unit> {
     if list_len(files) != 2 { return err("expected a test settings file and a localhost test CA"); }
     let settings = dotenv.load(files[0])?;
     let port = parse_int(option_unwrap_or(map_get(settings,"DB_PORT"),""))?;
+    let timeout = parse_int(option_unwrap_or(map_get(settings,"DB_TIMEOUT_MS"),"30000"))?;
     let user = option_unwrap_or(map_get(settings,"DB_USER"),"");
     let database = option_unwrap_or(map_get(settings,"DB_NAME"),"");
     let some(password) = map_get(settings,"DB_PASSWORD") else { return err("missing password"); };
     let ca = fs.read_regular_bounded(files[1],65536)?;
-    let valid = db.remote("localhost",port,user,database,30000,some(ca))?;
-    let wrong = db.remote("127.0.0.1",port,user,database,30000,some(ca))?;
-    let unknown = db.remote("localhost",port,user,database,30000,none())?;
+    let valid = db.remote("localhost",port,user,database,timeout,some(ca))?;
+    let wrong = db.remote("127.0.0.1",port,user,database,timeout,some(ca))?;
+    let unknown = db.remote("localhost",port,user,database,timeout,none())?;
     for target in [wrong,unknown] {
         let err(issue) = mssql.connect_tls(target,password) else { return err("accepted invalid certificate"); };
         if issue != "TLS handshake or certificate verification failed" { return err("expected certificate error"); }
@@ -103,6 +104,16 @@ fn transaction(db.Remote target, text password, text sample) -> result<unit> {
         return err("SQL Server duplicate key accepted");
     };
     if issue != "SQL Server rejected the request" { return err("unexpected SQL Server failure"); }
+    // Even a successful insert must roll back if the row guard fails.
+    let stream = mssql.connect_tls(target,password)?;
+    let before = mssql.execute_transaction(stream,[select],10000)?;
+    if list_len(before[0].rows) != 0 { return err("SQL Server duplicate key rollback"); }
+    let err(reason) = mssql.execute_checked_transaction(stream,[insert],[some(0)],10000) else {
+        return err("committed an unexpected insert");
+    };
+    if reason != "statement 1 affected 1 rows, expected 0" || !is_err(mssql.execute(stream,select,5000)) {
+        return err("row guard did not close the SQL Server session");
+    }
     let check = mssql.query_tls(target,password,select)?;
     if list_len(check.rows) != 0 { return err("SQL Server rollback"); }
     let tables = mssql.transaction_tls(target,password,[insert,select,change,select,remove,select])?;
