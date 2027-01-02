@@ -1707,6 +1707,7 @@ Limits	stdlib.tokenizer	test_tokenizer_prefix_edges	tokenizer.decode tokenizer.d
 Integrity	stdlib.hash	test_hash_vectors	hash.blake3 hash.derive_key hash.digest hash.equal hash.keyed hash.output hash.update	Match published BLAKE3 vectors across input splits and check output windows against the reference bytes
 Integrity	stdlib.hash	test_hash_parallel_files	hash.derive_key hash.pool hash.digest hash.mapped hash.read hash.output hash.update	Compare streamed and mapped files with the same bytes in memory at block boundaries and reject missing files
 Integrity	stdlib.hash	test_hash_equal_buffers	hash.equal	Compare empty, split, lengthened and changed buffers in both orders
+Integrity	stdlib.hash	test_hash_checksums	hash.adler32 hash.adler32_append hash.crc32 hash.crc32_append	Match independent zlib checksums across short inputs, tail lengths and reduction boundaries
 Integrity	stdlib.hash	test_hash_snapshots	hash.adler32 hash.adler32_append hash.crc32 hash.crc32_append hash.digest hash.output hash.update	Compare split and whole checksums and preserve the original digest snapshot
 Integrity	stdlib.file_workers	test_file_workers	encoding.sha1 encoding.sha256 encoding.hex	Compare flushed and whole-buffer output and require a stopped worker to report a closed request or reply queue
 Limits	stdlib.hash	test_hash_output_windows	hash.blake3 hash.derive_key hash.digest hash.equal hash.keyed hash.output hash.update	Check key length, output windows at the last byte and rejection beyond the output budget
