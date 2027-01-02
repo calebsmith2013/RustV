@@ -160,6 +160,9 @@ fn test_tar_values() -> result<unit> {
     test.equal(tar.entries(tar.parse(b"")?), list<tar.Entry>());
     let bad = [tar.encode([tar.file("/abs", b"")]), tar.encode([tar.file("a/../b", b"")]), tar.encode([tar.file("", b"")]),
         tar.encode([tar.file("./", b"")]), tar.encode([tar.file("a\0b", b"")]),
+        tar.encode([tar.file("..\\outside", b"")]), tar.encode([tar.file("safe\\..\\outside", b"")]),
+        tar.encode([tar.file("C:outside", b"")]), tar.encode([tar.file("d:/outside", b"")]),
+        tar.encode([tar.file("./C:/outside", b"")]),
         tar.encode([tar.Member(tar.Entry("a", "file", 420, 0, 0, 3, 0, "", "", "", 0, 0), b"xy")]),
         tar.encode([tar.Member(tar.directory("d").entry, b"x")]),
         tar.encode([tar.symlink("s", "")]), tar.encode([tar.Member(tar.Entry("f", "file", 420, 0, 0, 0, 0, "t", "", "", 0, 0), b"")]),

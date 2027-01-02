@@ -74,7 +74,11 @@ fn test_platform_archive_prefixes() -> result<unit> {
     for refused in [b"Z:file",b"d:/root",b"/abs",b"../file",b"file/..",b"//host/share"] {
         test.expect(!_relative(refused,true), "non-relative Windows member");
     }
-    test.expect(_relative(b"Z:file",false), "colon in a POSIX member");
+    for refused in [b"Z:file",b"d:/root",b"..\\outside",b"safe\\..\\outside",b"\\root"] {
+        test.expect(!_relative(refused,false), "nonportable POSIX member");
+        test.expect(is_err(_records(refused,none(),b"",0o644,false)), "nonportable POSIX record");
+    }
+    test.expect(is_ok(_records(b"safe\\leaf",none(),b"",0o644,true)), "Windows separator normalization");
     trials(|n| {
         let input = sample_bytes(n,n%64);
         let portable = _portable(input,true);
@@ -275,7 +279,7 @@ fn test_platform_archive_components() -> result<unit> {
         let drive = encoding.bytes("D:/" + dir);
         test.equal(_prefix(drive), 2);
         test.expect(!_relative(drive, true), "drive member accepted on Windows");
-        test.expect(_relative(drive, false), "colon rejected on POSIX");
+        test.expect(!_relative(drive, false), "drive member accepted on POSIX");
         let server = encoding.bytes("//" + dir + "/share");
         let path = bytes.concat(server, b"/x");
         test.equal(_prefix(path), bytes.len(server));

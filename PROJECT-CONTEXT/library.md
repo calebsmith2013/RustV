@@ -473,6 +473,15 @@ checksum counts eight spaces. The stream ends with two zero blocks.
 The writer hands the host a list of buffers so the caller's file bytes
 can pass directly to the compressor. A failed member must invalidate the
 shared output even if validation failed before the first write.
+Keep member names portable across extraction hosts: reject drive prefixes
+everywhere and reject backslashes on non-Windows hosts. Windows input
+backslashes are converted to archive slashes before validation; link targets
+retain their existing policy. `core/tar/tar.rv` applies the same member-name
+boundary to both parsing and encoding, and rejects NUL in PAX names,
+links, users and groups so a native file API cannot truncate returned
+text. Check
+`tests/contracts/stdlib/platform.rv`, `tests/contracts/stdlib/tar.rv`,
+`tests/stages/tar.py` and `tests/stages/archive_writer.py` after changes.
 `tests/stages/archive_writer.py` uses the independent zstd executable and
 Python tar reader. The full SDK supplies this module.
 

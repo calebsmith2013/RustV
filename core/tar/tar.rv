@@ -95,13 +95,33 @@ fn _utf8(bytes raw, text what) -> result<text> {
     ok(value)
 }
 
-// Member names reject absolute paths and "..". Lookups treat a leading
-// slash as the archive root and resolve ".." without leaving it.
+// Reject zero bytes before exposing parsed text or writing it to a header.
+fn _no_nul(text value, text what) -> result<unit> {
+    if buf.contains(encoding.bytes(value), 0) { return err(f"{what} contains a NUL byte"); }
+    ok(())
+}
+
+// Member names reject paths that another host could interpret as rooted or
+// parent-traversing. Lookups treat a leading slash as the archive root and
+// resolve ".." without leaving it.
 fn _parts(text path, bool member) -> result<list<text>> {
     if member && text.starts_with(path, "/") { return err(f"absolute member name {path}"); }
+    if member {
+        // Backslash is a separator on Windows, and NUL can truncate a path
+        // passed to a native file API. Do not publish either spelling.
+        if text_contains(path, "\\") || text_contains(path, "\0") {
+            return err("invalid archive member name");
+        }
+    }
     let mut out = list<text>();
     for part in text_split(path, "/") {
         if part == "" || part == "." { continue; }
+        if member && list_len(out) == 0 && text.byte_len(part) >= 2 {
+            let first = text_byte_at(part, 0) | 32;
+            if first >= 97 && first <= 122 && text_byte_at(part, 1) == 58 {
+                return err("drive-prefixed archive member name");
+            }
+        }
         if part == ".." {
             if member { return err(f"member name {path} leaves the archive"); }
             if list_len(out) == 0 { return err(f"{path} leaves the archive root"); }
@@ -250,6 +270,10 @@ fn parse(bytes data) -> result<Archive> {
         else if kind != "symlink" { link = ""; }
         if (kind == "hardlink" || kind == "symlink") && link == "" { return err(f"{raw} has no link target"); }
         if name == "" && kind != "directory" { return err("member has an empty name"); }
+        for (value, what) in [(name, "member name"), (link, "link name"),
+                              (user, "user name"), (group, "group name")] {
+            _no_nul(value, what)?;
+        }
         if name != "" {
             let mode = _number(block, 100, 8, "mode")? & 4095;
             put(archive.index, name, list_len(archive.items));
@@ -446,12 +470,6 @@ fn _record(text key, text value) -> text {
         total = next;
     }
     f"{total} {key}={value}\n"
-}
-
-// Reject embedded zero bytes in text destined for a header.
-fn _no_nul(text value, text what) -> result<unit> {
-    if buf.contains(encoding.bytes(value), 0) { return err(f"{what} contains a NUL byte"); }
-    ok(())
 }
 
 // Write members with the required extension records, padding and end blocks.

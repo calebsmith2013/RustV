@@ -238,8 +238,17 @@ def invalid(rng):
     bad[148] ^= 1
     yield bytes(bad)                                                  # checksum
     yield bytes(good[:514])                                           # truncated data
-    for name in ("/abs", "a/../../b", ".."):
+    for name in ("/abs", "a/../../b", "..", "..\\outside", "safe\\..\\outside",
+                 "C:outside", "./C:/outside"):
         yield bytes(_rename(good, name, checksum))                    # unsafe names
+    for key in ("path", "linkpath", "uname", "gname"):
+        pax = io.BytesIO()
+        with tarfile.open(fileobj=pax, mode="w", format=tarfile.PAX_FORMAT) as writer:
+            entry = info("safe", tarfile.SYMTYPE if key == "linkpath" else tarfile.REGTYPE,
+                         0 if key == "linkpath" else 1, "target")
+            entry.pax_headers = {key: "safe\0hidden"}
+            writer.addfile(entry, None if key == "linkpath" else io.BytesIO(b"x"))
+        yield pax.getvalue()                                           # NUL in a pax text field
     for flag in (b"S", b"V", b"Z"):
         block = bytearray(good)
         block[156:157] = flag
