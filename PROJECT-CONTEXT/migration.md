@@ -194,7 +194,9 @@ The decoder owns no sockets.
 identities in the client's sorted vector. Keep an address-only entry
 alongside named overrides. Reject a binary source before changing the
 map. `stdlib/git_driver/mailmap.rv` releases partial replacements on
-allocation failure. `signatures.rv` preserves a negative zero offset.
+allocation failure. Import revision lookup and release from `engine`
+so each archive uses the same opaque object type as `git_system.rv`.
+`signatures.rv` preserves a negative zero offset.
 Run `python3 tools/contracts.py stdlib.git_build --stage 2` and
 `python3 tests/library/git_http.py` for file and blob precedence.
 

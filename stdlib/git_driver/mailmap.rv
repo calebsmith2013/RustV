@@ -4,6 +4,7 @@ use rust native;
 // four independent strings so a failed replacement leaves the old key live.
 use super::{git__allocator,primitives,strings,vector,Vector};
 use super::super::buffers::Output;
+use super::super::engine::{git_object_free,git_revparse_single};
 use std::ffi::{c_int,c_void,CStr};
 use std::mem::size_of;
 use std::ptr;
@@ -39,16 +40,12 @@ unsafe extern "C" {
     fn git_path_str_is_valid(*mut c_void repo, *const Output path, u16 mode, u32 flags) -> bool;
     // Read the entire file into a client string.
     fn git_futils_readbuffer(*mut Output content, *const u8 path) -> c_int;
-    // Both revision lookup and peeling return an owned reference.
-    fn git_revparse_single(*mut *mut c_void out, *mut c_void repo, *const u8 rev) -> c_int;
     // Follow an annotated tag to its underlying blob.
     fn git_object_peel(*mut *mut c_void out, *const c_void object, c_int kind) -> c_int;
     // Borrow the raw object bytes for the duration of parsing.
     fn git_blob__getbuf(*mut Output content, *mut c_void blob) -> c_int;
     // Drop the peeled blob after consuming its text.
     fn git_blob_free(*mut c_void blob);
-    // Release the revision lookup result.
-    fn git_object_free(*mut c_void object);
 }
 
 // Missing names sort before every name. Git compares the bytes exactly.
@@ -195,8 +192,8 @@ unsafe fn blob(*mut Vector map, *mut c_void repo, *const u8 rev) {
     let mut value=ptr::null_mut();
     let mut content=empty();
     unsafe {
-        if git_revparse_single(&mut object,repo,rev)>=0 &&
-           git_object_peel(&mut value,object,3)>=0 &&
+        if git_revparse_single(&mut object,repo.cast(),rev.cast())>=0 &&
+           git_object_peel(&mut value,object.cast(),3)>=0 &&
            git_blob__getbuf(&mut content,value)>=0 {
             append(map,content.data,content.size);
         }
