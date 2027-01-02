@@ -3280,6 +3280,7 @@ call	raster.grayscale	FP-WB	graphics
 call	raster.invert	FP-WB	graphics
 call	raster.overlay	FP-WB	graphics
 call	raster.pixelate	FP-WB	graphics
+call	raster.replicate_rgba	FP-WB	graphics
 call	raster.resize	FP-WB	graphics
 call	raster.rotate	FP-WB	graphics
 call	raster.threshold	FP-WB	graphics
@@ -3296,12 +3297,16 @@ call	regex.matches_bytes	FP--B	-
 call	regex.replace	FP--B	-
 call	regex.replace_bytes	FP--B	-
 call	regex.replace_records	FP---	-
+call	resample.Region	FPSWB	-
 call	resample.Tap	FPSWB	-
 call	resample.Window	FPSWB	-
 call	resample.kernel	FPSWB	-
 call	resample.sample	FPSWB	-
 call	resample.tap	FPSWB	-
 call	resample.window	FPSWB	-
+call	resample.zoom	FPSWB	-
+call	resample.zoom_pixels	FPSWB	-
+call	resample.zoom_source	FPSWB	-
 call	result.and_then	FPSWB	-
 call	result.collect	FPSWB	-
 call	result.collect_all	FPSWB	-

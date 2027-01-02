@@ -7,6 +7,7 @@ Sample pixels and numeric signals. Import with `use std resample;`.
 | Task | Start with |
 | --- | --- |
 | Enlarge a row | `resample.sample` |
+| [Enlarge an RGBA region](../../docs/api/resample.md#enlarge-an-rgba-region) | `resample.Region`, `resample.zoom`, `resample.zoom_source`, `resample.zoom_pixels` |
 | Reuse an axis across channels | `resample.window`, `resample.tap`, `resample.kernel` |
 
 ## Source files

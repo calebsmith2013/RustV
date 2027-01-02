@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std raster;
+use std resample as rs;
 use std bytes;
 use std encoding;
 use std math;
@@ -361,6 +362,46 @@ fn test_raster_bitmap_rows() -> result<unit> {
         let offset = bytes.join([wire[..10],hex"ffffffff",wire[14..]],b"");
         test.expect(is_err(raster.decode(offset)),"missing pixel data");
         test.equal(image_bytes(image),rgba);
+        ok(())
+    })
+}
+
+fn test_raster_replicate() -> result<unit> {
+    // An exact half at an even integer rounds up. Saturate blue, keep alpha.
+    let cross = hex"0000000105030502000000030000000401036905000000060000000700000b0800000009";
+    let detail = raster.replicate_rgba(cross, 3, 3, 1, 0.5)?;
+    test.equal(detail[16..20], hex"0108ff05");
+    test.equal(detail[0..16], cross[0..16]);
+    test.equal(detail[20..36], cross[20..36]);
+    for amount in [-0.1, 1.01, math.from_bits(0x7f800000), math.from_bits(0x7fc00000)] {
+        test.expect(is_err(raster.replicate_rgba(cross, 3, 3, 1, amount)), "strength");
+    }
+    for size in [0, MAX_INT] {
+        test.expect(is_err(raster.replicate_rgba(cross, size, 3, 1, 0.0)), "width");
+        test.expect(is_err(raster.replicate_rgba(cross, 3, size, 1, 0.0)), "height");
+        test.expect(is_err(raster.replicate_rgba(cross, 3, 3, size, 0.0)), "scale");
+    }
+    test.expect(is_err(raster.replicate_rgba(cross, 3, 3, 9, 0.0)), "scale above eight");
+    test.expect(is_err(raster.replicate_rgba(cross, 4, 3, 2, 0.0)), "short");
+    test.expect(is_err(raster.replicate_rgba(cross, 3, 2, 1, 0.0)), "extra data");
+    trials(|n| {
+        let w = 1 + draw(n, 0) % 9;
+        let h = 1 + draw(n, 1) % 7;
+        let scale = 1 + draw(n, 2) % 8;
+        let amount = if n % 4 == 0 {
+            0.0
+        } else if n % 4 == 1 {
+            1.0
+        } else {
+            math.from_int(draw(n, 3) % 101) / 100.0
+        };
+        let src = sample_bytes(n, w * h * 4);
+        let alias = src;
+        let plan = rs.zoom(w, h, scale, rs.Filter::Nearest, amount)?;
+        let pixels = rs.zoom_pixels(plan, src, rs.Region(0, 0, w, h), rs.Region(0, 0, w * scale, h * scale))?;
+        let reference = image_bytes(image_from_pixels(w * scale, h * scale, pixels)?);
+        test.equal(raster.replicate_rgba(src, w, h, scale, amount)?, reference);
+        test.equal(alias, sample_bytes(n, w * h * 4));
         ok(())
     })
 }

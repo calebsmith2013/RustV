@@ -7,7 +7,7 @@ Decode, edit and encode images. Import with `use std raster;`.
 | Task | Start with |
 | --- | --- |
 | Round-trip a tiny PNG | `raster.encode`, `raster.decode`, `raster.decode_as` |
-| Crop and scale a region | `raster.crop`, `raster.resize`, `raster.thumbnail` |
+| Crop and scale a region | `raster.crop`, `raster.resize`, `raster.replicate_rgba`, `raster.thumbnail` |
 | Rotate, reflect and invert | `raster.rotate`, `raster.flip`, `raster.invert` |
 | Make a two-color sprite | `raster.grayscale`, `raster.threshold`, `raster.tint` |
 | Soften and layer a sprite | `raster.pixelate`, `raster.blur`, `raster.overlay` |

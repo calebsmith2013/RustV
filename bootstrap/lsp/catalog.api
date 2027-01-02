@@ -2858,6 +2858,7 @@ args	raster.grayscale	source
 args	raster.invert	source
 args	raster.overlay	base	layer	x	y
 args	raster.pixelate	source	block
+args	raster.replicate_rgba	rgba	width	height	scale	strength
 args	raster.resize	source	width	height	filter
 args	raster.rotate	source	degrees
 args	raster.threshold	source	cutoff
@@ -2874,12 +2875,16 @@ args	regex.matches_bytes	pattern	input
 args	regex.replace	pattern	input	replacement	limit	literal
 args	regex.replace_bytes	pattern	input	replacement	limit	literal
 args	regex.replace_records	pattern	input	output	separator	replacement	limit	literal
+args	resample.Region	x	y	width	height
 args	resample.Tap	index	weight
 args	resample.Window	extent	count	center	first	step	filter
 args	resample.kernel	filter	distance
 args	resample.sample	values	output	index	filter
 args	resample.tap	span	offset
 args	resample.window	input	output	index	filter
+args	resample.zoom	width	height	scale	filter	strength
+args	resample.zoom_pixels	plan	rgba	input	output
+args	resample.zoom_source	plan	target
 args	result.and_then	value	next
 args	result.collect	items
 args	result.collect_all	items

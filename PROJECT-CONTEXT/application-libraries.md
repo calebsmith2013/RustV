@@ -472,6 +472,24 @@ Run `build/rustv1 test examples/iot/trace_report.rv` and, after
 `make compiler-lantern`, `build/lantern-local/rustv1 test examples/lantern/trace_scope.rv`.
 See [the walkthrough](../docs/boards.md#inspect-a-recording).
 
+## Tiled RGBA enlargement
+
+`core/resample/resample.rv` uses the scalar kernels with half-pixel centers and
+clamped input indices. Keep coordinates in the complete image when deriving
+weights. Cropping first can change a tie at a fractional scale phase. Accumulate
+taps in row order in F64, normalize once, then sharpen the rounded RGB bytes in
+F32 using one extra output pixel at internal edges. Only the requested input
+support gets a sample table. The result uses the same packed words as
+`image_from_pixels`, so synchronous hosts have no dependency on graphics.
+
+For a full nearest-neighbor result, `core/raster/raster_resize.rv` can write
+the output bytes directly. Expand three input rows at most, keeping channels
+in separate 16-bit lanes during summation. Keep the half-up rounding test
+for exact ties when changing the conversion back to RGBA8.
+
+Run `python3 tools/contracts.py stdlib.resample stdlib.raster --stage 2` for the scalar
+comparison, cropped and whole-image equivalence, overflow and length checks.
+
 ## Digital filters
 
 `core/dsp/dsp.rv` keeps normalized, real second-order sections separate from

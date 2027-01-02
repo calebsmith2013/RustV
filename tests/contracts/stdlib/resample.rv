@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
 use std resample as r;
 use std math;
 use std test;
@@ -60,6 +61,134 @@ fn test_resample_window_limits() -> result<unit> {
                 test.equal(r.tap(malformed,0),none());
             }
         }
+        ok(())
+    })
+}
+
+// Calculate a packed pixel independently from the public scalar sampling API.
+fn reference_pixel(bytes data, int w, int h, int scale, r.Filter filter, int x, int y) -> result<int> {
+    let xs = option_ok_or(r.window(w, w * scale, x, filter), "x window")?;
+    let ys = option_ok_or(r.window(h, h * scale, y, filter), "y window")?;
+    let mut values = array[0f64; 4];
+    let mut total = 0f64;
+    for i in 0..ys.count {
+        let row = option_ok_or(r.tap(ys, i), "row")?;
+        for j in 0..xs.count {
+            let col = option_ok_or(r.tap(xs, j), "column")?;
+            let weight = row.weight * col.weight;
+            total += weight;
+            for c in 0..4 {
+                values[c] += math.real(data[4 * (row.index * w + col.index) + c]) * weight;
+            }
+        }
+    }
+    let mut word = 0;
+    for value in values {
+        let byte = math.saturating_int64(math.round64(value / total));
+        word = (word << 8) | if byte > 255 {
+            255
+        } else {
+            byte
+        };
+    }
+    ok(word)
+}
+
+fn test_resample_zoom() -> result<unit> {
+    let linear = r.zoom(2, 1, 2, r.Filter::Linear, 0.0)?;
+    let src = r.Region(0, 0, 2, 1);
+    let row = r.Region(0, 0, 4, 1);
+    test.equal(r.zoom_source(linear, row)?, src);
+    test.equal(r.zoom_pixels(linear, hex"00000000ffffffff", src, row)?,
+        [0, 0x40404040, 0xbfbfbfbf, 0xffffffff]);
+    trials(|n| {
+        let w = 1 + draw(n, 0) % 7;
+        let h = 1 + draw(n, 1) % 6;
+        let scale = 1 + draw(n, 2) % 8;
+        let filters = [r.Filter::Nearest, r.Filter::Linear, r.Filter::Cubic, r.Filter::Lanczos3];
+        let method = filters[n % 4];
+        let plan = r.zoom(w, h, scale, method, 0.0)?;
+        let data = sample_bytes(n, w * h * 4);
+        let x = draw(n, 3) % (w * scale);
+        let y = draw(n, 4) % (h * scale);
+        let point = r.Region(x, y, 1, 1);
+        let expected = reference_pixel(data, w, h, scale, method, x, y)?;
+        let actual = r.zoom_pixels(plan, data, r.Region(0, 0, w, h), point)?;
+        test.equal(actual, [expected]);
+        ok(())
+    })
+}
+
+fn test_resample_sharpen() -> result<unit> {
+    // At strength 0.5 the unrounded center channels are 0.5, 7.5 and 307.
+    let plan = r.zoom(3, 3, 1, r.Filter::Lanczos3, 0.5)?;
+    let all = r.Region(0, 0, 3, 3);
+    let center = r.Region(1, 1, 1, 1);
+    let cross = hex"0000000105030502000000030000000401036905000000060000000700000b0800000009";
+    test.equal(r.zoom_source(plan, center)?, all);
+    test.equal(r.zoom_pixels(plan, cross, all, center)?, [0x0108ff05]);
+    trials(|n| {
+        let w = 1 + draw(n, 0) % 6;
+        let h = 1 + draw(n, 1) % 5;
+        let scale = 1 + draw(n, 2) % 4;
+        let filters = [r.Filter::Nearest, r.Filter::Linear, r.Filter::Cubic, r.Filter::Lanczos3];
+        let method = filters[n % 4];
+        let strength = math.from_int(1 + draw(n, 3) % 10) / 10.0;
+        let zoom = r.zoom(w, h, scale, method, strength)?;
+        let data = sample_bytes(n, w * h * 4);
+        let width = w * scale;
+        let height = h * scale;
+        let whole = r.zoom_pixels(zoom, data, r.Region(0, 0, w, h), r.Region(0, 0, width, height))?;
+        let x = draw(n, 4) % width;
+        let y = draw(n, 5) % height;
+        let target = r.Region(x, y, 1 + draw(n, 6) % (width - x), 1 + draw(n, 7) % (height - y));
+        let input = r.zoom_source(zoom, target)?;
+        let cropped = bytes.join([for j in input.y..input.y + input.height {
+            let start = 4 * (j * w + input.x);
+            data[start..start + 4 * input.width]
+        }], b"");
+        let pixels = r.zoom_pixels(zoom, cropped, input, target)?;
+        test.equal(list_len(pixels), target.width * target.height);
+        for i, pixel in pixels {
+            test.equal(pixel, whole[(y + i / target.width) * width + x + i % target.width]);
+        }
+        let original = reference_pixel(data, w, h, scale, method, x, y)?;
+        test.equal(pixels[0] & 255, original & 255);
+        if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+            test.equal(pixels[0], original);
+        }
+        ok(())
+    })
+}
+
+fn test_resample_zoom_limits() -> result<unit> {
+    let method = r.Filter::Cubic;
+    let plan = r.zoom(2048, 512, 8, method, 0.3)?;
+    test.expect(is_err(r.zoom(2048, 513, 8, method, 0.3)), "pixel limit");
+    test.equal(r.zoom_source(plan, r.Region(16383, 4095, 1, 1))?, r.Region(2046, 510, 2, 2));
+    test.expect(is_err(r.zoom(2049, 1, 8, method, 0.3)), "edge limit");
+    for strength in [-0.01, 1.0001, math.from_bits(0x7f800000), math.from_bits(0x7fc00000)] {
+        test.expect(is_err(r.zoom(1, 1, 1, method, strength)), "invalid sharpening strength");
+    }
+    trials(|n| {
+        let bad = if n % 2 == 0 {
+            0
+        } else {
+            MAX_INT
+        };
+        test.expect(is_err(r.zoom(bad, 1, 1, method, 0.0)), "width");
+        test.expect(is_err(r.zoom(1, bad, 1, method, 0.0)), "height");
+        test.expect(is_err(r.zoom(1, 1, bad, method, 0.0)), "scale");
+        let spot = r.Region(0, 0, 1, 1);
+        let short = r.Region(0, 0, 1, 3);
+        let full = r.Region(0, 0, 3, 3);
+        let invalid = r.Region(0, 0, bad, bad);
+        test.expect(is_err(r.zoom_source(plan, invalid)), "empty or excessive region");
+        test.expect(is_err(r.zoom_source(plan, r.Region(MAX_INT, 0, 1, 1))), "bad origin");
+        test.expect(is_err(r.zoom_pixels(plan, sample_bytes(n, 12), short, spot)), "missing filter margin");
+        test.expect(is_err(r.zoom_pixels(plan, sample_bytes(n, n % 36), full, spot)), "truncated data");
+        test.expect(is_err(r.zoom_pixels(plan, sample_bytes(n, 37), full, spot)), "trailing data");
+        test.expect(is_err(r.zoom_pixels(plan, b"", invalid, spot)), "bad input region");
         ok(())
     })
 }

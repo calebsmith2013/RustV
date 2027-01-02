@@ -508,8 +508,10 @@ record	ranges.Span	int start	int end
 record	regex.BytePattern
 record	regex.Match	text text	int start	int end
 record	regex.Pattern
+record	resample.Region	int x	int y	int width	int height
 record	resample.Tap	int index	f64 weight
 record	resample.Window	int extent	int count	f64 center	f64 first	f64 step	resample.Filter filter
+record	resample.Zoom
 record	safetensors.Archive
 record	safetensors.Entry	text name	text dtype	list<int> shape	int offset	int size	int count
 record	safetensors.Source	text name	text dtype	list<int> shape	bytes data
